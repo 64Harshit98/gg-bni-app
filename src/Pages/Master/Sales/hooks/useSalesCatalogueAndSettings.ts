@@ -150,7 +150,7 @@ export const useSalesCatalogueAndSettings = ({
             } catch {
                 hasCartItems = false;
             }
-            if (!isEditMode && hasCartItems && savedExemptDraft === 'true') {
+            if (!isEditMode && hasCartItems && savedExemptDraft === 'true' && salesSettings.enableKBilling) {
                 setIsExemptBill(true);
                 setActiveTaxMode('exempt');
             } else if (
@@ -177,8 +177,13 @@ export const useSalesCatalogueAndSettings = ({
         }
     }, [loadingSettings, salesSettings, isEditMode, invoiceToEdit]);
 
+    // "K bill (exempt) series" in Sales settings. Off → no K button, no Alt+K,
+    // and new bills always go to the regular series.
+    const kBillingEnabled = Boolean(salesSettings?.enableKBilling);
+
     const handleExemptBillToggle = (nextExempt: boolean) => {
         if (isEditMode) return;
+        if (nextExempt && !kBillingEnabled) return;
         setIsExemptBill(nextExempt);
         isInvoiceNumberManuallyEdited.current = false;
         if (nextExempt) {
@@ -194,6 +199,14 @@ export const useSalesCatalogueAndSettings = ({
             setActiveTaxMode((salesSettings.taxType as any) || 'exclusive');
         }
     };
+
+    // Setting switched off (e.g. from another tab) while a new bill is in K
+    // mode: drop back to the regular series so the bill can't save as a K bill.
+    useEffect(() => {
+        if (isEditMode || loadingSettings || !salesSettings) return;
+        if (!kBillingEnabled && isExemptBill) handleExemptBillToggle(false);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [kBillingEnabled, isExemptBill, isEditMode, loadingSettings, salesSettings]);
 
     // --- Settings doc id lookup + real-time invoice counter (multi-tab fix) ---
     // Page-specific, unrelated to the shared catalogue data above.
@@ -326,6 +339,7 @@ export const useSalesCatalogueAndSettings = ({
         salesSettings,
         activeTaxMode, setActiveTaxMode,
         isExemptBill, setIsExemptBill,
+        kBillingEnabled,
         handleExemptBillToggle,
         invoiceNumber, setInvoiceNumber,
         isInvoiceNumberManuallyEdited,

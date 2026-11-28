@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { ExternalLink, Scale } from 'lucide-react';
 import { ROUTES } from '../../../constants/routes.constants';
 import DetailPanel, { DetailItems, DetailRows, DetailSection } from './DetailPanel';
+import { ImportedBadge, isImportedRecord } from '../../../Components/ImportedBadge';
 import {
   PAY_MODE_META,
   PAY_MODE_ORDER,
@@ -44,9 +45,14 @@ const SaleBillPanel = ({ sale, companyId, onClose, extra, onViewBill }: Props) =
       open
       onClose={onClose}
       title={sale.invoiceNumber}
-      badge={
-        due > 0 ? (
-          <span className="rounded-sm bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-700">Unpaid</span>
+            badge={
+        due > 0 || isImportedRecord(sale) ? (
+          <>
+            {due > 0 && (
+              <span className="rounded-sm bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-700">Unpaid</span>
+            )}
+            {isImportedRecord(sale) && <ImportedBadge className="ml-1.5" />}
+          </>
         ) : undefined
       }
       subtitle={`${formatFullDate(sale.createdAt)}, ${time}`}

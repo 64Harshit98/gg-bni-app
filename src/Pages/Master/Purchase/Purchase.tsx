@@ -12,7 +12,7 @@ import { Spinner } from '../../../constants/Spinner';
 import {
   FiTrash2, FiEdit, FiCamera, FiX, FiSearch, FiMoreHorizontal,
   FiFileText, FiMaximize, FiAlertTriangle, FiCheckCircle, FiInfo, FiPackage, FiPlus,
-  FiChevronUp, FiChevronRight, FiMinus, FiSliders, FiTrendingUp,
+        FiChevronUp, FiChevronRight, FiMinus, FiSliders, FiTrendingUp,
 } from 'react-icons/fi';
 import { ItemEditDrawer } from '../../../Components/ItemDrawer';
 import BackButton from '../../../Components/BackButton';
@@ -152,8 +152,8 @@ const PurchasePage: React.FC = () => {
   const [tierPickerItem, setTierPickerItem] = useState<Item | null>(null);
   const [isFooterExpanded, setIsFooterExpanded] = useState(false);
   const [isTabletBreakdownOpen, setIsTabletBreakdownOpen] = useState(false);
-  const [isMoreOpen, setIsMoreOpen] = useState(false);
-  const [isFilterOpen, setIsFilterOpen] = useState(false);
+    const [isMoreOpen, setIsMoreOpen] = useState(false);
+    const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [showPhotos, setShowPhotos] = useState<boolean | null>(null);
 
@@ -1134,8 +1134,8 @@ const PurchasePage: React.FC = () => {
             className={`${META_INPUT} w-[7.25rem] cursor-pointer`}
           />
         </label>
-        {renderPhotosToggle()}
-      </div>
+                {renderPhotosToggle()}
+              </div>
     </header>
   );
 
@@ -1167,7 +1167,6 @@ const PurchasePage: React.FC = () => {
               <input type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} className={`${META_INPUT} w-full`} />
             </label>
           </div>
-
           {items.length > 0 && (
             <button type="button" onClick={() => { setIsMoreOpen(false); handleClearCart(); }}
               className="inline-flex items-center justify-center gap-2 h-11 rounded-sm text-sm font-medium text-[#d5000c] bg-[#ffeef0]">
@@ -1379,9 +1378,9 @@ const PurchasePage: React.FC = () => {
     );
   };
   // Drawers / pickers / add-item popup — identical in both views
-  const renderCommonOverlays = () => (
+    const renderCommonOverlays = () => (
     <>
-      {renderRateConfirm()}
+            {renderRateConfirm()}
       <PaymentDrawer
         mode='purchase'
         payingOut

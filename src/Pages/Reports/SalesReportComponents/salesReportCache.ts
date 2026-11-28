@@ -18,12 +18,13 @@ const mapSale = (snap: QueryDocumentSnapshot): SaleRecord => {
     salesmanName: data.salesmanName || '',
     createdAt:
       data.createdAt instanceof Timestamp ? data.createdAt.toMillis() : Date.now(),
-    items: toPlain(data.items || []),
+        items: toPlain(data.items || []),
+    isImported: data.isImported === true,
   };
 };
 
 const salesCache = createRangeCache<SaleRecord>({
-  name: 'salesReportCache',
+  name: 'salesReportCacheV2',
   collectionName: 'sales',
   mapDoc: mapSale,
 });

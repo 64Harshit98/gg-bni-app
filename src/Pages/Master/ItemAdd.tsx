@@ -77,6 +77,27 @@ const validateSkuFormat = (raw: string): string | null => {
   return null;
 };
 
+type DiscountMode = 'percent' | 'amount';
+
+// Converts a discount entered as % or as ₹ into a percentage of `base`.
+// Returns null when the amount cannot be applied (negative, base missing, or more than base).
+const discountToPercent = (value: number, mode: DiscountMode, base: number): number | null => {
+  if (!value) return 0;
+  if (mode === 'percent') return value;
+  if (value < 0 || base <= 0 || value > base) return null;
+  return Math.round((value / base) * 100 * 10000) / 10000; // 4 decimals
+};
+
+// Bulk import cell: "5" / "5%" = percent, "₹50" / "Rs 50" / "50 INR" = amount
+const parseDiscountCell = (raw: string, base: number): { percent: number; ok: boolean } => {
+  const s = raw.trim();
+  if (!s) return { percent: 0, ok: true };
+  const isAmount = /^(₹|rs\.?|inr)/i.test(s) || /(₹|rs\.?|inr)$/i.test(s);
+  const num = parseFloat(s.replace(/[^0-9.\-]/g, '')) || 0;
+  const percent = discountToPercent(num, isAmount ? 'amount' : 'percent', base);
+  return percent === null ? { percent: 0, ok: false } : { percent, ok: true };
+};
+
 const formatImageUrl = (url: string | null | undefined): string | null => {
   if (!url) return null;
   let cleanUrl = url.trim();
@@ -234,6 +255,9 @@ const ADD_ITEM_CSS = `
 .ai-margin--neg{background:var(--danger-soft);color:var(--danger)}
 .ai-margin--empty{background:var(--surface-sunken);color:var(--ink-subtle);font-weight:400}
 .ai-margin i{color:inherit;font-weight:400;font-size:12px}
+.ai-mode{display:inline-flex;flex:none;padding:2px;gap:2px;background:var(--surface-sunken);border:1px solid var(--border);border-radius:4px}
+.ai-mode button{width:26px;height:24px;border:0;border-radius:3px;background:transparent;color:var(--ink-muted);font-size:12px;font-weight:600;font-family:inherit;cursor:pointer;line-height:24px;padding:0}
+.ai-mode button[aria-pressed="true"]{background:var(--surface);color:var(--primary-text);box-shadow:var(--shadow-card)}
 
 /* image block */
 .ai-img{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px 16px;align-items:center}
@@ -463,6 +487,8 @@ const ItemAdd: React.FC<ItemAddProps> = ({
   const [itemPurchasePrice, setItemPurchasePrice] = useState<string>('');
   const [itemDiscount, setItemDiscount] = useState<string>('');
   const [PurchaseDiscount, setPurchaseDiscount] = useState<string>('');
+  const [itemDiscountMode, setItemDiscountMode] = useState<DiscountMode>('percent');
+  const [purchaseDiscountMode, setPurchaseDiscountMode] = useState<DiscountMode>('percent');
   const [itemTax, setItemTax] = useState<string>('');
   const [itemAmount, setItemAmount] = useState<string>('');
   const [restockQuantity, setRestockQuantity] = useState<string>('');
@@ -658,6 +684,8 @@ const ItemAdd: React.FC<ItemAddProps> = ({
         if (parsed.itemPurchasePrice) setItemPurchasePrice(parsed.itemPurchasePrice);
         if (parsed.itemDiscount) setItemDiscount(parsed.itemDiscount);
         if (parsed.PurchaseDiscount) setPurchaseDiscount(parsed.PurchaseDiscount);
+        if (parsed.itemDiscountMode) setItemDiscountMode(parsed.itemDiscountMode);
+        if (parsed.purchaseDiscountMode) setPurchaseDiscountMode(parsed.purchaseDiscountMode);
         if (parsed.itemTax) setItemTax(parsed.itemTax);
         if (parsed.itemAmount) setItemAmount(parsed.itemAmount);
         if (parsed.restockQuantity) setRestockQuantity(parsed.restockQuantity);
@@ -694,11 +722,11 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     if (isModal) return; // NEW: don't pollute the normal Add-Item draft when used as a popup
     const draft = {
       itemName, itemMRP, itemSalesPrice, itemPurchasePrice, itemDiscount,
-      PurchaseDiscount, itemTax, itemAmount, restockQuantity, itemDescription, selectedCategories,
+      PurchaseDiscount, itemDiscountMode, purchaseDiscountMode, itemTax, itemAmount, restockQuantity, itemDescription, selectedCategories,
       itemBarcode, hsnCode, itemUnit, packetSize, moq, imageUrl, priceTiers, quantitySlabs, customFields
     };
     sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
-  }, [itemName, itemMRP, itemSalesPrice, itemPurchasePrice, itemDiscount, PurchaseDiscount, itemTax, itemAmount, restockQuantity, itemDescription, selectedCategories, itemBarcode, hsnCode, itemUnit, packetSize, moq, imageUrl, priceTiers, quantitySlabs, customFields]);
+  }, [itemName, itemMRP, itemSalesPrice, itemPurchasePrice, itemDiscount, PurchaseDiscount, itemDiscountMode, purchaseDiscountMode, itemTax, itemAmount, restockQuantity, itemDescription, selectedCategories, itemBarcode, hsnCode, itemUnit, packetSize, moq, imageUrl, priceTiers, quantitySlabs, customFields]);
 
   const getUnitLabel = () => {
     if (activeStep > 0) return '1 pcs'; // tutorial sample data uses "pcs"
@@ -821,6 +849,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     setItemPurchasePrice('');
     setItemDiscount('');
     setPurchaseDiscount('');
+    if (!keep) { setItemDiscountMode('percent'); setPurchaseDiscountMode('percent'); }
     if (!keep) setItemTax('');
     setItemAmount('');
     setRestockQuantity('');
@@ -1180,8 +1209,17 @@ const ItemAdd: React.FC<ItemAddProps> = ({
       setModal({ message: 'Please enter a valid quantity for the Packet.', type: State.ERROR }); return;
     }
 
-    let finalSaleDiscount = parseFloat(itemDiscount) || 0;
-    let finalPurchaseDiscount = parseFloat(PurchaseDiscount) || 0;
+    // Discount can be typed as % or as ₹ — always saved as a percentage
+    const salePct = discountToPercent(parseFloat(itemDiscount) || 0, itemDiscountMode, saleValue || mrpValue);
+    if (salePct === null) {
+      setModal({ message: 'Sale discount amount must be more than 0 and not more than the sales price.', type: State.ERROR }); return;
+    }
+    const purchasePct = discountToPercent(parseFloat(PurchaseDiscount) || 0, purchaseDiscountMode, purchaseValue || mrpValue);
+    if (purchasePct === null) {
+      setModal({ message: 'Purchase discount amount must be more than 0 and not more than the purchase price.', type: State.ERROR }); return;
+    }
+    let finalSaleDiscount = salePct;
+    let finalPurchaseDiscount = purchasePct;
     if (mrpValue > 0 && purchaseValue > 0) finalPurchaseDiscount = 0;
 
     // --- FIX: Fallback to auto-generated barcode if input is empty ---
@@ -1431,7 +1469,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
       // Breaks down WHY rows failed, since "missing prices or Name" was a
       // catch-all covering several unrelated validation rules — makes the
       // actual rejection reason visible instead of a single opaque count.
-      const failReasons = { missingPrice: 0, invalidPricing: 0, purchasePriceRequired: 0, unknownLocation: 0, negativeValue: 0, invalidBarcode: 0, other: 0 };
+      const failReasons = { missingPrice: 0, invalidPricing: 0, purchasePriceRequired: 0, unknownLocation: 0, negativeValue: 0, invalidBarcode: 0, invalidDiscount: 0, other: 0 };
       // Details of every failed row (Excel row number, item name, barcode, reason)
       const failedRows: { row: number; name: string; barcode: string; reason: string }[] = [];
 
@@ -1483,8 +1521,9 @@ const ItemAdd: React.FC<ItemAddProps> = ({
         let rowMRP = parseFloat(safeGetVal(row, 3)) || 0;
         let rowSale = parseFloat(safeGetVal(row, 4)) || 0;
         const rowPurchase = parseFloat(safeGetVal(row, 5)) || 0;
-        const rowSaleDiscount = parseFloat(safeGetVal(row, 6)) || 0;
-        const rowPurchaseDiscount = parseFloat(safeGetVal(row, 7)) || 0;
+        // Read as text: "5" / "5%" = percent, "₹50" / "Rs 50" = amount (converted below once prices are final)
+        const rowSaleDiscountRaw = safeGetVal(row, 6);
+        const rowPurchaseDiscountRaw = safeGetVal(row, 7);
         const rowTax = parseFloat(safeGetVal(row, 8)) || 0;
         const rowHsn = safeGetVal(row, 9);
         let csvCategoryValue = safeGetVal(row, 10);
@@ -1532,6 +1571,12 @@ const ItemAdd: React.FC<ItemAddProps> = ({
           rowSale = existingItem.salesPrice || 0;
         }
 
+        // Prices are final here, so ₹ discounts can be turned into % of the right base
+        const saleDiscParsed = parseDiscountCell(rowSaleDiscountRaw, rowSale || rowMRP);
+        const purDiscParsed = parseDiscountCell(rowPurchaseDiscountRaw, rowPurchase || rowMRP);
+        const rowSaleDiscount = saleDiscParsed.percent;
+        const rowPurchaseDiscount = purDiscParsed.percent;
+
         // --- STRICT VALIDATION FIX ---
         // Catches bad data early and increments fail count properly
         let rowIsValid = true;
@@ -1541,6 +1586,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
         else if (itemSettings.requirePurchasePrice && rowPurchase <= 0) { rowIsValid = false; failReasons.purchasePriceRequired++; rowFailMsg = 'Purchase Price required'; }
         else if (trimmedLocation && !isShopLocation && !targetGodownId) { rowIsValid = false; failReasons.unknownLocation++; rowFailMsg = `Unknown location "${rowLocationStr}"`; }
         else if (rowBarcodeStr && !existingItem && validateSkuFormat(rowBarcodeStr)) { rowIsValid = false; failReasons.invalidBarcode++; rowFailMsg = 'Invalid barcode (letters, numbers, - and _ only, max 100)'; }
+        else if (!saleDiscParsed.ok || !purDiscParsed.ok) { rowIsValid = false; failReasons.invalidDiscount++; rowFailMsg = 'Discount amount is negative or more than the price'; }
 
         // --- NEGATIVE VALUE GUARD ---
         // Only checks MRP/Sale/Purchase price and their discounts — the
@@ -1752,6 +1798,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
         if (failReasons.purchasePriceRequired > 0) reasonParts.push(`${failReasons.purchasePriceRequired} missing Purchase Price`);
         if (failReasons.unknownLocation > 0) reasonParts.push(`${failReasons.unknownLocation} unknown Location`);
         if (failReasons.negativeValue > 0) reasonParts.push(`${failReasons.negativeValue} negative values`);
+        if (failReasons.invalidDiscount > 0) reasonParts.push(`${failReasons.invalidDiscount} invalid discount`);
         if (failReasons.other > 0) reasonParts.push(`${failReasons.other} save errors`);
         setImportFailures(failedRows);
         setImportReasonSummary(reasonParts);
@@ -1818,8 +1865,8 @@ const ItemAdd: React.FC<ItemAddProps> = ({
       { header: '● MRP', note: 'Max Retail Price (₹)  Required if Sale Price blank', type: 'O', width: 13, field: 'mrp' },
       { header: '★ Sales Price', note: 'Selling price (₹)  Required if MRP blank', type: 'R', width: 14, field: 'salesPrice' },
       { header: '● Purchase Price', note: 'Your cost price (₹)', type: 'O', width: 17, field: 'purchasePrice' },
-      { header: '● Sale Disc (%)', note: 'Default customer discount  e.g. 5', type: 'O', width: 14, field: 'discount' },
-      { header: '● Purchase Disc (%)', note: 'Supplier discount  e.g. 3', type: 'O', width: 16, field: 'purchasediscount' },
+      { header: '● Sale Disc', note: 'Percent or amount  e.g. 5 or 5% or ₹10', type: 'O', width: 16, field: 'discount' },
+      { header: '● Purchase Disc', note: 'Percent or amount  e.g. 3 or ₹5', type: 'O', width: 16, field: 'purchasediscount' },
       { header: '● Tax (%)', note: 'GST/VAT rate  e.g. 18', type: 'O', width: 10, field: 'tax' },
       { header: '● HSN Code', note: '6-digit HSN / SAC code', type: 'O', width: 13, field: 'hsnCode' },
       { header: '▲ Category', note: 'Group name – new category auto-created', type: 'L', width: 18, field: 'itemGroupId' },
@@ -1855,7 +1902,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
 
     const baseSampleRows = [
       ['Amul Butter 500g', '', 250, 240, 190, 0, 2, 5, '0402', 'Dairy', 50, SHOP_NAME, 10, 1, 'https://example.com/amul.jpg', 'Fresh Amul butter, 500g pack, ideal for baking and spreads.'],
-      ['Parle-G Biscuit', '1002', 10, 10, 7, 0, 0, 0, '', 'Snacks', 200, '', 20, 10, '', 'Classic glucose biscuits, pack of 10.'],
+      ['Parle-G Biscuit', '1002', 10, 10, 7, '₹1', 0, 0, '', 'Snacks', 200, '', 20, 10, '', 'Classic glucose biscuits, pack of 10.'],
     ];
     const customSample = [['356938035643809', '1 Year', ''], ['', '', '']];
     const sampleRows = baseSampleRows.map((r, i) => [...r, ...(enableCustomFields ? customSample[i] : [])]);
@@ -1997,6 +2044,11 @@ const ItemAdd: React.FC<ItemAddProps> = ({
         : 'Add purchase price';
   const pvOff = pvMrp > 0 && pvSale > 0 && pvSale < pvMrp ? Math.round(((pvMrp - pvSale) / pvMrp) * 100) : 0;
   const pvStock = parseInt(dStock, 10) || 0;
+  // live "= x%" hint when the discount is typed in ₹
+  const saleDiscPct = discountToPercent(toNum(dDiscount), itemDiscountMode, pvSale || pvMrp);
+  const purDiscPct = discountToPercent(toNum(dPurDiscount), purchaseDiscountMode, pvCost || pvMrp);
+  const pctHint = (pct: number | null, base: number) =>
+    pct === null ? 'Amount is more than the price' : pct > 0 ? `≈ ${pct.toFixed(2)}% of ${inr(base)}` : undefined;
   const pvGroup = isTut
     ? SAMPLE_ITEM.category
     : itemGroups.find(g => g.id === selectedCategories[0])?.name;
@@ -2022,6 +2074,13 @@ const ItemAdd: React.FC<ItemAddProps> = ({
       <b>{title}</b>
       {right}
     </div>
+  );
+
+  const discToggle = (mode: DiscountMode, setMode: (m: DiscountMode) => void) => (
+    <span className="ai-mode" role="group" aria-label="Discount type">
+      <button type="button" aria-pressed={mode === 'percent'} onClick={() => setMode('percent')}>%</button>
+      <button type="button" aria-pressed={mode === 'amount'} onClick={() => setMode('amount')}>₹</button>
+    </span>
   );
 
   const segToggle = (
@@ -2453,17 +2512,19 @@ const ItemAdd: React.FC<ItemAddProps> = ({
                   </div>,
                   { req: !!itemSettings?.requirePurchasePrice, hint: 'What you pay the supplier' })}
                 {fl('Sale discount',
-                  <div className="ai-field">
-                    <input type="number" value={dDiscount} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemDiscount(e.target.value)} placeholder="0" />
-                    <i>%</i>
+                  <div className="ai-field" style={{ paddingRight: 6 }}>
+                    {itemDiscountMode === 'amount' && <i>₹</i>}
+                    <input type="number" min="0" value={dDiscount} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemDiscount(e.target.value)} placeholder="0" />
+                    {discToggle(itemDiscountMode, setItemDiscountMode)}
                   </div>,
-                  { req: !!itemSettings?.requireSaleDiscount })}
+                  { req: !!itemSettings?.requireSaleDiscount, hint: itemDiscountMode === 'amount' ? pctHint(saleDiscPct, pvSale || pvMrp) : undefined })}
                 {fl('Purchase discount',
-                  <div className="ai-field">
-                    <input type="number" value={dPurDiscount} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setPurchaseDiscount(e.target.value)} placeholder="0" />
-                    <i>%</i>
+                  <div className="ai-field" style={{ paddingRight: 6 }}>
+                    {purchaseDiscountMode === 'amount' && <i>₹</i>}
+                    <input type="number" min="0" value={dPurDiscount} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setPurchaseDiscount(e.target.value)} placeholder="0" />
+                    {discToggle(purchaseDiscountMode, setPurchaseDiscountMode)}
                   </div>,
-                  { req: !!itemSettings?.requirePurchaseDiscount })}
+                  { req: !!itemSettings?.requirePurchaseDiscount, hint: purchaseDiscountMode === 'amount' ? pctHint(purDiscPct, pvCost || pvMrp) : undefined })}
                 {fl('Your margin',
                   <div className={`ai-field ai-margin${pvMargin === null ? ' ai-margin--empty' : pvMargin < 0 ? ' ai-margin--neg' : ''}`}>
                     {pvMargin === null ? (

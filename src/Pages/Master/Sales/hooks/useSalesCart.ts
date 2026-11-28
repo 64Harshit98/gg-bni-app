@@ -38,6 +38,8 @@ interface UseSalesCartParams {
     dbOperations: any;
     setModal: (modal: { message: string; type: State } | null) => void;
     companyId?: string; // 👈 NEW — needed to scope the cart draft per company
+    /** Called when a scanned barcode matches no item at all → Sales opens "New item" sheet */
+    onUnknownBarcode?: (barcode: string) => void;
 }
 
 // Owns item/cart management — moved verbatim from Sales.tsx: the `items`
@@ -62,6 +64,7 @@ export const useSalesCart = ({
     dbOperations,
     setModal,
     companyId, // 👈 NEW
+    onUnknownBarcode,
 }: UseSalesCartParams) => {
     const draftKey = companyId ? `sales_cart_draft_${companyId}` : null; // 👈 NEW
     // Sales Settings: take the item's discount off the sale price instead of MRP (see sales.discountBase.ts)
@@ -563,6 +566,12 @@ export const useSalesCart = ({
 
             const hasAnyItemWithoutBarcode = availableItems.some(item => !(item.barcode || '').trim());
             if (!hasAnyItemWithoutBarcode) {
+                // Nothing to link this barcode to → offer to create it as a new item
+                if (onUnknownBarcode) {
+                    setIsScannerOpen(false);
+                    onUnknownBarcode(cleanBarcode);
+                    return { status: 'not_found', message: `New item: ${cleanBarcode}` };
+                }
                 return { status: 'not_found', message: `Not found: ${cleanBarcode}` };
             }
             setIsScannerOpen(false);

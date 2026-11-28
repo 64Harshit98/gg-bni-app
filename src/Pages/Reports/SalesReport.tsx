@@ -15,6 +15,7 @@ import {
   ShoppingBag,
   Tag,
   RefreshCw,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -47,6 +48,8 @@ import PaymentModeCard from './SalesReportComponents/PaymentModeCard';
 import DownloadMenu from './SalesReportComponents/DownloadMenu';
 import CustomRangePanel from './SalesReportComponents/CustomRangePanel';
 import SaleBillPanel from './SalesReportComponents/SaleBillPanel';
+import { ImportWizard } from '../Master/Import/ImportWizard';
+import { ImportedBadge, isImportedRecord } from '../../Components/ImportedBadge';
 import { Modal } from '../../constants/Modal';
 import { useAuth } from '../../context/auth-context';
 import { useCatalogueData } from '../../context/CatalogueDataContext';
@@ -287,7 +290,8 @@ const SalesReport: React.FC = () => {
   const [payModeFilter, setPayModeFilter] = useState<PayMode | 'all'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   // The bill open in the detail panel (side panel on desktop, bottom sheet on mobile).
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [isImportOpen, setIsImportOpen] = useState(false);
   const [feedbackModal, setFeedbackModal] = useState({
     isOpen: false,
     type: State.INFO,
@@ -1531,6 +1535,16 @@ const SalesReport: React.FC = () => {
         />
       )}
 
+           {isImportOpen && (
+        <ImportWizard
+          entity="sales"
+          voucherName={salesSettings?.voucherName}
+          availableItems={catalogueItems}
+          onClose={() => setIsImportOpen(false)}
+          onImported={refresh}
+        />
+      )}
+
       {/* HEADER */}
       <header className="mb-4 flex items-center gap-2 md:gap-3">
         <div className="flex-shrink-0">
@@ -1559,6 +1573,18 @@ const SalesReport: React.FC = () => {
           </div>
         </div>
 
+              {/* Import from Excel */}
+<button
+  type="button"
+  onClick={() => setIsImportOpen(true)}
+  title="Import sales from an Excel or CSV file"
+  className="hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-sm border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-700 transition hover:border-blue-300 hover:bg-blue-100 md:inline-flex"
+>
+  <Upload size={15} />
+  <span className="lg:hidden">Import</span>
+  <span className="hidden lg:inline">Import from Excel</span>
+</button>
+
         {/* Desktop search */}
         <div className="relative hidden w-72 md:block">
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -1580,8 +1606,15 @@ const SalesReport: React.FC = () => {
           )}
         </div>
 
-        {/* Mobile actions */}
+               {/* Mobile actions */}
         <div className="flex items-center md:hidden">
+          <button
+            onClick={() => setIsImportOpen(true)}
+            aria-label="Import from Excel"
+            className="rounded-sm p-2 text-slate-700 transition hover:bg-slate-200"
+          >
+            <Upload size={20} />
+          </button>
           <button
             onClick={() => setShowSearch((s) => !s)}
             aria-label="Search"
@@ -1879,7 +1912,10 @@ const SalesReport: React.FC = () => {
                         className={`cursor-pointer border-t border-line transition ${isOpen ? 'bg-blue-50' : 'hover:bg-sunken'}`}
                       >
                         <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatFullDate(sale.createdAt)}</td>
-                        <td className="whitespace-nowrap px-4 py-3 font-semibold text-blue-600">{sale.invoiceNumber}</td>
+                                                <td className="whitespace-nowrap px-4 py-3 font-semibold text-blue-600">
+                          {sale.invoiceNumber}
+                          {isImportedRecord(sale) && <ImportedBadge className="ml-2" />}
+                        </td>
                         <td className="px-4 py-3">
                           <p className="text-slate-800">{partyLabel(sale)}</p>
                           {!isWalkIn(sale) && sale.partyNumber && (
@@ -1934,8 +1970,9 @@ const SalesReport: React.FC = () => {
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="truncate font-semibold text-slate-900">{sale.invoiceNumber}</span>
+                                   <span className="truncate font-semibold text-slate-900">{sale.invoiceNumber}</span>
                   {renderPayBadge(sale)}
+                  {isImportedRecord(sale) && <ImportedBadge />}
                 </div>
                 <span className="shrink-0 font-semibold text-slate-900">{formatCurrency(sale.totalAmount)}</span>
               </div>

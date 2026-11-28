@@ -71,6 +71,43 @@ const calcTierPrice = (base: string, qty: number): string => {
     return String(Math.round(b * qty * 100) / 100);
 };
 
+type DiscountMode = 'percent' | 'amount';
+
+// Converts a discount typed as % or as ₹ into a percentage of `base`.
+// Returns null when the amount cannot be applied (negative, base missing, or more than base).
+const discountToPercent = (value: number, mode: DiscountMode, base: number): number | null => {
+    if (!value) return 0;
+    if (mode === 'percent') return value;
+    if (value < 0 || base <= 0 || value > base) return null;
+    return Math.round((value / base) * 100 * 10000) / 10000; // 4 decimals
+};
+
+// Small % / ₹ switch that sits inside the discount input
+const DiscountModeToggle: React.FC<{
+    mode: DiscountMode;
+    onChange: (m: DiscountMode) => void;
+    disabled?: boolean;
+}> = ({ mode, onChange, disabled }) => (
+    <span
+        role="group"
+        aria-label="Discount type"
+        className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex gap-0.5 rounded-sm border border-(--dr-line) bg-(--dr-sunken) p-0.5"
+    >
+        {(['percent', 'amount'] as const).map(m => (
+            <button
+                key={m}
+                type="button"
+                disabled={disabled}
+                aria-pressed={mode === m}
+                onClick={() => onChange(m)}
+                className={`h-6 w-6 rounded-sm text-xs font-semibold disabled:opacity-45 ${mode === m ? 'bg-white text-(--dr-primary) shadow-[0_1px_2px_rgba(21,48,140,0.1)]' : 'text-[#45556c]'}`}
+            >
+                {m === 'percent' ? '%' : '₹'}
+            </button>
+        ))}
+    </span>
+);
+
 // Brought over the formatImageUrl function from ItemAdd ...
 
 // Brought over the formatImageUrl function from ItemAdd to ensure Drive/Dropbox links work seamlessly
@@ -303,6 +340,11 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
     const [additionalImagePreviews, setAdditionalImagePreviews] = useState<string[]>([]);
     const [existingAdditionalUrls, setExistingAdditionalUrls] = useState<string[]>([]);
     const [unitChangeWarning, setUnitChangeWarning] = useState(false);
+    // Discounts are always stored as %, these only drive what the input shows
+    const [saleDiscMode, setSaleDiscMode] = useState<DiscountMode>('percent');
+    const [purDiscMode, setPurDiscMode] = useState<DiscountMode>('percent');
+    const [saleDiscAmt, setSaleDiscAmt] = useState('');
+    const [purDiscAmt, setPurDiscAmt] = useState('');
     const [variantIds, setVariantIds] = useState<string[]>([]);
     const [priceTiers, setPriceTiers] = useState<PriceTierForm[]>([]);
     const [quantitySlabs, setQuantitySlabs] = useState<QuantitySlab[]>([]);
@@ -401,6 +443,10 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                         restockQuantity: (liveData as any).restockQuantity ?? undefined,
                     });
 
+                    setSaleDiscMode('percent');
+                    setPurDiscMode('percent');
+                    setSaleDiscAmt('');
+                    setPurDiscAmt('');
                     setPriceTiers(((liveData as any).priceTiers || []).map(toPriceTierForm));   // 👈 NEW
                     setQuantitySlabs(liveData.quantitySlabs || []);
                     setCustomFields(((liveData as any).customFields || []).map((f: CustomField) => ({ ...f, id: f.id || crypto.randomUUID() })));
@@ -534,78 +580,113 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
         }));
     };
 
+    // Base used to turn a ₹ discount into %: sale price (or MRP if blank) / purchase price (or MRP if blank)
+    const saleDiscBase = Number(formData.salesPrice || 0) || Number(formData.mrp || 0);
+    const purDiscBase = Number(formData.purchasePrice || 0) || Number(formData.mrp || 0);
+
+    // Going to ₹ shows the current % as an amount. Going back to % needs nothing: formData already holds the % (kept in sync below).
+    const switchSaleDiscMode = (m: DiscountMode) => {
+        if (m === saleDiscMode) return;
+        if (m === 'amount') {
+            const pct = Number(formData.discount || 0);
+            setSaleDiscAmt(pct > 0 && saleDiscBase > 0 ? String(Math.round(saleDiscBase * pct) / 100) : '');
+        }
+        setSaleDiscMode(m);
+    };
+    const switchPurDiscMode = (m: DiscountMode) => {
+        if (m === purDiscMode) return;
+        if (m === 'amount') {
+            const pct = Number(formData.purchasediscount || 0);
+            setPurDiscAmt(pct > 0 && purDiscBase > 0 ? String(Math.round(purDiscBase * pct) / 100) : '');
+        }
+        setPurDiscMode(m);
+    };
+
+    // While in ₹ mode keep formData's % in step with the amount (and with price changes),
+    // so the summary card, draft preview and save all keep reading a plain %.
+    useEffect(() => {
+        if (saleDiscMode !== 'amount') return;
+        const pct = discountToPercent(Number(saleDiscAmt) || 0, 'amount', saleDiscBase);
+        if (pct !== null) setFormData(prev => ({ ...prev, discount: pct }));
+    }, [saleDiscMode, saleDiscAmt, saleDiscBase]);
+    useEffect(() => {
+        if (purDiscMode !== 'amount') return;
+        const pct = discountToPercent(Number(purDiscAmt) || 0, 'amount', purDiscBase);
+        if (pct !== null) setFormData(prev => ({ ...prev, purchasediscount: pct }));
+    }, [purDiscMode, purDiscAmt, purDiscBase]);
+
     const addPriceTier = () => {
         setPriceTiers(prev => [...prev, emptyPriceTierForm()]);
     };
 
     const updatePriceTier = (id: string, field: keyof PriceTierForm, value: string) => {
-    setPriceTiers(prev =>
-        prev.map(t => {
-            if (t.id !== id) return t;
-            const updated: any = { ...t, [field]: value };
+        setPriceTiers(prev =>
+            prev.map(t => {
+                if (t.id !== id) return t;
+                const updated: any = { ...t, [field]: value };
 
-            // Quantity changed -> auto-fill price fields that are empty
-            // or still hold the previous auto-calculated value (not manually edited)
-            if (field === 'quantity') {
-                const oldQty = parseFloat(String(t.quantity)) || 0;
-                const newQty = parseFloat(value) || 0;
-                const sync = (cur: any, base: string, key: string) => {
-                    const curStr = String(cur ?? '');
-                    return curStr === '' || curStr === calcTierPrice(base, oldQty)
-                        ? calcTierPrice(base, newQty)
-                        : (t as any)[key];
-                };
-                updated.mrp = sync(t.mrp, String(formData.mrp ?? ''), 'mrp');
-                updated.salesPrice = sync(t.salesPrice, String(formData.salesPrice ?? ''), 'salesPrice');
-                updated.purchasePrice = sync(t.purchasePrice, String(formData.purchasePrice ?? ''), 'purchasePrice');
-            }
-            return updated;
-        })
-    );
-};
+                // Quantity changed -> auto-fill price fields that are empty
+                // or still hold the previous auto-calculated value (not manually edited)
+                if (field === 'quantity') {
+                    const oldQty = parseFloat(String(t.quantity)) || 0;
+                    const newQty = parseFloat(value) || 0;
+                    const sync = (cur: any, base: string, key: string) => {
+                        const curStr = String(cur ?? '');
+                        return curStr === '' || curStr === calcTierPrice(base, oldQty)
+                            ? calcTierPrice(base, newQty)
+                            : (t as any)[key];
+                    };
+                    updated.mrp = sync(t.mrp, String(formData.mrp ?? ''), 'mrp');
+                    updated.salesPrice = sync(t.salesPrice, String(formData.salesPrice ?? ''), 'salesPrice');
+                    updated.purchasePrice = sync(t.purchasePrice, String(formData.purchasePrice ?? ''), 'purchasePrice');
+                }
+                return updated;
+            })
+        );
+    };
 
     const removePriceTier = (id: string) => {
-    setPriceTiers(prev => prev.filter(t => t.id !== id));
-};
+        setPriceTiers(prev => prev.filter(t => t.id !== id));
+    };
 
-// Keep untouched tier prices in sync when the base prices change
-const prevBaseRef = useRef({
-    mrp: String(formData.mrp ?? ''),
-    sale: String(formData.salesPrice ?? ''),
-    purchase: String(formData.purchasePrice ?? ''),
-});
-useEffect(() => {
-    const cur = {
+    // Keep untouched tier prices in sync when the base prices change
+    const prevBaseRef = useRef({
         mrp: String(formData.mrp ?? ''),
         sale: String(formData.salesPrice ?? ''),
         purchase: String(formData.purchasePrice ?? ''),
-    };
-    const old = prevBaseRef.current;
-    prevBaseRef.current = cur;
-    if (old.mrp === cur.mrp && old.sale === cur.sale && old.purchase === cur.purchase) return;
+    });
+    useEffect(() => {
+        const cur = {
+            mrp: String(formData.mrp ?? ''),
+            sale: String(formData.salesPrice ?? ''),
+            purchase: String(formData.purchasePrice ?? ''),
+        };
+        const old = prevBaseRef.current;
+        prevBaseRef.current = cur;
+        if (old.mrp === cur.mrp && old.sale === cur.sale && old.purchase === cur.purchase) return;
 
-    // Item abhi load ho raha hai (form fill ho raha) -> tiers ko mat chhedo
-    if (loadedItemId === null || loadedItemId !== item?.id) return;
+        // Item abhi load ho raha hai (form fill ho raha) -> tiers ko mat chhedo
+        if (loadedItemId === null || loadedItemId !== item?.id) return;
 
-    setPriceTiers(prev =>
-        prev.map(t => {
-            const qty = parseFloat(String(t.quantity)) || 0;
-            if (!qty) return t;
-            const sync = (curVal: any, oldBase: string, newBase: string) => {
-                const curStr = String(curVal ?? '');
-                return curStr === '' || curStr === calcTierPrice(oldBase, qty)
-                    ? calcTierPrice(newBase, qty)
-                    : curVal;
-            };
-            return {
-                ...t,
-                mrp: sync(t.mrp, old.mrp, cur.mrp),
-                salesPrice: sync(t.salesPrice, old.sale, cur.sale),
-                purchasePrice: sync(t.purchasePrice, old.purchase, cur.purchase),
-            };
-        })
-    );
-}, [formData.mrp, formData.salesPrice, formData.purchasePrice]);
+        setPriceTiers(prev =>
+            prev.map(t => {
+                const qty = parseFloat(String(t.quantity)) || 0;
+                if (!qty) return t;
+                const sync = (curVal: any, oldBase: string, newBase: string) => {
+                    const curStr = String(curVal ?? '');
+                    return curStr === '' || curStr === calcTierPrice(oldBase, qty)
+                        ? calcTierPrice(newBase, qty)
+                        : curVal;
+                };
+                return {
+                    ...t,
+                    mrp: sync(t.mrp, old.mrp, cur.mrp),
+                    salesPrice: sync(t.salesPrice, old.sale, cur.sale),
+                    purchasePrice: sync(t.purchasePrice, old.purchase, cur.purchase),
+                };
+            })
+        );
+    }, [formData.mrp, formData.salesPrice, formData.purchasePrice]);
 
     const addQuantitySlab = () => {
         setQuantitySlabs(prev => {
@@ -796,10 +877,28 @@ useEffect(() => {
             return;
         }
 
+        // Discount is stored as %. In ₹ mode, convert against the final prices.
+        const finalSaleDiscount = discountToPercent(
+            saleDiscMode === 'amount' ? Number(saleDiscAmt) || 0 : Number(formData.discount || 0),
+            saleDiscMode, saleDiscBase
+        );
+        if (finalSaleDiscount === null) {
+            setModal({ message: 'Sale discount amount must be more than 0 and not more than the sales price.', type: State.ERROR });
+            return;
+        }
+        const finalPurchaseDiscount = discountToPercent(
+            purDiscMode === 'amount' ? Number(purDiscAmt) || 0 : Number(formData.purchasediscount || 0),
+            purDiscMode, purDiscBase
+        );
+        if (finalPurchaseDiscount === null) {
+            setModal({ message: 'Purchase discount amount must be more than 0 and not more than the purchase price.', type: State.ERROR });
+            return;
+        }
+
         const newBarcode = String(formData.barcode || '').trim();
         const oldBarcode = String((item as any).barcode || '').trim();
 
-               if (!newBarcode) {
+        if (!newBarcode) {
             setModal({ message: "Barcode is required and cannot be empty.", type: State.ERROR });
             return;
         }
@@ -897,12 +996,12 @@ useEffect(() => {
                 mrp: Number(formData.mrp || 0),
                 salesPrice: Number(formData.salesPrice || 0),
                 purchasePrice: Number(formData.purchasePrice || 0),
-                purchasediscount: Number(formData.purchasediscount || 0),
+                purchasediscount: finalPurchaseDiscount,
                 stock: Number(formData.stock ?? (formData as any).Stock ?? 0),
                 tax: Number(formData.tax || 0),
                 taxRate: Number(formData.tax || 0),
                 hsnSac: String(formData.hsnSac || ''),
-                discount: Number(formData.discount || 0),
+                discount: finalSaleDiscount,
                 itemGroupId: selectedCategories[0] || '',
                 itemGroupIds: selectedCategories,
                 barcode: String(formData.barcode || ''),
@@ -1294,60 +1393,60 @@ useEffect(() => {
                                                         className="hidden"
                                                     />
                                                 </label>
-                                            {(existingAdditionalUrls.length > 0 || additionalImagePreviews.length > 0) && (
-                                                <div className="contents">
-                                                    {existingAdditionalUrls.map((url) => (
-                                                        <div key={url} className="relative w-14 h-14">
-                                                            <SafeImage
-                                                                src={url}
-                                                                className="w-full h-full object-cover rounded-sm border border-(--dr-line)"
-                                                                fallback={
-                                                                    <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
-                                                                        <FiPackage size={20} />
-                                                                    </div>
-                                                                }
-                                                                brokenFallback={
-                                                                    <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
-                                                                        <BrokenImageIcon size={20} />
-                                                                    </div>
-                                                                }
-                                                            />
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => removeExistingAdditionalImage(url)}
-                                                                disabled={isSaving}
-                                                                aria-label="Remove photo"
-                                                                className="absolute -top-1.5 -right-1.5 grid place-items-center bg-[#0f172b] text-white rounded-full w-5 h-5 text-[10px] leading-none"
-                                                            >✕</button>
-                                                        </div>
-                                                    ))}
-                                                    {additionalImagePreviews.map((src, idx) => (
-                                                        <div key={src + idx} className="relative w-14 h-14">
-                                                            <SafeImage
-                                                                src={src}
-                                                                className="w-full h-full object-cover rounded-sm border border-(--dr-line)"
-                                                                fallback={
-                                                                    <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
-                                                                        <FiPackage size={20} />
-                                                                    </div>
-                                                                }
-                                                                brokenFallback={
-                                                                    <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
-                                                                        <BrokenImageIcon size={20} />
-                                                                    </div>
-                                                                }
-                                                            />
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => removeNewAdditionalImage(idx)}
-                                                                disabled={isSaving}
-                                                                aria-label="Remove photo"
-                                                                className="absolute -top-1.5 -right-1.5 grid place-items-center bg-[#0f172b] text-white rounded-full w-5 h-5 text-[10px] leading-none"
-                                                            >✕</button>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            )}
+                                                {(existingAdditionalUrls.length > 0 || additionalImagePreviews.length > 0) && (
+                                                    <div className="contents">
+                                                        {existingAdditionalUrls.map((url) => (
+                                                            <div key={url} className="relative w-14 h-14">
+                                                                <SafeImage
+                                                                    src={url}
+                                                                    className="w-full h-full object-cover rounded-sm border border-(--dr-line)"
+                                                                    fallback={
+                                                                        <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
+                                                                            <FiPackage size={20} />
+                                                                        </div>
+                                                                    }
+                                                                    brokenFallback={
+                                                                        <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
+                                                                            <BrokenImageIcon size={20} />
+                                                                        </div>
+                                                                    }
+                                                                />
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => removeExistingAdditionalImage(url)}
+                                                                    disabled={isSaving}
+                                                                    aria-label="Remove photo"
+                                                                    className="absolute -top-1.5 -right-1.5 grid place-items-center bg-[#0f172b] text-white rounded-full w-5 h-5 text-[10px] leading-none"
+                                                                >✕</button>
+                                                            </div>
+                                                        ))}
+                                                        {additionalImagePreviews.map((src, idx) => (
+                                                            <div key={src + idx} className="relative w-14 h-14">
+                                                                <SafeImage
+                                                                    src={src}
+                                                                    className="w-full h-full object-cover rounded-sm border border-(--dr-line)"
+                                                                    fallback={
+                                                                        <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
+                                                                            <FiPackage size={20} />
+                                                                        </div>
+                                                                    }
+                                                                    brokenFallback={
+                                                                        <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
+                                                                            <BrokenImageIcon size={20} />
+                                                                        </div>
+                                                                    }
+                                                                />
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => removeNewAdditionalImage(idx)}
+                                                                    disabled={isSaving}
+                                                                    aria-label="Remove photo"
+                                                                    className="absolute -top-1.5 -right-1.5 grid place-items-center bg-[#0f172b] text-white rounded-full w-5 h-5 text-[10px] leading-none"
+                                                                >✕</button>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
                                             </div>
                                         </div>
                                     </div>
@@ -1591,17 +1690,39 @@ useEffect(() => {
                                                 </div>
                                             </FieldWrap>
 
-                                            <FieldWrap label="Sale discount" htmlFor="edit-discount">
+                                            <FieldWrap
+                                                label="Sale discount"
+                                                htmlFor="edit-discount"
+                                                hint={saleDiscMode === 'amount' && Number(saleDiscAmt) > 0
+                                                    ? (discountToPercent(Number(saleDiscAmt), 'amount', saleDiscBase) === null
+                                                        ? 'Amount is more than the price'
+                                                        : `≈ ${Number(formData.discount || 0).toFixed(2)}% of ${fmtINR(saleDiscBase)}`)
+                                                    : undefined}
+                                            >
                                                 <div className="relative">
-                                                    <input
-                                                        type="number" id="edit-discount" name="discount" step="0.01"
-                                                        value={formData.discount ?? ''}
-                                                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
-                                                        onChange={handleChange}
-                                                        className={`${INPUT_CLS} pr-8`}
-                                                        disabled={isSaving}
-                                                    />
-                                                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">%</span>
+                                                    {saleDiscMode === 'amount' && (
+                                                        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">₹</span>
+                                                    )}
+                                                    {saleDiscMode === 'amount' ? (
+                                                        <input
+                                                            type="number" id="edit-discount" step="0.01" min="0"
+                                                            value={saleDiscAmt}
+                                                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                            onChange={(e) => setSaleDiscAmt(e.target.value)}
+                                                            className={`${INPUT_CLS} pl-7 pr-[68px]`}
+                                                            disabled={isSaving}
+                                                        />
+                                                    ) : (
+                                                        <input
+                                                            type="number" id="edit-discount" name="discount" step="0.01" min="0"
+                                                            value={formData.discount ?? ''}
+                                                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                            onChange={handleChange}
+                                                            className={`${INPUT_CLS} pr-[68px]`}
+                                                            disabled={isSaving}
+                                                        />
+                                                    )}
+                                                    <DiscountModeToggle mode={saleDiscMode} onChange={switchSaleDiscMode} disabled={isSaving} />
                                                 </div>
                                             </FieldWrap>
 
@@ -1643,29 +1764,51 @@ useEffect(() => {
                                                 </div>
                                             </FieldWrap>
 
-                                            <FieldWrap label="Purchase discount" htmlFor="edit-purchasediscount">
+                                            <FieldWrap
+                                                label="Purchase discount"
+                                                htmlFor="edit-purchasediscount"
+                                                hint={purDiscMode === 'amount' && Number(purDiscAmt) > 0
+                                                    ? (discountToPercent(Number(purDiscAmt), 'amount', purDiscBase) === null
+                                                        ? 'Amount is more than the price'
+                                                        : `≈ ${Number(formData.purchasediscount || 0).toFixed(2)}% of ${fmtINR(purDiscBase)}`)
+                                                    : undefined}
+                                            >
                                                 <div className="relative">
-                                                    <input
-                                                        type="number" id="edit-purchasediscount" name="purchasediscount" step="0.01"
-                                                        value={formData.purchasediscount ?? ''}
-                                                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
-                                                        onChange={handleChange}
-                                                        className={`${INPUT_CLS} pr-8`}
-                                                        disabled={isSaving}
-                                                    />
-                                                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">%</span>
+                                                    {purDiscMode === 'amount' && (
+                                                        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">₹</span>
+                                                    )}
+                                                    {purDiscMode === 'amount' ? (
+                                                        <input
+                                                            type="number" id="edit-purchasediscount" step="0.01" min="0"
+                                                            value={purDiscAmt}
+                                                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                            onChange={(e) => setPurDiscAmt(e.target.value)}
+                                                            className={`${INPUT_CLS} pl-7 pr-[68px]`}
+                                                            disabled={isSaving}
+                                                        />
+                                                    ) : (
+                                                        <input
+                                                            type="number" id="edit-purchasediscount" name="purchasediscount" step="0.01" min="0"
+                                                            value={formData.purchasediscount ?? ''}
+                                                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                            onChange={handleChange}
+                                                            className={`${INPUT_CLS} pr-[68px]`}
+                                                            disabled={isSaving}
+                                                        />
+                                                    )}
+                                                    <DiscountModeToggle mode={purDiscMode} onChange={switchPurDiscMode} disabled={isSaving} />
                                                 </div>
                                             </FieldWrap>
 
                                             <FieldWrap label="Your profit">
-    <div className="flex h-10 items-center rounded-sm bg-(--dr-sunken) px-3 text-sm tabular-nums text-[#5b6b86]">
-        {uiProfit === null
-            ? (uiBase <= 0 && uiPurchase <= 0 ? 'Add both prices'
-                : uiBase <= 0 ? 'Add sales price or MRP'
-                : 'Add purchase price')
-            : fmtINR(uiProfit)}
-    </div>
-</FieldWrap>
+                                                <div className="flex h-10 items-center rounded-sm bg-(--dr-sunken) px-3 text-sm tabular-nums text-[#5b6b86]">
+                                                    {uiProfit === null
+                                                        ? (uiBase <= 0 && uiPurchase <= 0 ? 'Add both prices'
+                                                            : uiBase <= 0 ? 'Add sales price or MRP'
+                                                                : 'Add purchase price')
+                                                        : fmtINR(uiProfit)}
+                                                </div>
+                                            </FieldWrap>
 
                                             <FieldWrap label="Tax (%)" htmlFor="edit-tax" warn={taxWarn}>
                                                 <div className="relative">

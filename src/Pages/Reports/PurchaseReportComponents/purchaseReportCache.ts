@@ -18,12 +18,13 @@ const mapPurchase = (snap: QueryDocumentSnapshot): PurchaseRecord => {
     paymentMethods: toPlain(data.paymentMethods || {}),
     createdAt:
       data.createdAt instanceof Timestamp ? data.createdAt.toMillis() : Date.now(),
-    items: toPlain(data.items || []),
+        items: toPlain(data.items || []),
+    isImported: data.isImported === true,
   };
 };
 
 const purchaseCache = createRangeCache<PurchaseRecord>({
-  name: 'purchaseReportCache',
+  name: 'purchaseReportCacheV2',
   collectionName: 'purchases',
   mapDoc: mapPurchase,
 });

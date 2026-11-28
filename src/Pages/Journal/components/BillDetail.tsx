@@ -49,11 +49,12 @@ interface BillDetailProps {
   onEditPdc?: (invoice: Invoice, paymentIndex: number) => void;
   /** Sends through the connected WhatsApp provider; leave out when none is connected. */
   onRemind?: (invoice: Invoice) => void;
-  onReturn: (invoice: Invoice) => void;
-  onEdit: (invoice: Invoice) => void;
+    /** Leave out to hide the button (imported bills). */
+  onReturn?: (invoice: Invoice) => void;
+  onEdit?: (invoice: Invoice) => void;
   /** Opens the label print page with this bill's items prefilled; purchase bills only. */
   onPrintLabels?: (invoice: Invoice) => void;
-  onDelete: (invoice: Invoice) => void;
+    onDelete?: (invoice: Invoice) => void;
 }
 
 // Full bill (desktop side pane and mobile sheet): header and actions stay pinned,
@@ -147,11 +148,14 @@ export const BillDetail: React.FC<BillDetailProps> = ({
                 {historyItem.modeOfReturn || 'Return'}
               </span>
             ))}
-            {activeModes.map(([mode]) => (
+                        {activeModes.map(([mode]) => (
               <span key={mode} className={`${BADGE} uppercase ${modeBadgeClass(mode)}`}>
                 {modeLabel(mode)}
               </span>
             ))}
+            {(invoice.isImported || invoice.readOnly) && (
+              <span className={`${BADGE} bg-[#e6eeff] text-[#155dfc]`}>Imported</span>
+            )}
           </div>
           <h2 className="mt-0.5 text-lg xl:text-xl leading-[26px] xl:leading-7 font-semibold text-[#0f172b] break-words">
             {invoice.invoiceNumber}
@@ -292,23 +296,27 @@ export const BillDetail: React.FC<BillDetailProps> = ({
           </button>
         )}
 
-        <ShowWrapper requiredPermission={Permissions.HiddenProFeatures}>
-          <button
-            onClick={(e) => { e.stopPropagation(); onReturn(invoice); }}
-            className={`${BTN_SECONDARY} xl:px-3`}
-          >
-            Return
-          </button>
-        </ShowWrapper>
+               {onReturn && (
+          <ShowWrapper requiredPermission={Permissions.HiddenProFeatures}>
+            <button
+              onClick={(e) => { e.stopPropagation(); onReturn(invoice); }}
+              className={`${BTN_SECONDARY} xl:px-3`}
+            >
+              Return
+            </button>
+          </ShowWrapper>
+        )}
 
-        <ShowWrapper requiredPermission={Permissions.HiddenProFeatures}>
-          <button
-            onClick={(e) => { e.stopPropagation(); onEdit(invoice); }}
-            className={`${BTN_SECONDARY} xl:px-3`}
-          >
-            Edit
-          </button>
-        </ShowWrapper>
+                {onEdit && (
+          <ShowWrapper requiredPermission={Permissions.HiddenProFeatures}>
+            <button
+              onClick={(e) => { e.stopPropagation(); onEdit(invoice); }}
+              className={`${BTN_SECONDARY} xl:px-3`}
+            >
+              Edit
+            </button>
+          </ShowWrapper>
+        )}
 
         {!isSale && onPrintLabels && (invoice.items?.length || 0) > 0 && (
           <button
@@ -319,7 +327,7 @@ export const BillDetail: React.FC<BillDetailProps> = ({
           </button>
         )}
 
-        {invoice.status === 'Paid' && (
+                {invoice.status === 'Paid' && onDelete && (
           <button
             onClick={(e) => { e.stopPropagation(); onDelete(invoice); }}
             aria-label="Delete bill"

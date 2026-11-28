@@ -1,5 +1,5 @@
 import { db } from '../lib/Firebase';
-import { doc, runTransaction, DocumentReference, getDoc } from 'firebase/firestore';
+import { doc, runTransaction, DocumentReference, getDoc, type Transaction, type DocumentSnapshot } from 'firebase/firestore';
 
 /**
  * Returns Indian Financial Year string for internal tracking only.
@@ -163,4 +163,36 @@ export const OrderInvoiceNumber = async (companyId: string): Promise<string> => 
         console.error("Error generating order invoice number:", error);
         throw new Error("Could not generate a new order invoice number.");
     }
+};
+
+// One registry doc per order number. Checkout AND the Orders page (upcoming -> confirmed)
+// must both take their number through reserveOrderNumberInTxn so a number is never reused.
+export const orderRegistryRef = (companyId: string, invoice: string) =>
+    doc(db, 'companies', companyId, 'orderInvoiceRegistry', encodeURIComponent(invoice));
+
+/**
+ * Call INSIDE a transaction, after the settings read and before any write.
+ * Walks forward from the counter past every number already in the registry.
+ * Caller must then: transaction.set(registryRef, {...}) and
+ * transaction.update(settingsRef, { currentVoucherNumber: nextCounter }).
+ */
+export const reserveOrderNumberInTxn = async (
+    transaction: Transaction,
+    companyId: string,
+    settingsSnap: DocumentSnapshot,
+) => {
+    const data = settingsSnap.exists() ? settingsSnap.data() : {};
+    const prefix: string = data.voucherPrefix || 'SLS-';
+    let candidate: number = data.currentVoucherNumber || 1001;
+
+    let invoice = `${prefix}${candidate}`;
+    let registryRef = orderRegistryRef(companyId, invoice);
+    for (let i = 0; i < 500; i++) {
+        invoice = `${prefix}${candidate}`;
+        registryRef = orderRegistryRef(companyId, invoice);
+        const snap = await transaction.get(registryRef);
+        if (!snap.exists()) break;
+        candidate++;
+    }
+    return { invoice, registryRef, nextCounter: candidate + 1 };
 };

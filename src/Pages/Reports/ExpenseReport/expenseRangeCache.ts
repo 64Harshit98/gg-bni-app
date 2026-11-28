@@ -13,6 +13,7 @@ export interface ExpenseRecord {
   addedBy: string;
   category: string;
   paidFrom: string;
+  isImported?: boolean;
 }
 
 const mapExpense = (snap: QueryDocumentSnapshot): ExpenseRecord => {
@@ -26,6 +27,7 @@ const mapExpense = (snap: QueryDocumentSnapshot): ExpenseRecord => {
     addedBy: data.addedBy || '',
     category: data.category || '',
     paidFrom: data.paidFrom || '',
+    isImported: data.isImported === true,
   };
 };
 

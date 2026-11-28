@@ -74,8 +74,13 @@ export interface Invoice {
     stationFrom?: string;
     pinCode?: string;
   };
-  /** What this bill did to the customer's loyalty points (see lib/loyalty.ts). */
+    /** What this bill did to the customer's loyalty points (see lib/loyalty.ts). */
   loyalty?: import('../../lib/loyalty').SaleLoyalty | null;
+  /** Set when the bill came from an Excel/CSV import. */
+  isImported?: boolean;
+  /** True for item-wise imported bills (they never moved stock). */
+  readOnly?: boolean;
+  importBatchId?: string;
 }
 
 export interface PdfData {

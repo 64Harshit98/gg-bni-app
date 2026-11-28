@@ -105,6 +105,11 @@ export const generateThermalReceipt = async (
             }
         }
 
+        let displayPrice = Number((item as any).mrp || item.listPrice || 0);
+        const hasMrp = displayPrice > 0;
+        if (displayPrice <= 0) displayPrice = Number((item as any).price || (item as any).rate || 0);
+        if (displayPrice <= 0 && qty > 0) displayPrice = Number(item.amount || finalAmount || 0) / qty;
+
         const { addOnPdfText } = splitAddOns(item);
         const baseName = nameWithBase(item, qty > 0 ? taxableAmt / qty : 0);
         const lines = Math.max(1, Math.ceil(baseName.length / charsPerLine));
@@ -116,7 +121,7 @@ export const generateThermalReceipt = async (
         const nameImg = needsImageText(baseName) ? textToImage(baseName, nameWrapWidth, 7) : null;
         if (nameImg) itemsAreaHeight += nameImg.heightMm;
 
-        return { name: baseName, nameImg, addOnText: addOnPdfText, qty, rate: mrp, amount: finalAmount };
+        return { name: baseName, nameImg, addOnText: addOnPdfText, qty, rate: displayPrice, hasMrp, amount: finalAmount };
     });
 
     const billDiscount = Number(data.billDiscount) || 0;
@@ -230,7 +235,9 @@ export const generateThermalReceipt = async (
     doc.setFont('helvetica', 'bold');
     doc.text('Particulars', margin, currentY);
     doc.text('Qty', colQty, currentY, { align: 'right' });
-    doc.text('Price', colPrice, currentY, { align: 'right' });
+    // Heading is "MRP" only when every row is showing its MRP; otherwise "Price"
+    const priceHeading = processedItems.length > 0 && processedItems.every((p) => p.hasMrp) ? 'MRP' : 'Price';
+    doc.text(priceHeading, colPrice, currentY, { align: 'right' });
     doc.text('Amount', colAmount, currentY, { align: 'right' });
     currentY += 2;
 

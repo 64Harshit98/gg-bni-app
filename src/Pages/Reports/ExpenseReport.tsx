@@ -17,6 +17,7 @@ import {
     Search,
     Tag,
     Trash2,
+    Upload,
     Wallet,
     X,
 } from 'lucide-react';
@@ -52,6 +53,8 @@ import ReportByDayChart from './SalesReportComponents/ReportByDayChart';
 import DownloadMenu from './SalesReportComponents/DownloadMenu';
 import CustomRangePanel from './SalesReportComponents/CustomRangePanel';
 import { ExpenseModal } from '../../Components/ExpenseModal';
+import { ImportWizard } from '../Master/Import/ImportWizard';
+import { ImportedBadge, isImportedRecord } from '../../Components/ImportedBadge';
 import { State } from '../../enums';
 import { Modal } from '../../constants/Modal';
 import { jsPDF } from 'jspdf';
@@ -211,6 +214,7 @@ const ExpenseReportPage: React.FC = () => {
     const [isRangeOpen, setIsRangeOpen] = useState(false);
     const [categoryFilter, setCategoryFilter] = useState('all');
     const [isFormOpen, setIsFormOpen] = useState(false);
+    const [isImportOpen, setIsImportOpen] = useState(false);
     const [editing, setEditing] = useState<ExpenseRow | null>(null);
     const [rowMenuId, setRowMenuId] = useState<string | null>(null);
     const [feedbackModal, setFeedbackModal] = useState({ isOpen: false, type: State.INFO, message: '' });
@@ -380,7 +384,7 @@ const ExpenseReportPage: React.FC = () => {
         }
     };
 
-        // ---- PDF ----
+    // ---- PDF ----
     const downloadAsPdf = async () => {
         if (!appliedFilters) return;
 
@@ -529,7 +533,7 @@ const ExpenseReportPage: React.FC = () => {
             doc.setFillColor(255, 255, 255);
             doc.roundedRect(M, 31, 14, 14, PDF_RADIUS, PDF_RADIUS, 'F');
 
-                        // Rupee icon (lucide IndianRupee, 24x24 grid -> 7mm)
+            // Rupee icon (lucide IndianRupee, 24x24 grid -> 7mm)
             const ix = M + 3.5;
             const iy = 31 + 3.5;
             const k = 7 / 24;
@@ -1253,6 +1257,15 @@ const ExpenseReportPage: React.FC = () => {
                 initialValues={editingValues}
             />
 
+            {isImportOpen && (
+                <ImportWizard
+                    entity="expense"
+                    availableItems={[]}
+                    onClose={() => setIsImportOpen(false)}
+                    onImported={refreshAll}
+                />
+            )}
+
             {/* Delete confirm */}
             {deleteConfirm && (
                 <Modal type={State.WARNING} message={`Delete "${deleteConfirm.title}" (${formatCurrency(deleteConfirm.amount)})?`}
@@ -1298,6 +1311,16 @@ const ExpenseReportPage: React.FC = () => {
                     <Plus size={15} />
                     Add expense
                 </button>
+                <button
+                    type="button"
+                    onClick={() => setIsImportOpen(true)}
+                    title="Import expenses from an Excel or CSV file"
+                    className="hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-sm border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-700 transition hover:border-blue-300 hover:bg-blue-100 md:inline-flex"
+                >
+                    <Upload size={15} />
+                    <span className="lg:hidden">Import</span>
+                    <span className="hidden lg:inline">Import from Excel</span>
+                </button>
                 <div className="relative hidden w-72 md:block">
                     <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
@@ -1320,6 +1343,13 @@ const ExpenseReportPage: React.FC = () => {
 
                 {/* Mobile actions */}
                 <div className="flex items-center md:hidden">
+                    <button
+                        onClick={() => setIsImportOpen(true)}
+                        aria-label="Import from Excel"
+                        className="rounded-sm p-2 text-slate-700 transition hover:bg-slate-200"
+                    >
+                        <Upload size={20} />
+                    </button>
                     <button
                         onClick={() => setShowSearch((s) => !s)}
                         aria-label="Search"
@@ -1497,7 +1527,10 @@ const ExpenseReportPage: React.FC = () => {
                                     {filtered.map(exp => (
                                         <tr key={`${exp.source}-${exp.id}`} className="border-t border-line transition hover:bg-sunken">
                                             <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatFullDate(exp.date)}</td>
-                                            <td className="px-4 py-3 font-semibold text-slate-900">{exp.title}</td>
+                                            <td className="px-4 py-3 font-semibold text-slate-900">
+                                                {exp.title}
+                                                {isImportedRecord(exp) && <ImportedBadge className="ml-2" />}
+                                            </td>
                                             <td className="px-4 py-3">{renderCategoryBadge(exp)}</td>
                                             <td className="max-w-[16rem] truncate px-4 py-3 text-slate-600" title={exp.description}>{exp.description}</td>
                                             <td className="px-4 py-3">
@@ -1574,6 +1607,7 @@ const ExpenseReportPage: React.FC = () => {
                                     <div className="min-w-0 flex-1">
                                         <p className="truncate text-sm text-slate-900">
                                             <span className="font-semibold">{exp.title}</span>
+                                            {isImportedRecord(exp) && <ImportedBadge className="ml-1.5" />}
                                             {exp.description && <span className="text-xs text-slate-500"> · {exp.description}</span>}
                                         </p>
                                         <p className="truncate text-xs text-slate-500">

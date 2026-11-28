@@ -28,9 +28,11 @@ import {
   Hash,
   FileText,
   Search,
-  ArrowDownUp,
+    ArrowDownUp,
   BadgePercent,
 } from 'lucide-react';
+//import { type StoreOffer, offerTitle } from '../../Catalogue/Orders/hooks/offers';
+//import { getItemsByCompany } from '../../lib/ItemsFirebase';
 
 export interface CatalogueSalesSettings {
   companyId: string
@@ -64,6 +66,7 @@ export interface CatalogueSalesSettings {
   maxOrderQtyAll?: number;                         // sab items par limit
   maxOrderQtyByCategory?: Record<string, number>;  // groupId -> max qty
   maxOrderQtyByItem?: Record<string, number>;      // itemId  -> max qty
+  //offers?: StoreOffer[];                           // product page offers (display only for now)
 }
 
 export const getDefaultCatalogueSalesSettings = (companyId: string): CatalogueSalesSettings => ({
@@ -94,6 +97,7 @@ export const getDefaultCatalogueSalesSettings = (companyId: string): CatalogueSa
   hideOutOfStock: false,
   enableTransportDetails: false,
   enableCustomerPricing: false,
+  //offers: [],
 });
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -285,6 +289,7 @@ const SegBtn: React.FC<{ active: boolean; large?: boolean; onClick: () => void; 
 
 const NAV_SECTIONS: { id: string; label: string; icon: React.ReactNode }[] = [
   { id: 'pricing', label: 'Pricing & tax', icon: <Percent size={16} strokeWidth={1.75} /> },
+  //{ id: 'offers', label: 'Offers', icon: <Ticket size={16} strokeWidth={1.75} /> },
   { id: 'inventory', label: 'Inventory & stock', icon: <PackageX size={16} strokeWidth={1.75} /> },
   { id: 'access', label: 'Customer access', icon: <ShieldCheck size={16} strokeWidth={1.75} /> },
   { id: 'order', label: 'Order & delivery', icon: <ClipboardList size={16} strokeWidth={1.75} /> },
@@ -303,6 +308,7 @@ const CatalogueSalesSettings: React.FC = () => {
   const { currentUser } = useAuth();
 
   const [settings, setSettings] = useState<CatalogueSalesSettings | null>(null);
+  const loadedVoucherNumber = useRef<number | undefined>(undefined); // value at load time
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [modal, setModal] = useState<{ message: string; type: State } | null>(null);
@@ -319,7 +325,7 @@ const CatalogueSalesSettings: React.FC = () => {
   const [query, setQuery] = useState<string>('');
   const [noMatch, setNoMatch] = useState<boolean>(false);
   const formRef = useRef<HTMLFormElement>(null);
-  const [searchOpen, setSearchOpen] = useState<boolean>(false); // phone only: search row open/closed
+   const [searchOpen, setSearchOpen] = useState<boolean>(false); // phone only: search row open/closed
 
   useEffect(() => {
     if (!currentUser?.companyId) {
@@ -338,7 +344,18 @@ const CatalogueSalesSettings: React.FC = () => {
         const defaultSettings = getDefaultCatalogueSalesSettings(companyId);
 
         if (docSnap.exists()) {
-          setSettings({ ...defaultSettings, ...docSnap.data() } as CatalogueSalesSettings);
+          const merged = { ...defaultSettings, ...docSnap.data() } as CatalogueSalesSettings;
+          // Show the real next free number (skip numbers already used by an order)
+          let n = merged.currentVoucherNumber ?? 1;
+          for (let i = 0; i < 50; i++) {
+            const reg = await getDoc(doc(db, 'companies', companyId, 'orderInvoiceRegistry',
+              encodeURIComponent(`${merged.voucherPrefix ?? 'ORD-'}${n}`)));
+            if (!reg.exists()) break;
+            n++;
+          }
+          merged.currentVoucherNumber = n;
+          loadedVoucherNumber.current = n;
+          setSettings(merged);
         } else {
           await setDoc(settingsDocRef, defaultSettings);
           setSettings(defaultSettings);
@@ -358,7 +375,7 @@ const CatalogueSalesSettings: React.FC = () => {
     e.preventDefault();
 
     if (!currentUser?.companyId || !settings) {
-      setModal({ message: 'Error: Missing data.', type: State.ERROR });
+           setModal({ message: 'Error: Missing data.', type: State.ERROR });
       return;
     }
 
@@ -369,9 +386,13 @@ const CatalogueSalesSettings: React.FC = () => {
 
       // Order-limit fields yahan se nahi likhte: unhe sirf Order Limits modal badalta hai.
       // Warna is page ki purani copy modal ki saved limits ko overwrite kar deti.
-      const { enableOrderLimits, maxOrderQtyAll, maxOrderQtyByCategory, maxOrderQtyByItem, ...rest } = settings;
+      const { enableOrderLimits, maxOrderQtyAll, maxOrderQtyByCategory, maxOrderQtyByItem, currentVoucherNumber, ...rest } = settings;
+      // Counter sirf tab likho jab user ne khud "Next Voucher Number" badla ho.
+      // Warna is page ki purani copy checkout ke counter ko peeche kar deti hai.
+           const counterEdited = currentVoucherNumber !== loadedVoucherNumber.current;
       await setDoc(docRef, {
         ...rest,
+        ...(counterEdited ? { currentVoucherNumber } : {}),
         companyId,
         settingType: 'catalogueSales',
         updatedAt: new Date()
@@ -671,6 +692,9 @@ const CatalogueSalesSettings: React.FC = () => {
                             gstScheme: prev.gstScheme,
                             taxType: prev.taxType,
                             lockTaxToggle: prev.lockTaxToggle,
+                            // Order numbering bhi preserve: reset se counter 1 par nahi jana chahiye
+                            voucherPrefix: prev.voucherPrefix,
+                            currentVoucherNumber: prev.currentVoucherNumber,
                           }
                           : defaults
                       )

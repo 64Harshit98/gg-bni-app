@@ -333,7 +333,33 @@ const Journal: React.FC = () => {
     handlePrintQr,
   } = useInvoiceCommunication({ currentUser, salesSettings, isPosBasicPlan, setModal });
 
-  const handleEditInvoice = (invoice: Invoice) => {
+  // Any bill that came from an Excel/CSV import (item-wise or summary)
+  const isImportedInvoice = (inv: Invoice) => !!(inv.isImported || inv.readOnly);
+
+  // Item-wise imported bills never reduced stock, so edit / delete / return (which move stock) are blocked.
+  // The list's Invoice object may not carry `readOnly`, so if it is missing we read it from the bill's document.
+  const isBlockedImport = async (invoice: Invoice, action: string): Promise<boolean> => {
+    let readOnly = !!(invoice as any).readOnly;
+    if (!readOnly && currentUser?.companyId) {
+      try {
+        const snap = await getDoc(
+          doc(db, 'companies', currentUser.companyId, invoice.type === 'Credit' ? 'sales' : 'purchases', invoice.id)
+        );
+        readOnly = !!snap.data()?.readOnly;
+      } catch {
+        // If the check itself fails, do not block normal bills
+      }
+    }
+    if (!readOnly) return false;
+    setModal({
+      message: `Imported item-wise bills cannot be ${action}, because that would change stock this bill never reduced.`,
+      type: State.INFO,
+    });
+    return true;
+  };
+
+  const handleEditInvoice = async (invoice: Invoice) => {
+    if (await isBlockedImport(invoice, 'edited')) return;
     if (invoice.type === 'Credit') {
       navigate(ROUTES.SALES, { state: { invoiceData: invoice, isEditMode: true } });
     } else {
@@ -341,11 +367,13 @@ const Journal: React.FC = () => {
     }
   };
 
-  const handleSalesReturn = (invoice: Invoice) => {
+  const handleSalesReturn = async (invoice: Invoice) => {
+    if (await isBlockedImport(invoice, 'returned')) return;
     navigate(`${ROUTES.SALES_RETURN}`, { state: { invoiceData: invoice } });
   };
 
-  const handlePurchaseReturn = (invoice: Invoice) => {
+  const handlePurchaseReturn = async (invoice: Invoice) => {
+    if (await isBlockedImport(invoice, 'returned')) return;
     navigate(`${ROUTES.PURCHASE_RETURN}`, { state: { invoiceData: invoice } });
   };
 
@@ -417,10 +445,10 @@ const Journal: React.FC = () => {
       onShare={handleSharePdf}
       onEditPdc={(inv, paymentIndex) => setPdcEditTarget({ invoice: inv, paymentIndex })}
       onRemind={whatsappProvider === 'none' ? undefined : whatsappProvider === 'botmaster' ? handleSendReminder : handleSendReminderSnapto}
-      onReturn={(inv) => (inv.type === 'Credit' ? handleSalesReturn(inv) : handlePurchaseReturn(inv))}
-      onEdit={handleEditInvoice}
+      onReturn={isImportedInvoice(invoice) ? undefined : (inv) => (inv.type === 'Credit' ? handleSalesReturn(inv) : handlePurchaseReturn(inv))}
+      onEdit={isImportedInvoice(invoice) ? undefined : handleEditInvoice}
       onPrintLabels={invoice.type === 'Credit' ? undefined : handlePrintLabels}
-      onDelete={promptDeleteInvoice}
+      onDelete={isImportedInvoice(invoice) ? undefined : async (inv) => { if (!(await isBlockedImport(inv, 'deleted'))) promptDeleteInvoice(inv); }}
     />
   );
 
@@ -468,6 +496,9 @@ const Journal: React.FC = () => {
                     <span className="w-1.5 h-1.5 rounded-full bg-current" aria-hidden="true" />
                     Unpaid
                   </span>
+                )}
+                {isImportedInvoice(invoice) && (
+                  <span className={`${BADGE} bg-[#e6eeff] text-[#155dfc]`}>Imported</span>
                 )}
               </div>
               <div className={`text-right text-[15px] font-semibold tabular-nums ${hasDue ? 'text-[#bb4d00]' : 'text-[#0f172b]'}`}>

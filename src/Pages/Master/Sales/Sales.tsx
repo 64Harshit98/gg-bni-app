@@ -323,6 +323,9 @@ const Sales: React.FC = () => {
         return () => { cancelled = true; };
     }, [dbOperations]);
 
+    // Quick-add / New item sheet (declared before useSalesCart: the scanner callback uses it)
+    const [quickSheet, setQuickSheet] = useState<{ mode: 'create'; name: string } | { mode: 'edit'; lineId: string } | null>(null);
+
     const {
         items, setItems,
         longPressTimer,
@@ -385,11 +388,12 @@ const Sales: React.FC = () => {
         dbOperations,
         setModal,
         companyId: currentUser?.companyId,
+        // Scanned barcode not in catalogue → open the "New item" sheet instead of "Not found"
+        onUnknownBarcode: () => setQuickSheet({ mode: 'create', name: '' }),
     });
     // --- QUICK-ADD (item not in the catalogue yet; created when the bill is saved) ---
     // List view: typed in the search box, details filled in the cart row.
     // Card view / bill sheet: details filled in QuickItemSheet (bottom sheet on phone).
-    const [quickSheet, setQuickSheet] = useState<{ mode: 'create'; name: string } | { mode: 'edit'; lineId: string } | null>(null);
     const [focusLineId, setFocusLineId] = useState<string | null>(null);
     const catalogueNameSet = useMemo(() => new Set(availableItems.map(a => normalizeItemName(a.name))), [availableItems]);
     const isCatalogueName = (name: string) => catalogueNameSet.has(normalizeItemName(name));
@@ -611,7 +615,7 @@ const Sales: React.FC = () => {
         sortOrder !== SORT_OPTIONS[0].value;
     const showTaxRow = (activeTaxMode !== 'exempt');
 
-    const [isMoreOpen, setIsMoreOpen] = useState(false);
+        const [isMoreOpen, setIsMoreOpen] = useState(false);
     const [isFilterOpen, setIsFilterOpen] = useState(false);
     const [isFooterExpanded, setIsFooterExpanded] = useState(false);
     const [isBillOpen, setIsBillOpen] = useState(false); // phone/tablet bill sheet (card view)
@@ -1047,7 +1051,7 @@ const Sales: React.FC = () => {
                         ))}
                     </div>
                 )}
-            </div>
+                           </div>
         </div>
     );
 
@@ -1545,7 +1549,7 @@ const Sales: React.FC = () => {
                         </div>
                     </div>
 
-                    {items.length > 0 && (
+                                        {items.length > 0 && (
                         <button
                             type="button"
                             onClick={() => { setIsMoreOpen(false); handleClearCart(); }}
@@ -1797,7 +1801,7 @@ const Sales: React.FC = () => {
 
     const renderSavedBillModals = () => (
         <>
-            {savedBillData && (
+                        {savedBillData && (
                 <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-[#020618]/60 backdrop-blur-sm p-4">
                     <div className={`bg-white border border-[#dfe6fb] rounded-sm ${SHADOW_FLOAT} w-full max-w-sm max-h-[92dvh] overflow-y-auto flex flex-col animate-in fade-in zoom-in duration-300`}>
                         {/* Header: status + invoice number */}

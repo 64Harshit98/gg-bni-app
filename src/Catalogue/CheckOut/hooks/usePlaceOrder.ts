@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { doc, collection, serverTimestamp, increment, runTransaction } from 'firebase/firestore';
+import { doc, collection, serverTimestamp, runTransaction } from 'firebase/firestore';
 import { db } from '../../../lib/Firebase';
 import type { CartItem, Address } from '../checkOut.types';
-import { buildOrderLineItems, computeOrderLevelTotals, deriveTaxContext } from '../checkOut.calculations';
+import { buildOrderLineItems, cartLineTotals, computeOrderLevelTotals, deriveTaxContext } from '../checkOut.calculations';
+import { evaluateOffer, isOfferLive, offerTitle, type StoreOffer } from '../../../Catalogue/Orders/hooks/offers';
 import { safeGet, safeRemove } from '../../../lib/safeStorage';
 import { getMaxOrderQty } from '../../storefront/productState';
 import { readLeadData } from '../../storefront/buyerStorage';
+import { reserveOrderNumberInTxn } from '../../../UseComponents/InvoiceCounter';
 
 interface UsePlaceOrderParams {
     effectiveCompanyId: string | null;
@@ -17,7 +19,9 @@ interface UsePlaceOrderParams {
     specialInstruction: string;
     scheme: string;
     taxType: string;
-    applyExclusiveTax: boolean;
+        applyExclusiveTax: boolean;
+    /** Offer the customer applied in the cart; re-checked inside the transaction */
+    offer?: { id: string; title: string; discountType: 'flat' | 'percent'; discountValue: number; amount: number } | null;
     setShowAlert: (show: boolean) => void;
 }
 
@@ -35,7 +39,8 @@ export const usePlaceOrder = ({
     specialInstruction,
     scheme,
     taxType,
-    applyExclusiveTax,
+        applyExclusiveTax,
+    offer,
     setShowAlert,
 }: UsePlaceOrderParams) => {
     const [isPlacing, setIsPlacing] = useState(false);
@@ -99,16 +104,17 @@ export const usePlaceOrder = ({
                     }
                 }
 
-                let prefix = "SLS-";
-                let currentNumber = 1001;
+                               // Offer usage (per customer): reads must stay before the first write
+                const usagePhone = (billing.phone || readLeadData().number || '').replace(/\D/g, '').slice(-10);
+                const usageRef = offer?.id && usagePhone
+                    ? doc(db, 'companies', effectiveCompanyId!, 'offerUsage', `${offer.id}_${usagePhone}`)
+                    : null;
+                const usageSnap = usageRef ? await transaction.get(usageRef) : null;
 
-                if (settingsSnap.exists()) {
-                    const sData = settingsSnap.data();
-                    prefix = sData.voucherPrefix || "SLS-";
-                    currentNumber = sData.currentVoucherNumber || 1001;
-                }
-
-                const invoice = `${prefix}${currentNumber}`;
+                // Next FREE number: skips anything already in the order registry
+                const { invoice, registryRef, nextCounter } = await reserveOrderNumberInTxn(
+                    transaction, effectiveCompanyId!, settingsSnap
+                );
                 const newOrderDoc = doc(ordersRef);
                 const leadData = readLeadData();
                 const fallbackPhone = (leadData.number || "").replace(/\D/g, "").trim();
@@ -141,7 +147,24 @@ export const usePlaceOrder = ({
                             : oi;
                     })
                     : builtItems;
-                const orderTotals = computeOrderLevelTotals(orderItems, [], 0);
+                                // Offer: fresh settings se dobara check (validity, total limit, per-customer limit, min order)
+                let appliedOffer: { id: string; title: string; discountType: 'flat' | 'percent'; discountValue: number; amount: number } | null = null;
+                let offersAfterUse: StoreOffer[] | null = null;
+                if (offer?.id) {
+                    const liveOffers = ((settingsSnap.exists() ? settingsSnap.data().offers : []) ?? []) as StoreOffer[];
+                    const live = liveOffers.find((o) => o.id === offer.id);
+                    if (!live || !isOfferLive(live)) throw new Error('OFFER_INVALID::This offer is no longer available.');
+                    const ev = evaluateOffer(live, cartLineTotals(taxedCart, liveTax.scheme, liveTax.taxType));
+                    if (!ev.applicable) throw new Error(`OFFER_INVALID::${ev.reason || 'This offer does not apply to your cart.'}`);
+                    const usedByCustomer = Number(usageSnap?.data()?.count ?? 0);
+                    if (live.perCustomerLimit > 0 && usedByCustomer >= live.perCustomerLimit) {
+                        throw new Error('OFFER_INVALID::You have already used this offer the maximum number of times.');
+                    }
+                    appliedOffer = { id: live.id, title: offerTitle(live), discountType: live.discountType, discountValue: live.discountValue, amount: ev.discount };
+                    offersAfterUse = liveOffers.map((o) => (o.id === live.id ? { ...o, usedCount: (o.usedCount ?? 0) + 1 } : o));
+                }
+                const offerAmount = appliedOffer?.amount ?? 0;
+                const orderTotals = computeOrderLevelTotals(orderItems, [], offerAmount);
 
                 // Upsert a standalone customer master record — same collection/path
                 // Sales writes to (companies/{id}/customers/{phone}), covered by a
@@ -185,7 +208,8 @@ export const usePlaceOrder = ({
                     roundOff: orderTotals.roundOff,
                     totalTax: Number(orderTotals.tax.toFixed(2)),
                     baseAmount: Number(orderTotals.itemsBase.toFixed(2)),
-                    manualDiscount: 0,
+                                        manualDiscount: offerAmount,
+                    appliedOffer,
                     expenses: [],
                     gstScheme: liveTax.scheme,
                     taxType: liveTax.taxType,
@@ -198,11 +222,21 @@ export const usePlaceOrder = ({
                     orderedBy: safeGet("upcoming_user_key"),
                 });
 
-                // 3. WRITE: Increment the counter
-                transaction.update(settingsRef, {
-                    currentVoucherNumber: increment(1),
+                // 3. WRITE: Register this number + move the counter past it
+                transaction.set(registryRef, { orderDocId: newOrderDoc.id, createdAt: serverTimestamp() });
+                                transaction.update(settingsRef, {
+                    currentVoucherNumber: nextCounter,
+                    ...(offersAfterUse ? { offers: offersAfterUse } : {}),
                     updatedAt: serverTimestamp()
                 });
+                if (appliedOffer && usageRef) {
+                    transaction.set(usageRef, {
+                        offerId: appliedOffer.id,
+                        phone: usagePhone,
+                        count: Number(usageSnap?.data()?.count ?? 0) + 1,
+                        updatedAt: serverTimestamp(),
+                    }, { merge: true });
+                }
 
                 // 4. WRITE: Deduct the stock for each item (Using raw quantity)
                 itemSnaps.forEach((snap) => {
@@ -258,12 +292,14 @@ export const usePlaceOrder = ({
 
             setCartItems([]);
 
-        } catch (e) {
+                } catch (e) {
             console.error("Critical Transaction Error:", e);
             const msg = e instanceof Error ? e.message : '';
             if (msg.startsWith('ORDER_LIMIT::')) {
                 const [, name, limit] = msg.split('::');
                 alert(`You can order at most ${limit} of ${name}. Please reduce the quantity in your cart.`);
+            } else if (msg.startsWith('OFFER_INVALID::')) {
+                alert(`${msg.split('::')[1]} Please remove the offer from your cart and try again.`);
             } else {
                 alert("Failed to place order. No numbers were skipped.");
             }

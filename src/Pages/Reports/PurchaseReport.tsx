@@ -18,7 +18,8 @@ import {
   RefreshCw,
   Scale,
   Search,
-  Tag,
+    Tag,
+  Upload,
   X,
 } from 'lucide-react';
 import usePurchaseReports from './PurchaseReportComponents/usePurchaseReports';
@@ -52,9 +53,13 @@ import ReportByDayChart from './SalesReportComponents/ReportByDayChart';
 import DownloadMenu from './SalesReportComponents/DownloadMenu';
 import CustomRangePanel from './SalesReportComponents/CustomRangePanel';
 import DetailPanel, { DetailItems, DetailRows, DetailSection } from './SalesReportComponents/DetailPanel';
+import { ImportedBadge, isImportedRecord } from '../../Components/ImportedBadge';
 import { Modal } from '../../constants/Modal';
 import { useAuth } from '../../context/auth-context';
 import BackButton from '../../Components/BackButton';
+import { useCatalogueData } from '../../context/CatalogueDataContext';
+import { usePurchaseSettings } from '../../context/SettingsContext';
+import { ImportWizard } from '../Master/Import/ImportWizard';
 import { resolveCompanyLogoBase64 } from '../../Catalogue/hooks/useCompanyLogo';
 import sellarLogo from '../../assets/sellar-logo.png';
 import { doc, getDoc } from 'firebase/firestore';
@@ -127,7 +132,10 @@ const fmtCompact = (n: number) => {
 };
 
 const PurchaseReport: React.FC = () => {
-  const { currentUser } = useAuth();
+    const { currentUser } = useAuth();
+  const { items: catalogueItems } = useCatalogueData();
+  const { purchaseSettings } = usePurchaseSettings();
+  const [isImportOpen, setIsImportOpen] = useState(false);
   const [companyName, setCompanyName] = useState<string>('');
 
   useEffect(() => {
@@ -1281,16 +1289,23 @@ const PurchaseReport: React.FC = () => {
         open
         onClose={() => setSelectedId(null)}
         title={refLabel(purchase)}
-        badge={renderStatusBadge(purchase, false)}
+                badge={
+          <>
+            {renderStatusBadge(purchase, false)}
+            {isImportedRecord(purchase) && <ImportedBadge className="ml-1.5" />}
+          </>
+        }
         subtitle={`${formatFullDate(purchase.createdAt)}, ${time}`}
         footer={
           <div className="flex gap-2">
-            <button
-              onClick={() => openPurchaseForEdit(purchase)}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-sm bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
-            >
-              <Pencil size={15} /> {supplierOk ? 'Edit purchase' : 'Add supplier'}
-            </button>
+                       {!isImportedRecord(purchase) && (
+              <button
+                onClick={() => openPurchaseForEdit(purchase)}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-sm bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
+              >
+                <Pencil size={15} /> {supplierOk ? 'Edit purchase' : 'Add supplier'}
+              </button>
+            )}
             {supplierOk && phone.length === 10 && (
               <button
                 onClick={() => navigate(ROUTES.PARTY_LEDGER, { state: { openParty: phone } })}
@@ -1432,6 +1447,16 @@ const PurchaseReport: React.FC = () => {
         />
       )}
 
+           {isImportOpen && (
+        <ImportWizard
+          entity="purchase"
+          voucherName={purchaseSettings?.voucherName}
+          availableItems={catalogueItems}
+          onClose={() => setIsImportOpen(false)}
+          onImported={refresh}
+        />
+      )}
+
       {/* HEADER */}
       <header className="mb-4 flex items-center gap-2 md:gap-3">
         <div className="flex-shrink-0">
@@ -1460,6 +1485,18 @@ const PurchaseReport: React.FC = () => {
           </div>
         </div>
 
+                {/* Import from Excel */}
+<button
+  type="button"
+  onClick={() => setIsImportOpen(true)}
+  title="Import purchases from an Excel or CSV file"
+  className="hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-sm border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-700 transition hover:border-blue-300 hover:bg-blue-100 md:inline-flex"
+>
+  <Upload size={15} />
+  <span className="lg:hidden">Import</span>
+  <span className="hidden lg:inline">Import from Excel</span>
+</button>
+
         {/* Desktop search */}
         <div className="relative hidden w-72 md:block">
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -1481,8 +1518,15 @@ const PurchaseReport: React.FC = () => {
           )}
         </div>
 
-        {/* Mobile actions */}
+               {/* Mobile actions */}
         <div className="flex items-center md:hidden">
+          <button
+            onClick={() => setIsImportOpen(true)}
+            aria-label="Import from Excel"
+            className="rounded-sm p-2 text-slate-700 transition hover:bg-slate-200"
+          >
+            <Upload size={20} />
+          </button>
           <button
             onClick={() => setShowSearch((s) => !s)}
             aria-label="Search"
@@ -1719,7 +1763,10 @@ const PurchaseReport: React.FC = () => {
                         className={`cursor-pointer border-t border-line transition ${isOpen ? 'bg-blue-50' : 'hover:bg-sunken'}`}
                       >
                         <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatFullDate(purchase.createdAt)}</td>
-                        <td className="whitespace-nowrap px-4 py-3 font-semibold text-blue-600">{refLabel(purchase)}</td>
+                                                <td className="whitespace-nowrap px-4 py-3 font-semibold text-blue-600">
+                          {refLabel(purchase)}
+                          {isImportedRecord(purchase) && <ImportedBadge className="ml-2" />}
+                        </td>
                         <td className="px-4 py-3">
                           {hasSupplier(purchase) ? (
                             <>
@@ -1791,8 +1838,9 @@ const PurchaseReport: React.FC = () => {
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-semibold text-slate-900">{refLabel(purchase)}</span>
+                                        <span className="truncate font-semibold text-slate-900">{refLabel(purchase)}</span>
                     {renderStatusBadge(purchase, false)}
+                    {isImportedRecord(purchase) && <ImportedBadge />}
                   </div>
                   <span className="shrink-0 font-semibold text-slate-900">{formatCurrency(purchase.totalAmount)}</span>
                 </div>

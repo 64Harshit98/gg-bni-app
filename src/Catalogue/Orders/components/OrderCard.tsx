@@ -134,7 +134,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({
     isUpdatingStatus,
     variant = 'accordion',
 }) => {
-        const navigate = useNavigate();
+    const navigate = useNavigate();
     const { hasCataloguePermission } = useAuth();
     const canEditOrders = hasCataloguePermission(Cata_Permissions.ViewEditButton);
     const { provider: whatsappProvider } = useWhatsappProvider(companyId);
@@ -664,7 +664,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({
 
     // Rarely-needed actions behind ⋯ (same conditions as before)
     const moreItems: MoreMenuItem[] = [
-                ...(!isUpcomingStatus && canEditOrders ? [{ key: 'edit' as const, label: 'Edit order', onSelect: () => openEditor(Order) }] : []),
+        ...(!isUpcomingStatus && canEditOrders ? [{ key: 'edit' as const, label: 'Edit order', onSelect: () => openEditor(Order) }] : []),
         ...(Order.status === 'Packed' ? [{ key: 'back' as const, label: 'Move back to Confirmed', onSelect: () => handlePreviousStatus(Order.id, Order.status) }] : []),
         { key: 'delete' as const, label: 'Delete order', danger: true, onSelect: () => handleDeleteOrder(Order.id) },
     ];
@@ -766,7 +766,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({
                             e.stopPropagation();
                             navigate(
                                 `${ROUTES.CHOME}/${ROUTES.ORDER_RETURN}`,
-                                { state: { selectedOrder: Order.orderId } }
+                                { state: { selectedOrder: Order.orderId, selectedOrderDocId: Order.id } }
                             );
                         }}
                         className={isPaid || due <= 0 ? BTN_PRIMARY : BTN_SECONDARY}

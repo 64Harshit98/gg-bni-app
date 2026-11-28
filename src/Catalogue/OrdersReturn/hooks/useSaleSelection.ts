@@ -96,9 +96,12 @@ export const useSaleSelection = ({
   useEffect(() => {
     if (!locationState?.selectedOrder || salesList.length === 0) return;
 
-    const foundOrder = salesList.find(
-      o => o.orderId === locationState.selectedOrder
-    );
+    const foundOrder =
+      // pehle unique doc id se
+      (locationState.selectedOrderDocId &&
+        salesList.find(o => o.id === locationState.selectedOrderDocId)) ||
+      // fallback: purana behaviour
+      salesList.find(o => o.orderId === locationState.selectedOrder);
 
     if (foundOrder) {
       handleSelectSale(foundOrder);

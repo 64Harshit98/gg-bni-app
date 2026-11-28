@@ -150,9 +150,18 @@ service cloud.firestore {
         allow update: if true; // CRITICAL for the transaction to increment voucher
       }
       
-      // 4. Notify Requests: You'll need this for the "Notify Me" button
+            // 4. Notify Requests: You'll need this for the "Notify Me" button
       match /NotifyRequests/{requestId} {
         allow read, create, update: if true;
+      }
+
+      // Order number registry: one doc per used order number.
+      // Public checkout must read (check if taken) and create (reserve).
+      // Never update/delete from clients, so a used number can't be freed.
+      match /orderInvoiceRegistry/{key} {
+        allow read: if true;
+        allow create: if true;
+        allow update, delete: if false;
       }
       
             // Public can read item groups (categories)

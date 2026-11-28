@@ -9,6 +9,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../../lib/Firebase';
 import { deriveTaxContext, retaxDraftOrder } from '../../CheckOut/checkOut.calculations';
+import { reserveOrderNumberInTxn } from '../../../UseComponents/InvoiceCounter';
 import type { Order, OrderStatus } from '../orders.types';
 import { useOptionalLoyaltySettings } from '../../../context/SettingsContext';
 import { setOrderStatusWithLoyalty } from '../orderLoyalty';
@@ -24,16 +25,15 @@ const assignOrderNumber = async (companyId: string, orderDocId: string): Promise
         const [settingsSnap, orderSnap] = await Promise.all([tx.get(settingsRef), tx.get(orderRef)]);
         if (!orderSnap.exists()) return null;
 
-        const existing = orderSnap.data();
+                const existing = orderSnap.data();
         if (existing.orderNumberAssigned) return (existing.orderId as string) || null;
 
-        const s = settingsSnap.exists() ? settingsSnap.data() : {};
-        const prefix = s.voucherPrefix || 'SLS-';
-        const current = Number(s.currentVoucherNumber || 1001);
-        const invoice = `${prefix}${current}`;
+        // Next FREE number: checkout jaisa hi, registry me jo number hai wo skip hoga
+        const { invoice, registryRef, nextCounter } = await reserveOrderNumberInTxn(tx, companyId, settingsSnap);
 
         tx.update(orderRef, { orderId: invoice, invoiceNumber: invoice, orderNumberAssigned: true });
-        tx.set(settingsRef, { currentVoucherNumber: current + 1, updatedAt: serverTimestamp() }, { merge: true });
+        tx.set(registryRef, { orderDocId, createdAt: serverTimestamp() });
+        tx.set(settingsRef, { currentVoucherNumber: nextCounter, updatedAt: serverTimestamp() }, { merge: true });
         return invoice;
     });
 };

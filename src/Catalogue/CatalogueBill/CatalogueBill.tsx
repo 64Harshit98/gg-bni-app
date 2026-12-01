@@ -222,6 +222,8 @@ export const CatalogueBill = async (
       expenses: data.extraExpenses || [],
       extraExpenseAmount: data.extraExpenseAmount || 0,
       finalAmount: data.grandTotal,
+      // Same loyalty line the catalogue A4 prints (null when settings say not to)
+      loyalty: data.printLoyalty ?? null,
       // unpaid part, so the A5 payment QR asks for what's still due
       due: Math.max(0, (Number(data.grandTotal) || 0) - (Number(data.advancePaid) || 0)),
       bankDetails: {

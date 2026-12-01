@@ -18,12 +18,17 @@ interface Params {
     setItems: React.Dispatch<React.SetStateAction<SalesItem[]>>;
     salesSettings: { enableRounding?: boolean; roundingInterval?: number; discountOnSalePrice?: boolean } | null | undefined;
     canOverride: boolean;   // Permissions.OverrideCustomerDiscount
+    /** Sales setting: tier prices need the customer's WhatsApp OTP first. */
+    tierOtpRequired: boolean;
+    /** This bill's OTP verification for the customer's tier. */
+    tierVerified: { partyId: string; tierId: string } | null;
 }
 
 const salesAdapter: PartyPricingAdapter<SalesItem> = {
     pricedFor: l => l.customerPricingFor,
     pricedName: l => l.customerPricingName,
     pricedPct: l => Number(l.customerDiscountPct || 0),
+    pricedTier: l => l.customerTierName,
     skip: l => l.customerPriceSkip,
     toPriced: l => l,
     currentPrice: l => Number(l.customPrice) || 0,
@@ -40,6 +45,7 @@ const salesAdapter: PartyPricingAdapter<SalesItem> = {
         customerDiscountSource: s.source,
         customerPricingFor: partyId,
         customerPricingName: partyName,
+        ...(s.tierId ? { customerTierId: s.tierId, customerTierName: s.tierName || '' } : {}),
     }),
     revert: (l, skip) => ({
         ...withoutCustomerPrice(l),
@@ -53,7 +59,7 @@ const salesAdapter: PartyPricingAdapter<SalesItem> = {
 
 /** Customer-wise fixed pricing on the Sales screen (see usePartyPricing). */
 export const useCustomerPricing = ({
-    enabled, auto, companyId, customerName, customerPhone, items, setItems, salesSettings, canOverride,
+    enabled, auto, companyId, customerName, customerPhone, items, setItems, salesSettings, canOverride, tierOtpRequired, tierVerified,
 }: Params) => {
     const rounding = useMemo(() => ({
         enabled: salesSettings?.enableRounding ?? true,
@@ -73,6 +79,7 @@ export const useCustomerPricing = ({
         partyPhone: customerPhone,
         items, setItems, rounding, canOverride,
         adapter,
+        tierOtp: { required: tierOtpRequired, verified: tierVerified },
     });
     return { ...p, customerId: p.partyId };
 };

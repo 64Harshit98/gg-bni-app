@@ -16,6 +16,7 @@ import { syncCompanyPermissions } from '../context/Permissions';
 import { migrateCataPermissions, type Cata_Permissions } from '../Catalogue/enum/cata_permissions.enum';
 import { getDefaultCataPermissions } from '../Catalogue/Settings/CataloguePermissionSetting';
 import { isMerchantSubdomain } from '../lib/subdomain';
+import { authRetryDelayMs, isTransientAuthError } from '../lib/authErrors';
 
 const AUTH_RESOLUTION_TIMEOUT_MS = 8000;
 
@@ -136,9 +137,39 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
     }, AUTH_RESOLUTION_TIMEOUT_MS);
 
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser: FirebaseUser | null) => {
-      clearTimeout(startupTimeoutId);
-      const myGeneration = ++generation;
+    // Retry plumbing for transient failures (offline, tab waking from sleep
+    // with an expired ID token, Firestore unreachable). Those used to fall
+    // into the catch-all below and commit 'unauthenticated' — the tab showed
+    // the login page even though the Firebase session was still valid, and a
+    // reload "logged back in". Now we keep whatever state we had and retry.
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let stopRetryListeners: (() => void) | undefined;
+    const cancelRetry = () => {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+      stopRetryListeners?.();
+      stopRetryListeners = undefined;
+    };
+    const scheduleRetry = (run: () => void, attempt: number) => {
+      cancelRetry();
+      const fire = () => {
+        cancelRetry();
+        run();
+      };
+      // Coming back online or back to the tab shouldn't wait out the backoff.
+      const onVisible = () => {
+        if (document.visibilityState === 'visible') fire();
+      };
+      retryTimer = setTimeout(fire, authRetryDelayMs(attempt));
+      window.addEventListener('online', fire);
+      document.addEventListener('visibilitychange', onVisible);
+      stopRetryListeners = () => {
+        window.removeEventListener('online', fire);
+        document.removeEventListener('visibilitychange', onVisible);
+      };
+    };
+
+    const resolveUser = async (firebaseUser: FirebaseUser | null, myGeneration: number, attempt: number) => {
       const commit = (state: AuthState) => {
         // A newer callback has already superseded this one — drop this
         // stale result instead of clobbering the newer (correct) state.
@@ -181,6 +212,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               userRole = agentData.role || ROLES.AGENT;
             }
           } catch (fallbackError) {
+            // Offline is not "not a partner" — let the retry below handle it,
+            // otherwise a partner (no companyId claim) gets rejected as orphaned.
+            if (isTransientAuthError(fallbackError)) throw fallbackError;
             // 🛑 SILENTLY IGNORE THIS ERROR! 🛑
             // Standard Owners will get "Permission Denied" here because they 
             // aren't allowed to read the agents collection. That is perfectly fine!
@@ -357,13 +391,29 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         commit({ status: 'authenticated', user: userData });
 
       } catch (error) {
+        if (myGeneration !== generation) return;
+        if (firebaseUser && isTransientAuthError(error)) {
+          console.warn(`AUTH_RETRY: couldn't reach Firebase (attempt ${attempt + 1}); keeping the current session and retrying`, error);
+          scheduleRetry(() => {
+            if (myGeneration === generation) void resolveUser(firebaseUser, myGeneration, attempt + 1);
+          }, attempt);
+          return;
+        }
         console.error("AUTH_CRASH:", error);
         commit({ status: 'unauthenticated', user: null });
       }
+    };
+
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser: FirebaseUser | null) => {
+      clearTimeout(startupTimeoutId);
+      cancelRetry();
+      const myGeneration = ++generation;
+      void resolveUser(firebaseUser, myGeneration, 0);
     });
 
     return () => {
       clearTimeout(startupTimeoutId);
+      cancelRetry();
       unsubscribe();
     };
   }, []);

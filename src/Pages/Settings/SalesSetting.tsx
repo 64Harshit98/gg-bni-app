@@ -83,6 +83,8 @@ export interface SalesSettings {
     enableCustomerInfoToggle?: boolean;
     enableTransportDetails?: boolean;
     enableCustomerPricing?: boolean;
+    /** Customer tiers: ask a WhatsApp OTP on the bill before any tier price applies (set on Party pricing → Tiers). */
+    tierOtpRequired?: boolean;
     lastSavedPlan?: string;
 }
 

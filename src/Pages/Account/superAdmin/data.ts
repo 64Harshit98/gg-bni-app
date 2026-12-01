@@ -2,7 +2,7 @@ import { collection, collectionGroup, getDocs } from 'firebase/firestore';
 import { db } from '../../../lib/Firebase';
 import { PLANS } from '../../../enums';
 import { MAX_EXPIRY_YEARS_AHEAD } from '../superAdminExpiryGuard';
-import { SELLAR_WHATSAPP_PLANS } from '../../Additional/Whatsapp/SellarWhatsappPlans';
+import { OFFICIAL_WHATSAPP_PLANS, SELLAR_WHATSAPP_PLANS } from '../../Additional/Whatsapp/SellarWhatsappPlans';
 
 // Shared data + helpers for the super-admin pages. Company and payment data
 // is cached for a short time so moving between pages (and the sidebar badges)
@@ -425,7 +425,10 @@ export const toCoupon = (d: any): AdminCoupon => ({
 // ("all plans") covers the subscription plans above, never these — the
 // server (resolveCoupon) enforces the same rule.
 export const WHATSAPP_COUPON_PLANS: { id: string; label: string; price: number }[] =
-  SELLAR_WHATSAPP_PLANS.map(p => ({ id: p.id, label: `WA ${p.subtitle.replace(/ Pack$/, '')}`, price: p.price }));
+  [
+    ...SELLAR_WHATSAPP_PLANS.map(p => ({ id: p.id, label: `WA ${p.subtitle.replace(/ Pack$/, '')}`, price: p.price })),
+    ...OFFICIAL_WHATSAPP_PLANS.map(p => ({ id: p.id, label: `WA Official ${p.subtitle.replace(/ Pack$/, '')}`, price: p.price })),
+  ];
 
 export const COUPON_PLAN_PRICES: Record<string, number> = {
   ...PLAN_PRICE_YEARLY,

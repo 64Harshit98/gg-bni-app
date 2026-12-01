@@ -19,6 +19,7 @@ export const MANUAL_PRICE_SKIP = 'manual';
 export const CART_ONLY_CUSTOMER_KEYS = ['preCustomerPrice', 'preCustomerDiscount', 'preCustomerDiscount2', 'customerPriceSkip'] as const;
 const CUSTOMER_PRICE_KEYS = [
     'customerDiscountPct', 'customerDiscountSource', 'customerPricingFor', 'customerPricingName',
+    'customerTierId', 'customerTierName',
     ...CART_ONLY_CUSTOMER_KEYS,
 ] as const;
 
@@ -34,6 +35,9 @@ const SUPPLIER_PRICE_KEYS = [
 export const withoutSupplierPrice = <T extends object>(line: T): T => omitKeys(line, SUPPLIER_PRICE_KEYS);
 
 export type CustomerDiscountSource = 'item' | 'category' | 'default';
+
+/** The discount part of a party rule — a customer's own rule or a customer tier. */
+export type DiscountRuleShape = Pick<CustomerPricingRule, 'isActive' | 'defaultDiscountPct' | 'categoryDiscounts' | 'itemOverrides'>;
 
 export interface ResolvedCustomerDiscount {
     type: 'percent' | 'netPrice';
@@ -60,6 +64,9 @@ export interface CustomerPriceSuggestion {
     discount: number;     // % off the base (MRP, else sale price / purchase rate), 2 decimals
     pct: number;          // the rule's % (or the effective % for a fixed net price)
     source: CustomerDiscountSource;
+    /** Set when the price came from the customer's tier rather than their own rule. */
+    tierId?: string;
+    tierName?: string;
 }
 
 const clampPct = (n: unknown) => {
@@ -70,7 +77,7 @@ const clampPct = (n: unknown) => {
 
 /** Item override → best category % → customer default %. Null when nothing applies. */
 export const resolveCustomerDiscount = (
-    rule: CustomerPricingRule | null | undefined,
+    rule: DiscountRuleShape | null | undefined,
     line: PricedLine
 ): ResolvedCustomerDiscount | null => {
     if (!rule || !rule.isActive) return null;
@@ -102,13 +109,40 @@ export const resolveCustomerDiscount = (
 };
 
 /**
+ * Which rule prices this line — the customer's own rule or their tier. When only one has
+ * a rule for the line, that one. When both do, the lower price wins (the bigger discount
+ * for the customer); a tie keeps the customer's own rule. `netOf` prices the line with a
+ * rule, ignoring what is already applied; without it the customer's own rule wins.
+ * Chosen before the suggestion is worked out because a suggestion is also null when the
+ * price is already applied — falling back on that would switch the line to the other rule.
+ */
+export const pickRuleForLine = <O extends DiscountRuleShape, T extends DiscountRuleShape>(
+    own: O | null | undefined,
+    tier: T | null | undefined,
+    line: PricedLine,
+    netOf?: (rule: DiscountRuleShape) => number | null
+): { rule: O; fromTier: false } | { rule: T; fromTier: true } | null => {
+    const ownHit = !!own && !!resolveCustomerDiscount(own, line);
+    const tierHit = !!tier && !!resolveCustomerDiscount(tier, line);
+    if (ownHit && tierHit && netOf) {
+        const o = netOf(own!);
+        const t = netOf(tier!);
+        if (t !== null && (o === null || t < o - 0.005)) return { rule: tier!, fromTier: true };
+        return { rule: own!, fromTier: false };
+    }
+    if (ownHit) return { rule: own!, fromTier: false };
+    if (tierHit) return { rule: tier!, fromTier: true };
+    return null;
+};
+
+/**
  * What the line would cost at the customer's agreed price — only returned when it is
  * different from the line's current net price. The party's agreed price always wins over the
  * item's own discount / slab price — higher or lower (e.g. item 10% off, customer only 5%).
  */
 export const getCustomerPriceSuggestion = (
     line: PricedLine,
-    rule: CustomerPricingRule | null | undefined,
+    rule: DiscountRuleShape | null | undefined,
     isRoundingEnabled = true,
     roundingInterval = 1,
     /** Sales Settings → "Apply item discount on sale price": the customer's % comes off the sale price */
@@ -148,7 +182,7 @@ export const getCustomerPriceSuggestion = (
  */
 export const getSupplierPriceSuggestion = (
     line: PricedLine,
-    rule: CustomerPricingRule | null | undefined,
+    rule: DiscountRuleShape | null | undefined,
     isRoundingEnabled = true,
     roundingInterval = 1
 ): CustomerPriceSuggestion | null => {

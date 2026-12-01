@@ -758,18 +758,30 @@ const WHATSAPP_TEMPLATE_FIELD_BY_TYPE = {
     order: 'templateName',
     reminder: 'reminderTemplateName',
     stockAlert: 'stockAlertTemplateName',
+    otp: 'otpTemplateName',
 };
+// Only the server sends these (sendTierOtp) — a client can't send an "OTP" with a code of its own.
+const SERVER_ONLY_MESSAGE_TYPES = ['otp'];
 
 exports.sendCompanyWhatsappMessage = functions.https.onCall(async (data, context) => {
     if (!context.auth || !context.auth.token.companyId) {
         throw new functions.https.HttpsError('unauthenticated', 'Must be logged in.');
     }
-    const companyId = context.auth.token.companyId;
     const { to, messageType, fileUrl, templateVariables, refCollection, refId } = data;
 
     if (!to) throw new functions.https.HttpsError('invalid-argument', 'Missing recipient number.');
+    if (!WHATSAPP_TEMPLATE_FIELD_BY_TYPE[messageType] || SERVER_ONLY_MESSAGE_TYPES.includes(messageType)) {
+        throw new functions.https.HttpsError('invalid-argument', 'Invalid messageType.');
+    }
+    return sendCompanyTemplate(context.auth.token.companyId, context.auth.uid, {
+        to, messageType, fileUrl, templateVariables, refCollection, refId,
+    });
+});
+
+// Sends one approved template from the company's WhatsApp (own Snapto account or the
+// Sellar shared number) and logs it to companies/{id}/whatsappMessages. Throws HttpsError.
+async function sendCompanyTemplate(companyId, uid, { to, messageType, fileUrl, templateVariables, refCollection, refId }) {
     const templateField = WHATSAPP_TEMPLATE_FIELD_BY_TYPE[messageType];
-    if (!templateField) throw new functions.https.HttpsError('invalid-argument', 'Invalid messageType.');
 
     const statusRef = db.doc(`companies/${companyId}/whatsappStatus/current`);
     const statusSnap = await statusRef.get();
@@ -784,7 +796,18 @@ exports.sendCompanyWhatsappMessage = functions.https.onCall(async (data, context
     }
 
     let credentials;
+    // Snapto companies that bought an official-number plan are metered on it;
+    // ones connected before these plans existed have no officialPlan and aren't.
+    const officialPlan = activeTier === 'snapto' ? status.officialPlan : null;
     if (activeTier === 'snapto') {
+        if (officialPlan) {
+            if (!isOfficialPlanLive(officialPlan)) {
+                throw new functions.https.HttpsError('failed-precondition', 'Your official WhatsApp plan has expired. Renew it from WhatsApp settings.');
+            }
+            if (typeof officialPlan.quotaTotal === 'number' && (officialPlan.quotaUsed || 0) >= officialPlan.quotaTotal) {
+                throw new functions.https.HttpsError('resource-exhausted', 'Your official WhatsApp message quota is used up. Buy a new plan from WhatsApp settings.');
+            }
+        }
         const configSnap = await db.doc(`adminWhatsappConfig/${companyId}`).get();
         if (!configSnap.exists) {
             throw new functions.https.HttpsError('failed-precondition', 'WhatsApp is not configured for this company.');
@@ -824,7 +847,9 @@ exports.sendCompanyWhatsappMessage = functions.https.onCall(async (data, context
     }
 
     if (!credentials.apiKey || !credentials.templateName) {
-        throw new functions.https.HttpsError('failed-precondition', 'WhatsApp template is not configured for this message type.');
+        throw new functions.https.HttpsError('failed-precondition', messageType === 'otp'
+            ? 'The WhatsApp OTP template is not set up yet. Ask Sellar support to add it.'
+            : 'WhatsApp template is not configured for this message type.');
     }
 
     const logDocRef = db.collection(`companies/${companyId}/whatsappMessages`).doc();
@@ -867,7 +892,7 @@ exports.sendCompanyWhatsappMessage = functions.https.onCall(async (data, context
             phoneIdSent: credentials.phoneId || null,
             waMessageId: null, errorDetail,
             refCollection: refCollection || null, refId: refId || null,
-            sentByUid: context.auth.uid,
+            sentByUid: uid,
             sentAt: admin.firestore.FieldValue.serverTimestamp(),
         });
 
@@ -882,17 +907,146 @@ exports.sendCompanyWhatsappMessage = functions.https.onCall(async (data, context
             waMessageId: sendResult.waMessageId,
             errorDetail: null,
             refCollection: refCollection || null, refId: refId || null,
-            sentByUid: context.auth.uid,
+            sentByUid: uid,
             sentAt: admin.firestore.FieldValue.serverTimestamp(),
         });
         if (activeTier === 'sellar') {
             tx.update(statusRef, {
                 'sellarPlan.quotaUsed': admin.firestore.FieldValue.increment(1),
             });
+        } else if (officialPlan) {
+            tx.update(statusRef, {
+                'officialPlan.quotaUsed': admin.firestore.FieldValue.increment(1),
+            });
         }
     });
 
     return { success: true, waMessageId: sendResult.waMessageId };
+}
+
+// ─── Customer tier OTP (WhatsApp) ───
+// With sales-settings.tierOtpRequired on, tier discounts need an OTP on the bill, so nobody can
+// give a Gold customer's number to get the Gold price. The code goes to the number
+// saved on the customer's pricing record (never one typed by the cashier) and only
+// its salted hash is stored — in tierOtpSecrets, which has no Firestore rule, so the
+// app can't read it (the companies/** catch-all would expose it there).
+const TIER_OTP_TTL_MS = 5 * 60 * 1000;
+const TIER_OTP_RESEND_MS = 30 * 1000;
+const TIER_OTP_MAX_SENDS_PER_HOUR = 5;
+const TIER_OTP_MAX_TRIES = 5;
+const HOUR_MS = 60 * 60 * 1000;
+
+const tierOtpRef = (companyId, partyId) => db.doc(`tierOtpSecrets/${companyId}__${partyId}`);
+const hashTierOtp = (salt, code) => crypto.createHash('sha256').update(`${salt}:${code}`).digest('hex');
+
+function tierOtpCaller(data, context) {
+    if (!context.auth || !context.auth.token.companyId) {
+        throw new functions.https.HttpsError('unauthenticated', 'Must be logged in.');
+    }
+    const partyId = String((data && data.partyId) || '');
+    if (!partyId || partyId.length > 300 || partyId.includes('/')) {
+        throw new functions.https.HttpsError('invalid-argument', 'Missing customer.');
+    }
+    return { companyId: context.auth.token.companyId, uid: context.auth.uid, partyId };
+}
+
+exports.sendTierOtp = functions.https.onCall(async (data, context) => {
+    const { companyId, uid, partyId } = tierOtpCaller(data, context);
+
+    const ruleSnap = await db.doc(`companies/${companyId}/customerPricing/${partyId}`).get();
+    const rule = ruleSnap.exists ? ruleSnap.data() : null;
+    if (!rule || !rule.isActive || !rule.tierId) {
+        throw new functions.https.HttpsError('failed-precondition', 'This customer has no active tier.');
+    }
+    const [tierSnap, settingsSnap] = await Promise.all([
+        db.doc(`companies/${companyId}/customerTiers/${rule.tierId}`).get(),
+        db.doc(`companies/${companyId}/settings/sales-settings`).get(),
+    ]);
+    if (!tierSnap.exists) {
+        throw new functions.https.HttpsError('failed-precondition', 'This customer has no active tier.');
+    }
+    if (!(settingsSnap.exists && settingsSnap.data().tierOtpRequired)) {
+        throw new functions.https.HttpsError('failed-precondition', 'Tier OTP is turned off in Party pricing → Tiers.');
+    }
+
+    let to = String(rule.customerNumber || '').replace(/\D/g, '');
+    if (to.length === 10) to = `91${to}`;
+    if (to.length < 11) {
+        throw new functions.https.HttpsError('failed-precondition', 'This customer has no mobile number saved.');
+    }
+
+    const ref = tierOtpRef(companyId, partyId);
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    const salt = crypto.randomBytes(16).toString('hex');
+    const now = Date.now();
+
+    // Rate limits + the new code in one transaction, so two quick taps can't both send.
+    await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        const prev = snap.exists ? snap.data() : null;
+        if (prev && prev.sentAtMs && now - prev.sentAtMs < TIER_OTP_RESEND_MS) {
+            const wait = Math.ceil((TIER_OTP_RESEND_MS - (now - prev.sentAtMs)) / 1000);
+            throw new functions.https.HttpsError('resource-exhausted', `Wait ${wait}s before sending a new code.`);
+        }
+        const inWindow = !!(prev && prev.windowStartMs && now - prev.windowStartMs < HOUR_MS);
+        const sends = inWindow ? (prev.sends || 0) : 0;
+        if (sends >= TIER_OTP_MAX_SENDS_PER_HOUR) {
+            throw new functions.https.HttpsError('resource-exhausted', 'Too many codes sent to this customer. Try again in an hour.');
+        }
+        tx.set(ref, {
+            companyId, partyId, tierId: rule.tierId,
+            salt, hash: hashTierOtp(salt, code), tries: 0,
+            expiresAtMs: now + TIER_OTP_TTL_MS, sentAtMs: now,
+            windowStartMs: inWindow ? prev.windowStartMs : now, sends: sends + 1,
+            sentByUid: uid,
+        });
+    });
+
+    try {
+        await sendCompanyTemplate(companyId, uid, {
+            to, messageType: 'otp', templateVariables: [code],
+            refCollection: 'customerPricing', refId: partyId,
+        });
+    } catch (err) {
+        // Not delivered: drop the code and let the cashier try again straight away.
+        await ref.update({ hash: null, sentAtMs: 0, sends: admin.firestore.FieldValue.increment(-1) }).catch(() => { });
+        throw err;
+    }
+
+    return {
+        sentTo: `••••••${to.slice(-4)}`,
+        expiresInSec: TIER_OTP_TTL_MS / 1000,
+        resendInSec: TIER_OTP_RESEND_MS / 1000,
+    };
+});
+
+// { ok: true, tierId } or { ok: false, reason: 'wrong' | 'expired' | 'locked' | 'none', triesLeft? }
+exports.verifyTierOtp = functions.https.onCall(async (data, context) => {
+    const { companyId, uid, partyId } = tierOtpCaller(data, context);
+    const code = String((data && data.code) || '').replace(/\D/g, '');
+    if (code.length !== 6) throw new functions.https.HttpsError('invalid-argument', 'Enter the 6-digit code.');
+
+    const ref = tierOtpRef(companyId, partyId);
+    return db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        const otp = snap.exists ? snap.data() : null;
+        if (!otp || !otp.hash) return { ok: false, reason: 'none' };
+        if (Date.now() > otp.expiresAtMs) {
+            tx.update(ref, { hash: null });
+            return { ok: false, reason: 'expired' };
+        }
+        const tries = (otp.tries || 0) + 1;
+        const given = Buffer.from(hashTierOtp(otp.salt, code), 'hex');
+        const saved = Buffer.from(otp.hash, 'hex');
+        if (given.length !== saved.length || !crypto.timingSafeEqual(given, saved)) {
+            const locked = tries >= TIER_OTP_MAX_TRIES;
+            tx.update(ref, locked ? { tries, hash: null } : { tries });
+            return { ok: false, reason: locked ? 'locked' : 'wrong', triesLeft: TIER_OTP_MAX_TRIES - tries };
+        }
+        // One use only
+        tx.update(ref, { hash: null, tries, verifiedAtMs: Date.now(), verifiedByUid: uid });
+        return { ok: true, tierId: otp.tierId };
+    });
 });
 
 // Super-admin write path for a single company's WhatsApp config — either
@@ -907,7 +1061,7 @@ exports.setCompanyWhatsappConfig = functions.https.onCall(async (data, context) 
     }
     const {
         companyId, tier, active,
-        snaptoApiKey, snaptoPhoneId, whatsappNumber, templateName, reminderTemplateName, stockAlertTemplateName, language,
+        snaptoApiKey, snaptoPhoneId, whatsappNumber, templateName, reminderTemplateName, stockAlertTemplateName, otpTemplateName, language,
         planId, quotaTotal, expiresAt,
     } = data;
 
@@ -935,6 +1089,7 @@ exports.setCompanyWhatsappConfig = functions.https.onCall(async (data, context) 
             templateName: templateName || '',
             reminderTemplateName: reminderTemplateName || '',
             stockAlertTemplateName: stockAlertTemplateName || '',
+            otpTemplateName: otpTemplateName || '',
             language: language || 'en',
         });
         statusPayload.sellarPlan = null;
@@ -1012,6 +1167,16 @@ exports.submitSnaptoSetup = functions.https.onCall(async (data, context) => {
         throw new functions.https.HttpsError('invalid-argument', 'Language should look like "en" or "en_US".');
     }
 
+    // Pay first: details are only accepted once an official-number plan is
+    // paid. A company already live on Snapto (incl. ones connected before
+    // these plans existed) may still re-send changed details.
+    const statusSnap = await db.doc(`companies/${companyId}/whatsappStatus/current`).get();
+    const waStatus = statusSnap.exists ? statusSnap.data() : {};
+    const alreadyOnSnapto = waStatus.activeTier === 'snapto' && !!waStatus.active;
+    if (!alreadyOnSnapto && !isOfficialPlanLive(waStatus.officialPlan)) {
+        throw new functions.https.HttpsError('failed-precondition', 'Buy an official WhatsApp plan before sending your details.');
+    }
+
     const now = admin.firestore.FieldValue.serverTimestamp();
     const batch = db.batch();
     batch.set(db.doc(`snaptoSubmissions/${companyId}`), {
@@ -1035,7 +1200,7 @@ exports.setSellarSharedWhatsappConfig = functions.https.onCall(async (data, cont
     if (!context.auth || !SUPER_ADMIN_UIDS.includes(context.auth.uid)) {
         throw new functions.https.HttpsError('permission-denied', 'Only Super Admins can perform this action.');
     }
-    const { snaptoApiKey, snaptoPhoneId, whatsappNumber, templateName, reminderTemplateName, stockAlertTemplateName, renewalTemplateName, language } = data;
+    const { snaptoApiKey, snaptoPhoneId, whatsappNumber, templateName, reminderTemplateName, stockAlertTemplateName, renewalTemplateName, otpTemplateName, language } = data;
 
     await db.doc('sellarWhatsappSharedConfig/global').set({
         snaptoApiKey: snaptoApiKey || '',
@@ -1045,6 +1210,7 @@ exports.setSellarSharedWhatsappConfig = functions.https.onCall(async (data, cont
         reminderTemplateName: reminderTemplateName || '',
         stockAlertTemplateName: stockAlertTemplateName || '',
         renewalTemplateName: renewalTemplateName || '',
+        otpTemplateName: otpTemplateName || '',
         language: language || 'en',
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedByUid: context.auth.uid,
@@ -2053,16 +2219,33 @@ const PLAN_PRICING = {
 };
 const PLAN_DAYS = 365;
 
-// Sellar WhatsApp message-quota plans — mirrors SELLAR_WHATSAPP_PLANS in
-// src/Pages/Additional/Whatsapp/SellarWhatsappPlans.ts. A completely separate
-// product from the subscription plans above: never touches the company's
-// expiry/pack. On a successful payment paymentWebhook.ts activates the plan
-// straight onto the company's WhatsApp status (no manual step).
+// WhatsApp message-quota plans — mirrors SELLAR_WHATSAPP_PLANS and
+// OFFICIAL_WHATSAPP_PLANS in src/Pages/Additional/Whatsapp/SellarWhatsappPlans.ts.
+// A completely separate product from the subscription plans above: never
+// touches the company's expiry/pack. On a successful payment paymentWebhook.ts
+// activates the plan straight onto the company's WhatsApp status.
+//   kind 'sellar'   — sent from Sellar's shared number; payment switches the
+//                     company onto that tier immediately.
+//   kind 'official' — the company's own number via its own Snapto account;
+//                     payment only records the plan (whatsappStatus.officialPlan),
+//                     the company still has to finish the setup guide.
 const WHATSAPP_PLANS = {
-    sellar_10k: { price: 1500, quota: 10000 },
-    sellar_25k: { price: 3500, quota: 25000 },
-    sellar_50k: { price: 6800, quota: 50000 },
+    sellar_10k: { kind: 'sellar', price: 1500, quota: 10000 },
+    sellar_25k: { kind: 'sellar', price: 3500, quota: 25000 },
+    sellar_50k: { kind: 'sellar', price: 6800, quota: 50000 },
+    official_10k: { kind: 'official', price: 2500, quota: 10000 },
+    official_25k: { kind: 'official', price: 5000, quota: 25000 },
+    official_50k: { kind: 'official', price: 8500, quota: 50000 },
 };
+
+// A paid official-number plan that is still usable. Companies connected to
+// Snapto before these plans existed have no officialPlan at all and are left
+// alone (see sendCompanyTemplate).
+function isOfficialPlanLive(plan) {
+    if (!plan || plan.status !== 'active') return false;
+    const exp = plan.expiresAt && plan.expiresAt.toDate ? plan.expiresAt.toDate() : null;
+    return !exp || exp > new Date();
+}
 const WHATSAPP_PLAN_DAYS = 365;
 const TAX_RATE = 0.18; // 18% GST, applied on every plan after any coupon discount
 
@@ -2331,7 +2514,7 @@ exports.createIciciOrder = functions.runWith({ secrets: ["ICICI_PG_SECRET_KEY"] 
         // WhatsApp orders carry their own quota so the webhook can activate
         // them without its own copy of the plan catalog.
         ...(isWhatsapp
-            ? { product: "whatsapp", planDays: WHATSAPP_PLAN_DAYS, planQuota: whatsappPlan.quota }
+            ? { product: "whatsapp", waKind: whatsappPlan.kind, planDays: WHATSAPP_PLAN_DAYS, planQuota: whatsappPlan.quota }
             : { planDays: PLAN_DAYS }),
         baseAmount,
         discountAmount,

@@ -182,6 +182,70 @@ export const calcMaxRedeemPoints = (
     return Math.max(0, Math.min(bal, capPoints));
 };
 
+/**
+ * Most points that can pay part of an already-saved bill's due (Transactions →
+ * Settle payment). Same limits as at billing — balance, minimum, max-% of the
+ * whole bill (less points already used on it) — plus what's still due.
+ */
+export const calcMaxSettleRedeemPoints = (
+    balance: number,
+    billTotal: number,
+    alreadyRedeemed: number,
+    due: number,
+    settings: LoyaltySettings | null | undefined,
+): number => {
+    if (!settings?.enabled || !settings.redeemEnabled) return 0;
+    const value = num(settings.pointValue, 1);
+    const bal = Math.floor(num(balance));
+    if (value <= 0 || bal <= 0 || num(due) <= 0) return 0;
+    if (bal < num(settings.minPointsToRedeem)) return 0;
+    const pct = Math.min(100, Math.max(0, num(settings.maxRedeemPercent, 100)));
+    const pctCap = Math.floor((num(billTotal) * pct) / 100 / value + 1e-9) - Math.max(0, Math.floor(num(alreadyRedeemed)));
+    const dueCap = Math.floor(num(due) / value + 1e-9);
+    return Math.max(0, Math.min(bal, pctCap, dueCap));
+};
+
+/**
+ * What paying `points` (worth `appliedValue`) towards a saved bill's due writes.
+ * The part paid with points doesn't earn — same rule as at billing — so a bill
+ * that already earned loses the difference. A hand-overridden earn is left alone.
+ */
+export const planSettleRedeem = (
+    prev: SaleLoyalty | null,
+    phone: string,
+    points: number,
+    appliedValue: number,
+    billTotal: number,
+    settings: LoyaltySettings | null | undefined,
+    ref: { refId?: string; invoiceNumber?: string },
+): { next: SaleLoyalty; changes: LoyaltyChange[] } => {
+    const base = { refType: 'sale' as const, ...ref };
+    const redeemed = (prev?.redeemed ?? 0) + points;
+    const redeemValue = Math.round(((prev?.redeemValue ?? 0) + appliedValue) * 100) / 100;
+    const prevEarned = prev?.earned ?? 0;
+    const earned = prevEarned > 0 && !prev?.overriddenBy
+        ? Math.min(prevEarned, calcEarnPoints(Math.max(0, num(billTotal) - redeemValue), settings))
+        : prevEarned;
+
+    const changes: LoyaltyChange[] = [
+        { ...base, type: 'redeem', points: -points, note: `Paid ₹${appliedValue.toFixed(2)} of the due with points` },
+    ];
+    if (earned < prevEarned) {
+        changes.push({ ...base, type: 'reverse', points: earned - prevEarned, note: 'Part of the bill paid with points', extra: { reverses: 'earn' } });
+    }
+    return {
+        next: {
+            phone,
+            earned,
+            redeemed,
+            redeemValue,
+            ...(prev?.autoEarned != null ? { autoEarned: prev.autoEarned } : {}),
+            ...(prev?.overriddenBy ? { overriddenBy: prev.overriddenBy } : {}),
+        },
+        changes,
+    };
+};
+
 /** Earned points to take back when `returnedValue` of a bill worth `originalTotal` is returned. */
 export const calcReturnReversal = (earned: number, returnedValue: number, originalTotal: number): number => {
     const e = Math.max(0, Math.floor(num(earned)));

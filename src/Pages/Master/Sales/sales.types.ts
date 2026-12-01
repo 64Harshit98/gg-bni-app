@@ -43,6 +43,8 @@ export interface SalesItem extends OriginalSalesItem {
     customerDiscountSource?: 'item' | 'category' | 'default';
     customerPricingFor?: string;       // customer doc id the price was applied for
     customerPricingName?: string;      // their name, for the "price set for X" flag
+    customerTierId?: string;           // set when the price came from the customer's tier (Gold …)
+    customerTierName?: string;
     customerPriceSkip?: string;        // cart-only: 'manual' (hand-edited) or a customer id the user reverted for
     preCustomerPrice?: number | string; // cart-only: price before Apply, restored by Revert
     preCustomerDiscount?: number;
@@ -59,6 +61,18 @@ export interface SalesItem extends OriginalSalesItem {
 // the "new invoice" vs "edit" branch of saveOperation) don't have a single
 // consistent shape across every call site, and forcing them into named
 // fields risked misrepresenting what's actually guaranteed to exist.
+/** A tier that asks for a WhatsApp OTP: who allowed its price on the bill, and how. */
+export interface SaleTierVerification {
+    partyId: string;
+    tierId: string;
+    tierName: string;
+    /** otp = customer gave the WhatsApp code; override = owner applied it without one. */
+    method: 'otp' | 'override';
+    at: string;          // ISO time
+    by: string;          // uid
+    byName?: string;
+}
+
 export interface SalesInvoice {
     id?: string;
     invoiceNumber?: string;
@@ -92,6 +106,8 @@ export interface SalesInvoice {
     salesmanName?: string;
     /** What this bill did to the customer's loyalty points (see lib/loyalty.ts). */
     loyalty?: (import('../../../lib/loyalty').SaleLoyalty & { balance?: number | null }) | null;
+    /** How the customer's OTP-protected tier price was allowed on this bill (null when none). */
+    tierVerification?: SaleTierVerification | null;
     expenses?: { id?: string | number; name: string; amount: number }[];
     narration?: string;
     transportDetails?: any;

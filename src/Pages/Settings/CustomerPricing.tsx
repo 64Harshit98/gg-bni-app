@@ -1,24 +1,33 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
-import { collection, doc, getDocs, onSnapshot, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
-import { FiCheck, FiEdit2, FiInfo, FiPlus, FiSearch, FiTrash2, FiX } from 'react-icons/fi';
+import { collection, deleteField, doc, getDocs, onSnapshot, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
+import { FiCheck, FiEdit2, FiInfo, FiPlus, FiSearch, FiX } from 'react-icons/fi';
 import { db } from '../../lib/Firebase';
 import { useAuth } from '../../context/auth-context';
 import { usePurchaseSettings, useSalesSettings } from '../../context/SettingsContext';
+import { useWhatsappProvider } from '../Additional/Whatsapp/useWhatsappProvider';
 import BackButton from '../../Components/BackButton';
 import { Modal } from '../../constants/Modal';
 import { Spinner } from '../../constants/Spinner';
 import { State } from '../../enums';
-import type { CustomerItemOverride, CustomerPricingRule, Item, ItemGroup } from '../../constants/models';
+import type { CustomerPricingRule, CustomerTier, Item, ItemGroup } from '../../constants/models';
 import { CUSTOMER_PRICING_COLLECTION, SUPPLIER_PRICING_COLLECTION, getPartyDocId } from '../../constants/customerSource';
 import { getItemGroupsByCompany, getItemsByCompany } from '../../lib/ItemsFirebase';
 import { searchParties, type PartyHit } from '../../lib/partySearch';
+import DiscountRulesFields from '../../Components/DiscountRulesFields';
+import TierOverlapNote from '../../Components/TierOverlapNote';
+import { CP_THEMES, rulesSummary, rulesToDraft, validateRulesDraft, type RulesDraft } from '../../Components/discountRules';
+import CustomerTierField from '../../Components/CustomerTierField';
+import { useCustomerTiers } from '../hooks/useCustomerTiers';
+import { formatTierDate, hasOwnDiscount, hasPricing, tierAssignmentStatus, TIER_OTP_ENABLED, todayLocal, withoutTier } from '../../lib/customerTiers';
+import CustomerTiers from './CustomerTiers';
 
 // Owner sets each customer's (Sale tab) or supplier's (Purchase tab) agreed discount
 // here — Busy-style party-wise discount structure, without party groups. Every existing
 // party is listed with a quick "% on all items" box; the editor adds category and item
 // rules. On the bill the party's price is applied automatically to matching lines and
-// replaces the item's own discount.
+// replaces the item's own discount. Customers can also be put in a tier (Tiers tab):
+// where the customer also has their own rule, the bigger discount is used item by item.
 
 const FIELD = 'flex items-center gap-2 h-10 px-3 rounded-sm border border-[#7a8aa3] bg-white text-[#5b6b86] focus-within:outline focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-[color:var(--cp-primary)]';
 const INPUT = 'flex-1 min-w-0 border-0 outline-none bg-transparent text-sm text-[#0f172b] placeholder:text-[#5b6b86]';
@@ -30,69 +39,47 @@ const ICON_BTN = 'inline-grid place-items-center w-9 h-9 rounded-sm text-[#45556
 const PAGE = 50;
 
 // Same page, two themes: POS = blue, Catalogue = orange (SELLAR catalogue tokens)
-const THEMES = {
-    pos: {
-        '--cp-primary': '#155dfc', '--cp-primary-hover': '#1447e6', '--cp-soft': '#e6eeff',
-        '--cp-sunken': '#f5f7ff', '--cp-border': '#dfe6fb', '--cp-canvas': '#eef2ff', '--cp-input-border': '#c9d3ea',
-    },
-    cat: {
-        '--cp-primary': '#c2410c', '--cp-primary-hover': '#9a3412', '--cp-soft': '#ffedd5',
-        '--cp-sunken': '#fff8f2', '--cp-border': '#f6e1d0', '--cp-canvas': '#fff5ec', '--cp-input-border': '#f0d5c0',
-    },
-} as const;
+const THEMES = CP_THEMES;
 
 interface Party { id: string; name: string; number: string }
 interface Row extends Party { rule: CustomerPricingRule | null }
 type Filter = 'all' | 'with' | 'paused' | 'without';
 type RowStatus = 'saving' | 'saved' | 'error';
 
-interface Draft {
+interface Draft extends RulesDraft {
     customerName: string;
     customerNumber: string;
     isActive: boolean;
-    defaultDiscountPct: string;
-    categories: { groupId: string; pct: string }[];
-    items: { itemId: string; name: string; type: 'percent' | 'netPrice'; value: string }[];
     note: string;
+    tierId: string;          // '' = no tier (customers only)
+    tierAssignedOn: string;
 }
 
 const emptyDraft = (): Draft => ({
     customerName: '', customerNumber: '', isActive: true, defaultDiscountPct: '',
-    categories: [], items: [], note: '',
+    categories: [], items: [], note: '', tierId: '', tierAssignedOn: '',
 });
 
 const ruleToDraft = (r: CustomerPricingRule): Draft => ({
+    ...rulesToDraft(r),
     customerName: r.customerName || '',
     customerNumber: r.customerNumber || '',
     isActive: r.isActive !== false,
-    defaultDiscountPct: r.defaultDiscountPct ? String(r.defaultDiscountPct) : '',
-    categories: Object.entries(r.categoryDiscounts || {}).map(([groupId, pct]) => ({ groupId, pct: String(pct) })),
-    items: Object.entries(r.itemOverrides || {}).map(([itemId, o]) => ({ itemId, name: o.name, type: o.type, value: String(o.value) })),
     note: r.note || '',
+    tierId: r.tierId || '',
+    tierAssignedOn: r.tierAssignedOn || '',
 });
 
-const hasDiscount = (r: CustomerPricingRule | null | undefined): r is CustomerPricingRule =>
-    !!r && (r.defaultDiscountPct > 0
-        || Object.keys(r.categoryDiscounts || {}).length > 0
-        || Object.keys(r.itemOverrides || {}).length > 0);
+/** Own discount or a tier — anything that makes the party's doc worth keeping. */
+const hasDiscount = (r: CustomerPricingRule | null | undefined): r is CustomerPricingRule => hasPricing(r);
 
 const statusOf = (r: Row): Exclude<Filter, 'all'> =>
     !hasDiscount(r.rule) ? 'without' : r.rule.isActive ? 'with' : 'paused';
 
-const summary = (r: CustomerPricingRule) => {
-    const parts: string[] = [];
-    if (r.defaultDiscountPct > 0) parts.push(`${r.defaultDiscountPct}% on all items`);
-    const c = Object.keys(r.categoryDiscounts || {}).length;
-    if (c) parts.push(`${c} ${c === 1 ? 'category' : 'categories'}`);
-    const i = Object.keys(r.itemOverrides || {}).length;
-    if (i) parts.push(`${i} ${i === 1 ? 'item' : 'items'}`);
-    return parts.join(' · ') || 'No discount';
-};
-
 const num = (v: string) => (v.trim() === '' ? NaN : Number(v));
-const money = (n: number) => `₹${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const initials = (s: string) => s.trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '#';
 const DECIMAL = /^\d*\.?\d*$/;
+const TIER_EXPIRED = '__expired';
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
 
 const CustomerPricing: React.FC = () => {
@@ -107,7 +94,11 @@ const CustomerPricing: React.FC = () => {
     const [searchParams, setSearchParams] = useSearchParams();
     // Opened from Catalogue settings: customers only, reads the catalogue's own setting
     const isCatalogue = useLocation().pathname.startsWith('/catalogue-home');
-    const side: 'sale' | 'purchase' = !isCatalogue && searchParams.get('side') === 'purchase' ? 'purchase' : 'sale';
+    // Tiers tab (?side=tiers) manages customer tiers; party logic below runs as the Sale side.
+    const tab: 'sale' | 'purchase' | 'tiers' = searchParams.get('side') === 'tiers'
+        ? 'tiers'
+        : !isCatalogue && searchParams.get('side') === 'purchase' ? 'purchase' : 'sale';
+    const side: 'sale' | 'purchase' = tab === 'purchase' ? 'purchase' : 'sale';
     const COLL = side === 'sale' ? CUSTOMER_PRICING_COLLECTION : SUPPLIER_PRICING_COLLECTION;
     const PARTY_COLL = side === 'sale' ? 'customers' : 'suppliers';
     const party = side === 'sale' ? 'customer' : 'supplier';
@@ -139,6 +130,9 @@ const CustomerPricing: React.FC = () => {
     const [groups, setGroups] = useState<ItemGroup[]>([]);
     const [loadingRules, setLoadingRules] = useState(true);
     const [loadingParties, setLoadingParties] = useState(true);
+    const { tiers, tierById, loading: loadingTiers } = useCustomerTiers(companyId, side === 'sale');
+    const [tierFilter, setTierFilter] = useState('');      // '' | tierId | TIER_EXPIRED
+    const [bulkTier, setBulkTier] = useState('');
     const [modal, setModal] = useState<{ message: string; type: State } | null>(null);
     const [pendingDelete, setPendingDelete] = useState<CustomerPricingRule | null>(null);
     const [pendingBulkRemove, setPendingBulkRemove] = useState(false);
@@ -164,7 +158,6 @@ const CustomerPricing: React.FC = () => {
     const [draft, setDraft] = useState<Draft>(emptyDraft);
     const [saving, setSaving] = useState(false);
     const [partyHits, setPartyHits] = useState<PartyHit[]>([]);
-    const [itemQuery, setItemQuery] = useState('');
     const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [formError, setFormError] = useState<{ id: string; message: string } | null>(null);
     const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -235,6 +228,22 @@ const CustomerPricing: React.FC = () => {
 
     const groupName = useMemo(() => Object.fromEntries(groups.map(g => [g.id, g.name])), [groups]);
     const itemById = useMemo(() => new Map(items.map(i => [i.id!, i])), [items]);
+
+    /** Tier of a row on the Sale side, with its state today. */
+    const tierOf = useCallback((r: CustomerPricingRule | null | undefined) => {
+        if (side !== 'sale' || !r?.tierId) return null;
+        const t = tierById.get(r.tierId);
+        if (!t) return null;
+        return { tier: t, ...tierAssignmentStatus(r, t) };
+    }, [side, tierById]);
+
+    const summary = useCallback((r: CustomerPricingRule) => {
+        const own = rulesSummary(r);
+        const t = tierOf(r);
+        if (!t) return own || 'No discount';
+        return [`${t.tier.name} tier`, own].filter(Boolean).join(' · ');
+    }, [tierOf]);
+
     const ruleById = useMemo(() => new Map(rules.map(r => [r.customerId, r])), [rules]);
     const partyIds = useMemo(() => new Set(parties.map(p => p.id)), [parties]);
 
@@ -250,10 +259,16 @@ const CustomerPricing: React.FC = () => {
 
     const searched = useMemo(() => {
         const q = query.trim().toLowerCase();
-        if (!q) return rows;
         const digits = q.replace(/\D/g, '');
-        return rows.filter(r => r.name.toLowerCase().includes(q) || (digits.length > 0 && r.number.includes(digits)));
-    }, [rows, query]);
+        const byTier = side === 'sale' && tierFilter
+            ? rows.filter(r => {
+                const t = tierOf(r.rule);
+                return tierFilter === TIER_EXPIRED ? t?.state === 'expired' : r.rule?.tierId === tierFilter;
+            })
+            : rows;
+        if (!q) return byTier;
+        return byTier.filter(r => r.name.toLowerCase().includes(q) || (digits.length > 0 && r.number.includes(digits)));
+    }, [rows, query, side, tierFilter, tierOf]);
 
     const counts = useMemo(() => {
         const c = { all: searched.length, with: 0, paused: 0, without: 0 };
@@ -267,29 +282,26 @@ const CustomerPricing: React.FC = () => {
     const allVisibleSelected = visible.length > 0 && visible.every(r => selected.has(r.id));
     const someVisibleSelected = visible.some(r => selected.has(r.id));
 
-    const itemMatches = useMemo(() => {
-        const q = itemQuery.trim().toLowerCase();
-        if (q.length < 2) return [];
-        const taken = new Set(draft.items.map(i => i.itemId));
-        return items
-            .filter(i => !taken.has(i.id!) && (i.name.toLowerCase().includes(q) || (i.barcode || '').includes(q)))
-            .slice(0, 8);
-    }, [itemQuery, items, draft.items]);
-
     const copySources = useMemo(
-        () => rules.filter(r => r.customerId !== (editingId ?? targetId) && hasDiscount(r))
+        () => rules.filter(r => r.customerId !== (editingId ?? targetId) && hasOwnDiscount(r))
             .sort((a, b) => (a.customerName || a.customerNumber).localeCompare(b.customerName || b.customerNumber)),
         [rules, editingId, targetId]);
 
     // ───────────────────────── List actions ─────────────────────────
-    const switchSide = (v: 'sale' | 'purchase') => {
-        if (v === side) return;
+    const switchSide = (v: 'sale' | 'purchase' | 'tiers', keepTierFilter = false) => {
+        if (v === tab) return;
         setSearchParams(prev => {
             const next = new URLSearchParams(prev);
-            if (v === 'purchase') next.set('side', 'purchase'); else next.delete('side');
+            if (v === 'sale') next.delete('side'); else next.set('side', v);
             return next;
         }, { replace: true });
-        setQuery(''); setFilter('all'); setLimitN(PAGE); setSelected(new Set()); setQuick({}); setBulkPct('');
+        setQuery(''); setFilter('all'); setLimitN(PAGE); setSelected(new Set()); setQuick({}); setBulkPct(''); setBulkTier('');
+        if (!keepTierFilter) setTierFilter('');
+    };
+    /** Tiers tab → "N customers": the Customers tab filtered to that tier. */
+    const showTierCustomers = (tierId: string) => {
+        setTierFilter(tierId);
+        switchSide('sale', true);
     };
 
     const markStatus = (ids: string[], s: RowStatus) => {
@@ -418,6 +430,63 @@ const CustomerPricing: React.FC = () => {
         if (await saveDefaults(selectedRows, v)) { setSelected(new Set()); setBulkPct(''); }
     };
 
+    /**
+     * Puts the selected customers in a tier from today (tierId) or takes them out (null).
+     * A doc that only held the tier is removed.
+     */
+    const assignTier = async (targets: Row[], tierId: string | null) => {
+        if (!companyId || targets.length === 0) return;
+        const today = todayLocal();
+        const before = rules;
+        const next = new Map(ruleById);
+        type Op = { kind: 'set' | 'merge' | 'delete'; id: string; data?: Record<string, unknown> };
+        const ops: Op[] = [];
+        for (const t of targets) {
+            if (tierId) {
+                const updated = { ...(t.rule ?? newRule(t)), tierId, tierAssignedOn: today };
+                ops.push(t.rule
+                    ? { kind: 'merge', id: t.id, data: { tierId, tierAssignedOn: today, updatedAt: serverTimestamp(), updatedBy: uid } }
+                    : { kind: 'set', id: t.id, data: { ...updated, updatedAt: serverTimestamp() } });
+                next.set(t.id, updated);
+            } else if (t.rule?.tierId) {
+                const rest = withoutTier(t.rule);
+                if (hasOwnDiscount(rest)) {
+                    ops.push({ kind: 'merge', id: t.id, data: { tierId: deleteField(), tierAssignedOn: deleteField(), updatedAt: serverTimestamp(), updatedBy: uid } });
+                    next.set(t.id, rest);
+                } else {
+                    ops.push({ kind: 'delete', id: t.id });
+                    next.delete(t.id);
+                }
+            }
+        }
+        if (ops.length === 0) return;
+        const ids = ops.map(o => o.id);
+        markStatus(ids, 'saving');
+        setRules([...next.values()]);
+        try {
+            for (let i = 0; i < ops.length; i += 450) {
+                const batch = writeBatch(db);
+                ops.slice(i, i + 450).forEach(op => {
+                    const ref = doc(db, 'companies', companyId, COLL, op.id);
+                    if (op.kind === 'delete') batch.delete(ref);
+                    else if (op.kind === 'merge') batch.set(ref, op.data!, { merge: true });
+                    else batch.set(ref, op.data!);
+                });
+                await batch.commit();
+            }
+            markStatus(ids, 'saved');
+            const tn = tierId ? tierById.get(tierId)?.name || 'tier' : '';
+            setAnnounce(tierId ? `Put ${ops.length} ${ops.length === 1 ? party : partiesWord} in ${tn}` : `Removed the tier from ${ops.length} ${ops.length === 1 ? party : partiesWord}`);
+            setSelected(new Set());
+            setBulkTier('');
+        } catch (e) {
+            console.error(e);
+            setRules(before);
+            markStatus(ids, 'error');
+            setModal({ message: 'Could not update the tier. Check your connection and try again.', type: State.ERROR });
+        }
+    };
+
     const confirmBulkRemove = async () => {
         setPendingBulkRemove(false);
         const ids = selectedRows.filter(r => r.rule).map(r => r.id);
@@ -435,6 +504,25 @@ const CustomerPricing: React.FC = () => {
         else visible.forEach(r => next.add(r.id));
         return next;
     });
+
+    // Tier OTP: one switch for every tier (POS bills). Codes are sent from the server,
+    // so only the Snapto / Sellar WhatsApp can send them.
+    const tierOtpOn = !!salesSettings?.tierOtpRequired;
+    const [savingTierOtp, setSavingTierOtp] = useState(false);
+    const { provider: waProvider, loading: waLoading } = useWhatsappProvider(isCatalogue || !TIER_OTP_ENABLED ? undefined : companyId);
+    const canSendOtp = waProvider === 'snapto' || waProvider === 'sellar';
+    const setTierOtp = async (on: boolean) => {
+        if (!companyId) return;
+        setSavingTierOtp(true);
+        try {
+            await setDoc(doc(db, 'companies', companyId, 'settings', 'sales-settings'), { tierOtpRequired: on }, { merge: true });
+        } catch (e) {
+            console.error(e);
+            setModal({ message: 'Could not save. Please try again.', type: State.ERROR });
+        } finally {
+            setSavingTierOtp(false);
+        }
+    };
 
     const turnOn = async () => {
         if (!companyId) return;
@@ -459,7 +547,7 @@ const CustomerPricing: React.FC = () => {
         openedDraft.current = JSON.stringify(opts.draft);
         setEditingId(opts.id); setTargetId(opts.target); setDraft(opts.draft);
         setPartyLocked(opts.locked); setCanChangeParty(opts.canChange);
-        setPartyHits([]); setItemQuery(''); setFormError(null);
+        setPartyHits([]); setFormError(null);
         setEditorOpen(true);
     };
     /** "Add customer" — optionally prefilled from the search box. */
@@ -485,9 +573,9 @@ const CustomerPricing: React.FC = () => {
         openerRef.current?.focus?.();
     };
     const requestClose = useCallback(() => {
-        if (JSON.stringify(draft) !== openedDraft.current || itemQuery.trim()) setConfirmDiscard(true);
+        if (JSON.stringify(draft) !== openedDraft.current) setConfirmDiscard(true);
         else closeEditor();
-    }, [draft, itemQuery]);
+    }, [draft]);
 
     const confirmDelete = async () => {
         const r = pendingDelete;
@@ -504,6 +592,11 @@ const CustomerPricing: React.FC = () => {
     const errorFor = (id: string) => formError?.id === id
         ? <p id={`${id}-err`} role="alert" className="mt-1.5 mb-0 text-xs text-red-700">{formError.message}</p>
         : null;
+    /** Opened-with tier, so picking it again in the editor keeps its date. */
+    const openedTier = useMemo(() => {
+        const r = editingId ? ruleById.get(editingId) : null;
+        return r?.tierId ? { tierId: r.tierId, assignedOn: r.tierAssignedOn || '' } : undefined;
+    }, [editingId, ruleById]);
     const invalid = (id: string) => (formError?.id === id
         ? { 'aria-invalid': true, 'aria-describedby': `${id}-err` } as const
         : {});
@@ -575,29 +668,10 @@ const CustomerPricing: React.FC = () => {
         if (!name && !phone) return fail('cp-phone', `Enter the ${party}'s phone number or name.`);
         if (!partyLocked && phone && phone.length !== 10) return fail('cp-phone', 'Phone number must be exactly 10 digits.');
 
-        const pctOk = (n: number) => Number.isFinite(n) && n > 0 && n <= 100;
-        const def = num(draft.defaultDiscountPct);
-        if (draft.defaultDiscountPct.trim() && !pctOk(def)) return fail('cp-default', 'Enter more than 0 and up to 100%, or leave it empty.');
-
-        const categoryDiscounts: Record<string, number> = {};
-        for (const [idx, c] of draft.categories.entries()) {
-            if (!c.groupId) continue;
-            const p = num(c.pct);
-            if (!pctOk(p)) return fail(`cp-cat-${idx}`, `Enter more than 0 and up to 100% for ${groupName[c.groupId] || 'this category'}.`);
-            categoryDiscounts[c.groupId] = p;
-        }
-
-        const itemOverrides: Record<string, CustomerItemOverride> = {};
-        for (const [idx, it] of draft.items.entries()) {
-            const v = num(it.value);
-            if (it.type === 'percent' && !pctOk(v)) return fail(`cp-item-${idx}`, 'Enter more than 0 and up to 100%.');
-            if (it.type === 'netPrice') {
-                const mrp = Number(itemById.get(it.itemId)?.mrp || 0);
-                if (!Number.isFinite(v) || v <= 0) return fail(`cp-item-${idx}`, 'Enter the fixed price.');
-                if (mrp > 0 && v > mrp) return fail(`cp-item-${idx}`, `Price can't be more than MRP ${money(mrp)}.`);
-            }
-            itemOverrides[it.itemId] = { name: it.name, type: it.type, value: v };
-        }
+        const res = validateRulesDraft(draft, { idPrefix: 'cp', groupName, itemById });
+        if (!res.ok) return fail(res.id, res.message);
+        const { defaultDiscountPct, categoryDiscounts, itemOverrides } = res;
+        const tierId = side === 'sale' ? draft.tierId : '';
 
         const id = targetId ?? getPartyDocId(name, phone);
         if (!editingId && ruleById.has(id)) {
@@ -609,13 +683,17 @@ const CustomerPricing: React.FC = () => {
             customerName: name,
             customerNumber: phone,
             isActive: draft.isActive,
-            defaultDiscountPct: Number.isFinite(def) ? def : 0,
+            defaultDiscountPct,
             categoryDiscounts,
             itemOverrides,
             note: draft.note.trim(),
+            ...(tierId ? { tierId, tierAssignedOn: draft.tierAssignedOn || todayLocal() } : {}),
             updatedBy: uid,
         };
-        if (!hasDiscount(rule)) return fail('cp-default', 'Set a discount on all items, a category or an item.');
+        if (!hasDiscount(rule)) {
+            return fail(side === 'sale' && tiers.length ? 'cp-tier' : 'cp-default',
+                side === 'sale' && tiers.length ? 'Pick a tier, or set a discount on all items, a category or an item.' : 'Set a discount on all items, a category or an item.');
+        }
 
         const isNewParty = !partyIds.has(id);
         setSaving(true);
@@ -648,26 +726,6 @@ const CustomerPricing: React.FC = () => {
         }
     };
 
-    const previewFor = (it: Draft['items'][number]) => {
-        const src = itemById.get(it.itemId);
-        if (!src) return null;
-        const mrp = Number(src.mrp || 0);
-        const v = num(it.value);
-        const fmt = (n: number) => (n > 0 ? money(n) : '—');
-        if (side === 'purchase') {
-            // With MRP: % off MRP. Without MRP: fixed rate (or % off the purchase rate).
-            const rate = Number(src.purchasePrice || 0);
-            if (!Number.isFinite(v)) return mrp > 0 ? `MRP ${money(mrp)} · rate ${fmt(rate)}` : `No MRP · rate ${fmt(rate)}`;
-            if (it.type === 'netPrice') return `Rate ${fmt(rate)} → ${money(v)}`;
-            if (mrp > 0) return `MRP ${money(mrp)} → ${money(mrp * (1 - v / 100))}`;
-            return rate > 0 ? `No MRP · rate ${money(rate)} → ${money(rate * (1 - v / 100))}` : 'No MRP or rate — set a fixed rate';
-        }
-        const sale = Number(src.salesPrice || 0);
-        const base = mrp > 0 ? mrp : sale;
-        if (!base || !Number.isFinite(v)) return `MRP ${fmt(mrp)} · sale ${fmt(sale)}`;
-        const net = it.type === 'percent' ? base * (1 - v / 100) : v;
-        return `${mrp > 0 ? `MRP ${money(mrp)}` : `Sale ${money(base)}`} → ${money(net)}`;
-    };
 
     // ───────────────────────── Editor UI ─────────────────────────
     const renderPartySection = () => {
@@ -747,6 +805,15 @@ const CustomerPricing: React.FC = () => {
                 <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-6">
                     {renderPartySection()}
 
+                    {side === 'sale' && (
+                        <div>
+                            <CustomerTierField id="cp-tier" tiers={tiers} tierId={draft.tierId} assignedOn={draft.tierAssignedOn}
+                                initial={openedTier}
+                                onChange={(v) => editDraft(d => ({ ...d, ...v }))} />
+                            {errorFor('cp-tier')}
+                        </div>
+                    )}
+
                     {copySources.length > 0 && (
                         <section>
                             <label className={LABEL} htmlFor="cp-copy">Copy from another {party}</label>
@@ -762,134 +829,12 @@ const CustomerPricing: React.FC = () => {
                         </section>
                     )}
 
-                    {/* Default */}
-                    <section>
-                        <label className={LABEL} htmlFor="cp-default">Discount on all items</label>
-                        <div className="flex flex-wrap items-center gap-2">
-                            <div className={`${FIELD} w-[150px]`}>
-                                <input id="cp-default" type="text" inputMode="decimal" value={draft.defaultDiscountPct} {...invalid('cp-default')}
-                                    onChange={(e) => DECIMAL.test(e.target.value) && editDraft(d => ({ ...d, defaultDiscountPct: e.target.value }))}
-                                    placeholder="0" className={`${INPUT} tabular-nums`} />
-                                <span className="text-sm">%</span>
-                            </div>
-                            <div role="group" aria-label="Quick picks" className="flex gap-1">
-                                {[2, 5, 10, 15, 20].map(p => (
-                                    <button key={p} type="button" aria-pressed={draft.defaultDiscountPct === String(p)}
-                                        onClick={() => editDraft(d => ({ ...d, defaultDiscountPct: String(p) }))}
-                                        className={`h-8 min-w-10 px-2 rounded-sm border text-xs font-medium tabular-nums ${draft.defaultDiscountPct === String(p) ? 'border-[color:var(--cp-primary)] bg-[color:var(--cp-soft)] text-[color:var(--cp-primary)]' : 'border-[color:var(--cp-border)] text-[#45556c] hover:bg-[color:var(--cp-sunken)]'}`}>
-                                        {p}%
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                        {errorFor('cp-default')}
-                        <p className="mt-1.5 mb-0 text-xs text-[#5b6b86]">{side === 'sale' ? 'Off MRP (sale price when there’s no MRP).' : 'Off MRP. For items without MRP, set a fixed rate under Specific items (otherwise it comes off their purchase rate).'} Used when no category or item rule below matches.</p>
-                    </section>
+                    <DiscountRulesFields idPrefix="cp" draft={draft} onChange={fn => editDraft(d => ({ ...d, ...fn(d) }))}
+                        items={items} groups={groups} side={side} error={formError} />
 
-                    {/* Categories */}
-                    <section>
-                        <div className="flex items-center justify-between mb-1.5">
-                            <span className={LABEL + ' !mb-0'}>By category</span>
-                            <button type="button" className="h-8 px-2 rounded-sm text-sm font-medium text-[color:var(--cp-primary)] hover:bg-[color:var(--cp-soft)]"
-                                onClick={() => editDraft(d => ({ ...d, categories: [...d.categories, { groupId: '', pct: '' }] }))}>
-                                + Add category
-                            </button>
-                        </div>
-                        {draft.categories.length === 0 && <p className="m-0 text-xs text-[#5b6b86]">No category discounts.</p>}
-                        <div className="space-y-2">
-                            {draft.categories.map((c, idx) => (
-                                <div key={idx}>
-                                    <div className="flex items-center gap-2">
-                                        <select value={c.groupId} aria-label="Category"
-                                            onChange={(e) => editDraft(d => ({ ...d, categories: d.categories.map((x, i) => i === idx ? { ...x, groupId: e.target.value } : x) }))}
-                                            className="flex-1 min-w-0 h-10 px-2 rounded-sm border border-[#7a8aa3] bg-white text-sm text-[#0f172b]">
-                                            <option value="">Choose category</option>
-                                            {groups
-                                                .filter(g => g.id === c.groupId || !draft.categories.some(o => o.groupId === g.id))
-                                                .map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-                                        </select>
-                                        <div className={`${FIELD} w-[110px]`}>
-                                            <input id={`cp-cat-${idx}`} type="text" inputMode="decimal" value={c.pct} {...invalid(`cp-cat-${idx}`)}
-                                                aria-label={`Discount % for ${groupName[c.groupId] || 'this category'}`}
-                                                onChange={(e) => DECIMAL.test(e.target.value) && editDraft(d => ({ ...d, categories: d.categories.map((x, i) => i === idx ? { ...x, pct: e.target.value } : x) }))}
-                                                placeholder="0" className={`${INPUT} tabular-nums`} />
-                                            <span className="text-sm">%</span>
-                                        </div>
-                                        <button type="button" aria-label={`Remove ${groupName[c.groupId] || 'category'}`} className={ICON_BTN}
-                                            onClick={() => editDraft(d => ({ ...d, categories: d.categories.filter((_, i) => i !== idx) }))}>
-                                            <FiTrash2 size={16} aria-hidden />
-                                        </button>
-                                    </div>
-                                    {errorFor(`cp-cat-${idx}`)}
-                                </div>
-                            ))}
-                        </div>
-                    </section>
-
-                    {/* Items */}
-                    <section>
-                        <span className={LABEL}>Specific items</span>
-                        <div className={`${FIELD} relative`}>
-                            <FiSearch size={16} className="flex-none" aria-hidden />
-                            <input type="text" value={itemQuery} onChange={(e) => setItemQuery(e.target.value)} autoComplete="off"
-                                placeholder={side === 'purchase' ? 'Search item to add a % off MRP or a fixed rate…' : 'Search item to add a fixed % or price…'} className={INPUT} aria-label="Search item" />
-                        </div>
-                        {itemMatches.length > 0 && (
-                            <div className="mt-1 border border-[color:var(--cp-border)] rounded-sm p-1 max-h-48 overflow-y-auto">
-                                {itemMatches.map(i => (
-                                    <button key={i.id} type="button"
-                                        onClick={() => {
-                                            const idx = draft.items.length;
-                                            const type = side === 'purchase' && !(Number(i.mrp) > 0) ? 'netPrice' : 'percent';
-                                            editDraft(d => ({ ...d, items: [...d.items, { itemId: i.id!, name: i.name, type, value: '' }] }));
-                                            setItemQuery('');
-                                            requestAnimationFrame(() => document.getElementById(`cp-item-${idx}`)?.focus());
-                                        }}
-                                        className="w-full flex items-center gap-2 text-left px-2.5 py-2 rounded-sm hover:bg-[color:var(--cp-soft)]">
-                                        <span className="flex-1 min-w-0 text-sm truncate">{i.name}</span>
-                                        <span className="text-xs text-[#5b6b86] tabular-nums">
-                                            {Number(i.mrp) > 0 ? `MRP ${money(Number(i.mrp))}` : side === 'purchase' ? 'No MRP · fixed rate' : 'MRP —'}
-                                        </span>
-                                    </button>
-                                ))}
-                            </div>
-                        )}
-                        <div className="mt-2 space-y-2">
-                            {draft.items.map((it, idx) => (
-                                <div key={it.itemId} className="border border-[color:var(--cp-border)] rounded-sm p-2.5">
-                                    <div className="flex items-center gap-2">
-                                        <span className="flex-1 min-w-0 text-sm font-medium truncate">{it.name}</span>
-                                        <button type="button" aria-label={`Remove ${it.name}`} className={ICON_BTN}
-                                            onClick={() => editDraft(d => ({ ...d, items: d.items.filter((_, i) => i !== idx) }))}>
-                                            <FiTrash2 size={16} aria-hidden />
-                                        </button>
-                                    </div>
-                                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                                        <div role="group" aria-label="Discount type" className="inline-flex p-[3px] gap-0.5 bg-[color:var(--cp-sunken)] border border-[color:var(--cp-border)] rounded-sm">
-                                            {([['percent', '% off'], ['netPrice', 'Fixed ₹']] as const).map(([t, label]) => (
-                                                <button key={t} type="button" aria-pressed={it.type === t}
-                                                    onClick={() => editDraft(d => ({ ...d, items: d.items.map((x, i) => i === idx ? { ...x, type: t } : x) }))}
-                                                    className={`h-7 px-3 rounded-sm text-xs font-medium ${it.type === t ? 'bg-white text-[color:var(--cp-primary)] shadow-sm' : 'text-[#45556c]'}`}>
-                                                    {label}
-                                                </button>
-                                            ))}
-                                        </div>
-                                        <div className={`${FIELD} w-[120px]`}>
-                                            {it.type === 'netPrice' && <span className="text-sm">₹</span>}
-                                            <input id={`cp-item-${idx}`} type="text" inputMode="decimal" value={it.value} {...invalid(`cp-item-${idx}`)}
-                                                aria-label={it.type === 'percent' ? `Discount % for ${it.name}` : `Fixed price for ${it.name}`}
-                                                onChange={(e) => DECIMAL.test(e.target.value) && editDraft(d => ({ ...d, items: d.items.map((x, i) => i === idx ? { ...x, value: e.target.value } : x) }))}
-                                                placeholder="0" className={`${INPUT} tabular-nums`} />
-                                            {it.type === 'percent' && <span className="text-sm">%</span>}
-                                        </div>
-                                        <span className="text-xs text-[#5b6b86] tabular-nums">{previewFor(it)}</span>
-                                    </div>
-                                    {errorFor(`cp-item-${idx}`)}
-                                    {it.type === 'netPrice' && <p className="mt-1 mb-0 text-[11px] text-[#5b6b86]">Fixed price is for a single unit; packs use the % rules.</p>}
-                                </div>
-                            ))}
-                        </div>
-                    </section>
+                    {side === 'sale' && draft.tierId && (
+                        <TierOverlapNote draft={draft} tier={tierById.get(draft.tierId)} groupName={groupName} />
+                    )}
 
                     <section className="space-y-3">
                         <div>
@@ -906,7 +851,7 @@ const CustomerPricing: React.FC = () => {
                     </section>
 
                     <p className="m-0 text-xs text-[#5b6b86]">
-                        Priority: item rule, then category, then “all items”. Applied automatically when the {party} is picked on a {side === 'sale' ? 'bill' : 'purchase'} and replaces the item’s own discount.
+                        Priority: item rule, then category, then “all items”{side === 'sale' ? '. With a tier too, the bigger discount is used item by item' : ''}. Applied automatically when the {party} is picked on a {side === 'sale' ? 'bill' : 'purchase'} and replaces the item’s own discount.
                     </p>
                 </div>
 
@@ -929,6 +874,22 @@ const CustomerPricing: React.FC = () => {
     const loading = loadingRules || loadingParties;
     const FILTERS: [Filter, string][] = [['all', 'All'], ['with', 'With discount'], ['paused', 'Paused'], ['without', 'No discount']];
 
+    /** "● Gold · till 31 May" (or expired) under the row's summary. */
+    const tierChip = (r: Row) => {
+        const t = tierOf(r.rule);
+        if (!t) return null;
+        const expired = t.state === 'expired';
+        return (
+            <span className={`mt-0.5 inline-flex items-center gap-1 max-w-full px-1.5 py-0.5 rounded-sm text-[11px] font-medium ${expired ? 'bg-[#fef2f2] text-[#b91c1c]' : 'bg-[color:var(--cp-sunken)] text-[#45556c]'}`}>
+                <span aria-hidden className="flex-none w-2 h-2 rounded-full" style={{ background: t.tier.color }} />
+                <span className="truncate">
+                    {t.tier.name} · {expired ? `expired ${formatTierDate(t.until, true)}` : t.until ? `till ${formatTierDate(t.until, true)}` : 'no end'}
+                    {!t.tier.isActive && ' · paused'}
+                </span>
+            </span>
+        );
+    };
+
     const renderRow = (r: Row) => {
         const st = statusOf(r);
         const label = r.name || r.number;
@@ -947,6 +908,7 @@ const CustomerPricing: React.FC = () => {
                     <span className={`block text-xs truncate ${st === 'with' ? 'text-[#008236]' : 'text-[#5b6b86]'}`}>
                         {st === 'without' ? 'No discount' : st === 'paused' ? `Paused · ${summary(r.rule!)}` : summary(r.rule!)}
                     </span>
+                    {tierChip(r)}
                 </button>
 
                 {r.rule && hasDiscount(r.rule) && (
@@ -1063,6 +1025,20 @@ const CustomerPricing: React.FC = () => {
                         <span className="sm:hidden">Remove</span><span className="hidden sm:inline">Remove discount</span>
                     </button>
                 </div>
+                {side === 'sale' && tiers.length > 0 && (
+                    <div className="order-4 flex items-center gap-2 w-full sm:w-auto">
+                        <select value={bulkTier} onChange={(e) => setBulkTier(e.target.value)} aria-label="Tier for the selected"
+                            className="flex-1 sm:flex-none sm:w-[150px] h-9 px-2 rounded-sm border border-[#7a8aa3] bg-white text-sm text-[#0f172b]">
+                            <option value="">Put in tier…</option>
+                            {tiers.map((t: CustomerTier) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                            {selectedRows.some(r => r.rule?.tierId) && <option value="__none">Remove tier</option>}
+                        </select>
+                        <button type="button" className={`${BTN_PRIMARY} !h-9 whitespace-nowrap`} disabled={!bulkTier}
+                            onClick={() => void assignTier(selectedRows, bulkTier === '__none' ? null : bulkTier)}>
+                            {bulkTier === '__none' ? 'Remove' : 'Assign'}
+                        </button>
+                    </div>
+                )}
             </div>
         </div>
     );
@@ -1095,32 +1071,72 @@ const CustomerPricing: React.FC = () => {
                         <p className="text-xs leading-4 text-[#5b6b86]">Settings</p>
                         <h1 className="text-lg font-semibold leading-6 md:text-[22px] md:leading-[30px]">Party pricing</h1>
                     </div>
-                    <button type="button" className={`${BTN_PRIMARY} ml-auto`} onClick={() => openNew()}>
-                        <FiPlus size={16} aria-hidden /> <span className="hidden sm:inline">Add {party}</span><span className="sm:hidden">Add</span>
-                    </button>
+                    {tab !== 'tiers' && (
+                        <button type="button" className={`${BTN_PRIMARY} ml-auto`} onClick={() => openNew()}>
+                            <FiPlus size={16} aria-hidden /> <span className="hidden sm:inline">Add {party}</span><span className="sm:hidden">Add</span>
+                        </button>
+                    )}
                 </div>
             </div>
 
             <div className={`flex-1 w-full max-w-6xl mx-auto p-4 md:px-6 md:py-5 ${selected.size > 0 ? 'pb-56 md:pb-28' : ''}`}>
                 {/* Top row: tabs + search (side by side on desktop) */}
                 <div className="flex flex-col lg:flex-row lg:items-center gap-3">
-                    <div role="group" aria-label="Sale or purchase" hidden={isCatalogue} className="flex w-full sm:w-auto sm:self-start lg:self-auto flex-none p-[3px] gap-0.5 bg-white border border-[color:var(--cp-border)] rounded-sm">
-                        {([['sale', 'Sale · customers'], ['purchase', 'Purchase · suppliers']] as const).map(([v, label]) => (
-                            <button key={v} type="button" aria-pressed={side === v} onClick={() => switchSide(v)}
-                                className={`flex-1 sm:flex-none h-9 px-4 rounded-sm text-sm font-medium whitespace-nowrap ${side === v ? 'bg-[color:var(--cp-primary)] text-white' : 'text-[#45556c] hover:bg-[color:var(--cp-sunken)]'}`}>
+                    <div role="group" aria-label="Customers, suppliers or tiers" className="flex w-full sm:w-auto sm:self-start lg:self-auto flex-none p-[3px] gap-0.5 bg-white border border-[color:var(--cp-border)] rounded-sm">
+                        {(isCatalogue
+                            ? [['sale', 'Customers'], ['tiers', 'Tiers']] as const
+                            : [['sale', 'Sale · customers'], ['purchase', 'Purchase · suppliers'], ['tiers', 'Tiers']] as const
+                        ).map(([v, label]) => (
+                            <button key={v} type="button" aria-pressed={tab === v} onClick={() => switchSide(v)}
+                                className={`flex-1 sm:flex-none h-9 px-3 sm:px-4 rounded-sm text-sm font-medium whitespace-nowrap ${tab === v ? 'bg-[color:var(--cp-primary)] text-white' : 'text-[#45556c] hover:bg-[color:var(--cp-sunken)]'}`}>
                                 {label}
                             </button>
                         ))}
                     </div>
-                    <label className={`${FIELD} lg:flex-1`}>
+                    {tab !== 'tiers' && <label className={`${FIELD} lg:flex-1`}>
                         <FiSearch size={16} className="flex-none" aria-hidden />
                         <input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setLimitN(PAGE); }}
                             placeholder={`Search ${partiesWord} by name or phone…`} aria-label={`Search ${partiesWord}`} className={INPUT} autoComplete="off" />
-                    </label>
+                    </label>}
                 </div>
 
+                {tab === 'tiers' && companyId && (
+                    <div className="mt-3 lg:mt-5">
+                        {settingsKnown && !featureOn && (
+                            <div className="mb-3 flex flex-wrap items-center gap-3 p-3 rounded-sm border border-[#fcd9a6] bg-[#fff8eb]">
+                                <FiInfo size={18} aria-hidden className="flex-none text-[#b45309]" />
+                                <p className="m-0 flex-1 min-w-[180px] text-sm text-[#7a3e00]">
+                                    Customer-wise discount is off — bills won’t use tier prices yet.
+                                </p>
+                                <button type="button" className={`${BTN_PRIMARY} !h-9`} onClick={turnOn} disabled={turningOn}>
+                                    {turningOn ? 'Turning on…' : 'Turn on'}
+                                </button>
+                            </div>
+                        )}
+                        {TIER_OTP_ENABLED && !isCatalogue && (
+                            <div className={`${CARD} mb-3 p-4`}>
+                                <label className="flex items-start gap-3 cursor-pointer has-[:disabled]:cursor-not-allowed">
+                                    <input type="checkbox" checked={tierOtpOn} disabled={savingTierOtp || (!tierOtpOn && !canSendOtp)}
+                                        onChange={(e) => setTierOtp(e.target.checked)} aria-describedby="tier-otp-hint"
+                                        className="mt-0.5 w-4 h-4 flex-none accent-[color:var(--cp-primary)]" />
+                                    <span className="min-w-0">
+                                        <span className="block text-sm font-medium">Ask OTP on WhatsApp before tier prices apply</span>
+                                        <span id="tier-otp-hint" className="block text-xs text-[#5b6b86]">
+                                            {!waLoading && !canSendOtp && !tierOtpOn
+                                                ? 'Connect WhatsApp (Sellar or your own Snapto number) to use this.'
+                                                : 'For all tiers, on POS bills: a code goes to the customer’s WhatsApp and the tier price applies only after it is entered — so nobody can use another customer’s number.'}
+                                        </span>
+                                    </span>
+                                </label>
+                            </div>
+                        )}
+                        <CustomerTiers companyId={companyId} uid={uid} tiers={tiers} loading={loadingTiers || loadingRules}
+                            rules={rules} setRules={setRules} items={items} groups={groups} onShowCustomers={showTierCustomers} />
+                    </div>
+                )}
+
                 {/* Desktop: side panel (status, help, filters) + list. Phones: stacked. */}
-                <div className="mt-3 lg:mt-5 grid gap-3 lg:grid-cols-[272px_minmax(0,1fr)] lg:gap-6 lg:items-start">
+                {tab !== 'tiers' && <div className="mt-3 lg:mt-5 grid gap-3 lg:grid-cols-[272px_minmax(0,1fr)] lg:gap-6 lg:items-start">
                     <aside className="min-w-0 space-y-3 lg:sticky lg:top-[92px]">
                         {settingsKnown && !featureOn && (
                             <div className="flex flex-wrap items-center gap-3 p-3 rounded-sm border border-[#fcd9a6] bg-[#fff8eb]">
@@ -1160,7 +1176,7 @@ const CustomerPricing: React.FC = () => {
                             <ol className="m-0 p-0 list-none space-y-3 text-sm text-[#45556c]">
                                 {[
                                     `Type a % next to a ${party} — that’s their discount on all items.`,
-                                    'Tap the name for category or item prices.',
+                                    side === 'sale' ? 'Tap the name for category or item prices, or to put them in a tier (Gold, Silver…).' : 'Tap the name for category or item prices.',
                                     `It’s applied automatically when the ${party} is picked on a ${side === 'sale' ? 'bill' : 'purchase'} and replaces the item’s own discount.`,
                                 ].map((t, i) => (
                                     <li key={i} className="flex gap-2.5">
@@ -1182,14 +1198,26 @@ const CustomerPricing: React.FC = () => {
                                 </button>
                             ))}
                         </div>
+
+                        {side === 'sale' && (tiers.length > 0 || tierFilter) && (
+                            <div className="lg:p-1.5 lg:bg-white lg:border lg:border-[color:var(--cp-border)] lg:rounded-sm">
+                                <label className={`${LABEL} lg:px-2 lg:pt-1.5`} htmlFor="cp-tier-filter">Tier</label>
+                                <select id="cp-tier-filter" value={tierFilter} onChange={(e) => { setTierFilter(e.target.value); setLimitN(PAGE); }}
+                                    className="w-full h-9 px-2 rounded-sm border border-[color:var(--cp-border)] bg-white text-sm text-[#0f172b]">
+                                    <option value="">All tiers</option>
+                                    {tiers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                                    <option value={TIER_EXPIRED}>Tier expired</option>
+                                </select>
+                            </div>
+                        )}
                     </aside>
 
                     <div className="min-w-0">{renderList()}</div>
-                </div>
+                </div>}
             </div>
 
-            {renderBulkBar()}
-            {renderEditor()}
+            {tab !== 'tiers' && renderBulkBar()}
+            {tab !== 'tiers' && renderEditor()}
         </div>
     );
 };

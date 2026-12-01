@@ -77,8 +77,13 @@ export const generateA5Invoice = async (
     const safeTaxType = (data.taxType || "").toUpperCase().trim();
     // Keep isEstimate as the parameter, just augment it:
     const isExplicitEstimate = isEstimate || (data as any).isEstimate === true;
+    // Tax maths / GST columns: no-GST bills drop tax like an estimate does.
     const resolvedIsEstimate = isExplicitEstimate ||
         (safeScheme !== 'COMPOSITION' && (safeTaxType === 'NONE' || safeTaxType === 'EXEMPT' || safeScheme === 'NONE' || safeScheme === 'EXEMPT'));
+    // The document itself (ESTIMATE heading, no QR / bank / terms / signature / copies).
+    // An exempt tax mode under a GST scheme is still a real bill, as on A4 (SCRUM-1266) —
+    // Sales saves those bills with taxType 'none', and they used to print as ESTIMATE here.
+    const printAsEstimate = isExplicitEstimate || safeScheme === 'NONE' || safeScheme === 'EXEMPT';
     const showGstinDetails = !resolvedIsEstimate && safeScheme !== 'UNREGISTERED' && safeScheme !== 'NONE' && safeScheme !== '' && safeTaxType !== 'EXEMPT' && safeTaxType !== 'NONE';
     // Tax math is enabled if Composition OR (Regular + Not Exempt)
     // const isTaxEnabled = !resolvedIsEstimate && safeScheme !== 'UNREGISTERED' && safeScheme !== 'NONE' && safeScheme !== '' && (safeScheme === 'COMPOSITION' || (safeTaxType !== 'EXEMPT' && safeTaxType !== 'NONE'));
@@ -114,7 +119,7 @@ export const generateA5Invoice = async (
         }
     }
     // --- QR CODE (same UPI QR as A4): fixed to the unpaid amount; fully paid bill = plain QR ---
-    const billQr = resolvedIsEstimate ? null : await makeBillUpiQr({
+    const billQr = printAsEstimate ? null : await makeBillUpiQr({
         upiId: data.upiId,
         payeeName: data.companyName,
         amount: qrPayAmount(data.due, data.finalAmount, data.advance),
@@ -140,7 +145,7 @@ export const generateA5Invoice = async (
         const hasContact = !!(data.companyContact && String(data.companyContact).trim());
         const gstLineY = contactY + (hasContact ? lineH + 0.5 : 0);
         const estimateY = gstLineY + (showGstinDetails ? lineH + 1.5 : 1.5);
-        const textBottomY = resolvedIsEstimate
+        const textBottomY = printAsEstimate
             ? estimateY + 1.5
             : gstLineY + (showGstinDetails ? lineH : 0) - 1.5;
         const headerHeight = Math.max(showGstinDetails && data.companyGstin ? 26 : 24, textBottomY + 2);
@@ -165,7 +170,7 @@ export const generateA5Invoice = async (
         }
 
         // MSME number — top right, above the logo (same placement as A4)
-        if (!resolvedIsEstimate) {
+        if (!printAsEstimate) {
             doc.setFontSize(7);
             doc.setFont("helvetica", "normal");
             doc.setTextColor("#000000");
@@ -216,7 +221,7 @@ export const generateA5Invoice = async (
             doc.setFont("helvetica", "normal");
         }
 
-        if (resolvedIsEstimate) {
+        if (printAsEstimate) {
             doc.setFont("helvetica", "bold");
             doc.setFontSize(10);
             doc.setTextColor("#000000");
@@ -708,7 +713,7 @@ export const generateA5Invoice = async (
         let finalY = (doc as any).lastAutoTable.finalY + 6;
 
         // Guard: GST table + Bank table dono ke liye jagah check karo
-        if (!resolvedIsEstimate) {
+        if (!printAsEstimate) {
             const gstBankBlockHeight = 26;
             if (finalY + gstBankBlockHeight > pageHeight - 42) {
                 doc.addPage();
@@ -799,7 +804,7 @@ export const generateA5Invoice = async (
         const footerHeight = 12;
 
         // --- 4. BANK DETAIL ---
-        if (!resolvedIsEstimate) {
+        if (!printAsEstimate) {
 
             const paymentX = (pageWidth / 2) + 4;
 
@@ -856,21 +861,21 @@ export const generateA5Invoice = async (
                     gstTableBottomY,
                     paymentTableBottomY
                 ) + 4;
+        }
 
-            // --- LOYALTY POINTS ---
-            const loyaltyLine = loyaltyBillLine(data.loyalty);
-            if (loyaltyLine) {
-                doc.setFontSize(7);
-                doc.setFont("helvetica", "normal");
-                doc.setTextColor(0, 0, 0);
-                const loyaltyLines = doc.splitTextToSize(loyaltyLine, pageWidth - 10);
-                doc.text(loyaltyLines, 5, finalY);
-                finalY += 4 + (loyaltyLines.length - 1) * 3;
-            }
+        // --- LOYALTY POINTS --- every bill except a real estimate, same as A4 / thermal
+        const loyaltyLine = isExplicitEstimate ? '' : loyaltyBillLine(data.loyalty);
+        if (loyaltyLine) {
+            doc.setFontSize(7);
+            doc.setFont("helvetica", "normal");
+            doc.setTextColor(0, 0, 0);
+            const loyaltyLines = doc.splitTextToSize(loyaltyLine, pageWidth - 10);
+            doc.text(loyaltyLines, 5, finalY);
+            finalY += 4 + (loyaltyLines.length - 1) * 3;
         }
 
         // --- 5 & 6. TERMS & CONDITIONS (left) + AUTHORISED SIGNATURE (right) — side by side ---
-        if (!resolvedIsEstimate) {
+        if (!printAsEstimate) {
 
             const footerY = pageHeight - footerHeight;
 
@@ -972,7 +977,7 @@ export const generateA5Invoice = async (
 
     // ================= RENDER PAGES =================
     drawPage(false);
-    if (withDuplicate && !resolvedIsEstimate) {
+    if (withDuplicate && !printAsEstimate) {
         drawPage(true);
         if ((data as any).enableTriplicate) {
             drawPage(true);

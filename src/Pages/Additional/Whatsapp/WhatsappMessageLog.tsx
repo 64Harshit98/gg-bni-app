@@ -30,6 +30,7 @@ const MESSAGE_TYPE_LABEL: Record<string, string> = {
   order: 'Order',
   reminder: 'Reminder',
   stockAlert: 'Stock Alert',
+  otp: 'Tier OTP',
 };
 
 const WhatsappMessageLog: React.FC = () => {

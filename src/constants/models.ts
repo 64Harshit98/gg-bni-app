@@ -158,6 +158,31 @@ export interface CustomerPricingRule {
   categoryDiscounts: Record<string, number>;          // itemGroupId -> pct
   itemOverrides: Record<string, CustomerItemOverride>; // itemId -> override
   note?: string;
+  /** Customer tier (companies/{cid}/customerTiers/{tierId}); valid from tierAssignedOn for the tier's validity. */
+  tierId?: string;
+  tierAssignedOn?: string;       // local YYYY-MM-DD the tier was assigned (or renewed)
+  updatedAt?: any;
+  updatedBy?: string;
+}
+
+/** How long a tier lasts for a customer from the day it is assigned. null on the tier = no end. */
+export interface TierValidity {
+  value: number;
+  unit: 'days' | 'months';
+}
+
+// ─── Customer tiers (companies/{cid}/customerTiers/{tierId}) ───
+// Same discount rules as CustomerPricingRule, shared by every customer assigned to the tier.
+export interface CustomerTier {
+  id: string;
+  name: string;                  // "Gold"
+  color: string;                 // hex, for the chip / dot
+  isActive: boolean;
+  defaultDiscountPct: number;
+  categoryDiscounts: Record<string, number>;
+  itemOverrides: Record<string, CustomerItemOverride>;
+  validity: TierValidity | null;
+  note?: string;
   updatedAt?: any;
   updatedBy?: string;
 }

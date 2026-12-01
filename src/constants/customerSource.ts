@@ -29,6 +29,7 @@ export const CUSTOMER_REMARKS_COLLECTION = 'customerRemarks';
 export const CUSTOMER_PRICING_COLLECTION = 'customerPricing';
 export const SUPPLIER_PRICE_BOOK_COLLECTION = 'supplierPriceBook';
 export const SUPPLIER_PRICING_COLLECTION = 'supplierPricing'; // supplier-wise fixed discounts (same shape as customerPricing)
+export const CUSTOMER_TIERS_COLLECTION = 'customerTiers';     // shared tier discounts; assignment lives on customerPricing docs
 
 /**
  * Doc id of a party (customers/suppliers): the trimmed phone, else the trimmed name.

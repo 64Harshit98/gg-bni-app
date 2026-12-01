@@ -2,28 +2,44 @@ import React, { useMemo, useState } from 'react';
 import { LegalModal } from '../../../Components/LegalModal';
 import { createIciciOrder, validateCoupon } from '../../../lib/PaymentOperations';
 import { discountPct, perMessageRate } from './SellarWhatsappPlans';
-import type { SellarWhatsappPlan } from './SellarWhatsappPlans';
+import type { SellarWhatsappPlan, WhatsappPlanKind } from './SellarWhatsappPlans';
 
-// Checkout pop-up for a Sellar WhatsApp plan — same flow as the subscription
-// checkout on SubscriptionPage.tsx: price breakdown, coupon, GST, terms, then
-// off to the ICICI hosted page. The server re-prices everything; the numbers
+// Checkout pop-up for a WhatsApp plan (Sellar number or official number) —
+// same flow as the subscription checkout on SubscriptionPage.tsx: price
+// breakdown, coupon, GST, terms, then off to the ICICI hosted page. The server
+// re-prices everything (and works out the kind from the plan id); the numbers
 // here are only a preview.
 const TAX_RATE = 0.18; // kept in sync with functions/lib/index.js
 
 interface Props {
+  kind: WhatsappPlanKind;
   plan: SellarWhatsappPlan;
   isRenewal: boolean;
   onClose: () => void;
 }
 
+const KIND_STYLE: Record<WhatsappPlanKind, { primary: string; focus: string; check: string; link: string; note: string; label: string; done: string }> = {
+  sellar: {
+    primary: 'bg-purple-600 hover:bg-purple-700', focus: 'focus:ring-purple-500', check: 'accent-purple-600', link: 'text-purple-700',
+    note: 'bg-purple-50 text-purple-800', label: 'WhatsApp messages',
+    done: 'WhatsApp is connected automatically as soon as payment is confirmed.',
+  },
+  official: {
+    primary: 'bg-blue-600 hover:bg-blue-700', focus: 'focus:ring-blue-500', check: 'accent-blue-600', link: 'text-blue-700',
+    note: 'bg-blue-50 text-blue-800', label: 'official WhatsApp messages',
+    done: 'Your plan starts as soon as payment is confirmed — then finish connecting your number.',
+  },
+};
+
 const btnBase = 'h-10 px-4 rounded-sm text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
-const btnPrimary = `${btnBase} bg-purple-600 text-white hover:bg-purple-700`;
 const btnSecondary = `${btnBase} border border-gray-300 bg-white text-gray-800 hover:bg-gray-50`;
 const btnGhost = `${btnBase} bg-transparent text-gray-600 hover:bg-gray-100`;
 
 const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 
-const WACheckoutModal: React.FC<Props> = ({ plan, isRenewal, onClose }) => {
+const WACheckoutModal: React.FC<Props> = ({ kind, plan, isRenewal, onClose }) => {
+  const style = KIND_STYLE[kind];
+  const btnPrimary = `${btnBase} text-white ${style.primary}`;
   const [couponInput, setCouponInput] = useState('');
   const [couponApplying, setCouponApplying] = useState(false);
   const [couponError, setCouponError] = useState('');
@@ -90,7 +106,7 @@ const WACheckoutModal: React.FC<Props> = ({ plan, isRenewal, onClose }) => {
         >
           <h3 id="wa-checkout-title" className="m-0 text-lg font-semibold">Checkout</h3>
           <p className="m-0 mt-0.5 mb-4 text-sm text-gray-500">
-            {plan.subtitle} · {plan.quota === null ? 'Unlimited' : plan.quota.toLocaleString('en-IN')} WhatsApp messages / {plan.duration.toLowerCase()}
+            {plan.subtitle} · {plan.quota === null ? 'Unlimited' : plan.quota.toLocaleString('en-IN')} {style.label} / {plan.duration.toLowerCase()}
             {rate !== null && <> · ₹{rate}/msg</>}
           </p>
 
@@ -127,7 +143,7 @@ const WACheckoutModal: React.FC<Props> = ({ plan, isRenewal, onClose }) => {
               <input
                 id="wa-coupon"
                 type="text"
-                className="flex-1 min-w-0 h-10 text-sm bg-white border border-gray-400 rounded-sm px-3 placeholder:text-gray-400 disabled:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                className={`flex-1 min-w-0 h-10 text-sm bg-white border border-gray-400 rounded-sm px-3 placeholder:text-gray-400 disabled:bg-gray-50 focus:outline-none focus:ring-2 ${style.focus}`}
                 value={couponInput}
                 onChange={e => { setCouponInput(e.target.value.toUpperCase()); setAppliedCoupon(null); setCouponError(''); }}
                 onKeyDown={e => { if (e.key === 'Enter' && !appliedCoupon) applyCoupon(); }}
@@ -147,7 +163,7 @@ const WACheckoutModal: React.FC<Props> = ({ plan, isRenewal, onClose }) => {
           </div>
 
           {isRenewal && (
-            <p className="m-0 mb-4 rounded-sm bg-purple-50 p-3 text-[13px] leading-[19px] text-purple-800">
+            <p className={`m-0 mb-4 rounded-sm p-3 text-[13px] leading-[19px] ${style.note}`}>
               You already have an active plan. This starts a fresh year from today, and your unused messages are added on top.
             </p>
           )}
@@ -157,16 +173,16 @@ const WACheckoutModal: React.FC<Props> = ({ plan, isRenewal, onClose }) => {
             <input
               id="wa-terms"
               type="checkbox"
-              className="mt-0.5 w-4 h-4 shrink-0 cursor-pointer accent-purple-600"
+              className={`mt-0.5 w-4 h-4 shrink-0 cursor-pointer ${style.check}`}
               checked={acceptedTerms}
               onChange={e => setAcceptedTerms(e.target.checked)}
               aria-label="I agree to the Terms & Conditions and Privacy Policy"
             />
             <div>
               <label htmlFor="wa-terms" className="cursor-pointer">I agree to the</label>{' '}
-              <button type="button" className="bg-transparent border-0 p-0 underline cursor-pointer text-purple-700" onClick={() => setLegalTab('terms')}>Terms &amp; Conditions</button>{' '}
+              <button type="button" className={`bg-transparent border-0 p-0 underline cursor-pointer ${style.link}`} onClick={() => setLegalTab('terms')}>Terms &amp; Conditions</button>{' '}
               and{' '}
-              <button type="button" className="bg-transparent border-0 p-0 underline cursor-pointer text-purple-700" onClick={() => setLegalTab('privacy')}>Privacy Policy</button>.
+              <button type="button" className={`bg-transparent border-0 p-0 underline cursor-pointer ${style.link}`} onClick={() => setLegalTab('privacy')}>Privacy Policy</button>.
             </div>
           </div>
 
@@ -180,7 +196,7 @@ const WACheckoutModal: React.FC<Props> = ({ plan, isRenewal, onClose }) => {
           </div>
 
           <p className="m-0 mt-3 text-center text-[11px] text-gray-400">
-            WhatsApp is connected automatically as soon as payment is confirmed.
+            {style.done}
           </p>
         </div>
       </div>

@@ -5,6 +5,9 @@ import { FiArrowRight, FiCheck, FiChevronDown, FiCopy, FiExternalLink, FiRefresh
 import { db } from '../../../lib/Firebase';
 import { useAuth } from '../../../context/auth-context';
 import BackButton from '../../../Components/BackButton';
+import { OFFICIAL_WHATSAPP_PLANS, readLivePlan } from './SellarWhatsappPlans';
+import type { ActiveWhatsappPlan } from './SellarWhatsappPlans';
+import WAPlanPurchase from './WAPlanPurchase';
 
 // In-app guide for connecting a company's own official WhatsApp Business
 // number through Snapto. The Snapto signup (Sellar's white-label at
@@ -134,6 +137,8 @@ const WAOfficialSetup: React.FC = () => {
   const [submitError, setSubmitError] = useState('');
   const [submittedAt, setSubmittedAt] = useState<Date | null>(null);
   const [connected, setConnected] = useState(false);
+  const [officialPlan, setOfficialPlan] = useState<ActiveWhatsappPlan | null>(null);
+  const [statusLoaded, setStatusLoaded] = useState(false);
   const firstOpenSet = useRef(false);
 
   useEffect(() => { setDone(readProgress(companyId)); }, [companyId]);
@@ -159,8 +164,14 @@ const WAOfficialSetup: React.FC = () => {
     getDoc(doc(db, 'companies', companyId, 'whatsappStatus', 'current')).then(snap => {
       const x = snap.exists() ? snap.data() : null;
       setConnected(!!x && x.activeTier === 'snapto' && !!x.active);
-    }).catch(() => { });
+      setOfficialPlan(readLivePlan(x?.officialPlan));
+    }).catch(() => { }).finally(() => setStatusLoaded(true));
   }, [companyId]);
+
+  // Pay first: the guide unlocks once an official plan is paid. Numbers
+  // connected before these plans existed keep access. submitSnaptoSetup
+  // enforces the same rule on the server.
+  const needsPlan = statusLoaded && !officialPlan && !connected;
 
   // If the frame hasn't loaded in a while, point at the new-tab fallback.
   useEffect(() => {
@@ -335,6 +346,15 @@ const WAOfficialSetup: React.FC = () => {
           <FiCheck className="shrink-0" /> Your official WhatsApp number is connected.
         </div>
       )}
+      {officialPlan && (
+        <div className="bg-white border border-gray-200 rounded-sm p-3 text-xs text-gray-600">
+          <span className="font-semibold text-gray-900">
+            {OFFICIAL_WHATSAPP_PLANS.find(p => p.id === officialPlan.planId)?.name || 'Official WhatsApp plan'}
+          </span>
+          {officialPlan.quotaTotal !== null && ` · ${Math.max(0, officialPlan.quotaTotal - officialPlan.quotaUsed).toLocaleString('en-IN')} messages left`}
+          {officialPlan.expiresAt && ` · valid till ${officialPlan.expiresAt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`}
+        </div>
+      )}
       {STEP_ORDER.map((step, i) => {
         const isDone = done.includes(step);
         const isOpen = open === step;
@@ -400,6 +420,28 @@ const WAOfficialSetup: React.FC = () => {
       </div>
     </div>
   );
+
+  if (!statusLoaded && companyId) return <div className="min-h-screen bg-gray-100" />;
+
+  if (needsPlan) {
+    return (
+      <div className="min-h-screen bg-gray-100 flex flex-col items-center px-4 py-8">
+        <div className="w-full max-w-lg">
+          <div className="relative flex items-center justify-center mb-6">
+            <div className="absolute left-0"><BackButton /></div>
+            <h1 className="text-xl font-black text-gray-900">Official WhatsApp plan</h1>
+          </div>
+          <div className="bg-white border border-gray-200 rounded-sm shadow-sm p-6 space-y-4">
+            <p className="text-sm text-gray-600">
+              Pick a plan to use your own business number on Meta's official WhatsApp API. Once payment is confirmed,
+              this page turns into the step-by-step setup guide.
+            </p>
+            <WAPlanPurchase kind="official" plans={OFFICIAL_WHATSAPP_PLANS} activePlan={null} disabled={!companyId} />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gray-100 px-4 py-4 lg:py-6">

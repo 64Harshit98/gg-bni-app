@@ -4,10 +4,11 @@ import { getFunctions, httpsCallable } from 'firebase/functions';
 import { ChevronDown } from 'lucide-react';
 import { db } from '../../lib/Firebase';
 import PageLoader from '../../Components/PageLoader';
-import { SELLAR_WHATSAPP_PLANS, discountPct, perMessageRate } from '../Additional/Whatsapp/SellarWhatsappPlans';
+import { ALL_WHATSAPP_PLANS, OFFICIAL_WHATSAPP_PLANS, SELLAR_WHATSAPP_PLANS, discountPct, perMessageRate } from '../Additional/Whatsapp/SellarWhatsappPlans';
 import type { AdminCompany } from './superAdmin/data';
 import { DAY_MS, ageText, companyStatus, fmtDate, fmtDateTime, fmtMoney, loadCompanies, toDate } from './superAdmin/data';
 import { Alert, Btn, Card, Chip, EmptyRow, Field, PageHeader, PageShell, SearchBox, SelectBox, StatCard, inputCls } from './superAdmin/ui';
+import { TIER_OTP_ENABLED } from '../../lib/customerTiers';
 
 type Tier = 'none' | 'snapto' | 'sellar';
 type Health = 'connected' | 'failing' | 'inactive' | 'not_set_up';
@@ -21,6 +22,7 @@ interface CompanyConfigForm {
   templateName: string;
   reminderTemplateName: string;
   stockAlertTemplateName: string;
+  otpTemplateName: string;
   language: string;
   planId: string;
   quotaTotal: string; // '' = unlimited
@@ -30,7 +32,7 @@ interface CompanyConfigForm {
 
 const emptyForm: CompanyConfigForm = {
   tier: 'none', active: false, snaptoApiKey: '', snaptoPhoneId: '', whatsappNumber: '', templateName: '',
-  reminderTemplateName: '', stockAlertTemplateName: '', language: 'en', planId: '', quotaTotal: '', expiresAt: '', quotaUsed: 0,
+  reminderTemplateName: '', stockAlertTemplateName: '', otpTemplateName: '', language: 'en', planId: '', quotaTotal: '', expiresAt: '', quotaUsed: 0,
 };
 
 interface WaStatus {
@@ -67,6 +69,10 @@ const EMPTY_MSGS: MsgStats = { sent: 0, failed: 0, last: null, lastFailed: false
 
 const toInput = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : '');
 
+// Sellar-number companies always run on a quota; own-Snapto companies only
+// when they paid for an official plan (older connections aren't metered).
+const isMetered = (s: WaStatus) => s.tier === 'sellar' || (s.tier === 'snapto' && !!s.planId);
+
 const SuperAdminWhatsapp: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [rows, setRows] = useState<Row[]>([]);
@@ -74,7 +80,7 @@ const SuperAdminWhatsapp: React.FC = () => {
 
   const [sharedForm, setSharedForm] = useState({
     snaptoApiKey: '', snaptoPhoneId: '', whatsappNumber: '', templateName: '',
-    reminderTemplateName: '', stockAlertTemplateName: '', renewalTemplateName: '', language: 'en',
+    reminderTemplateName: '', stockAlertTemplateName: '', renewalTemplateName: '', otpTemplateName: '', language: 'en',
   });
   const [sharedOpen, setSharedOpen] = useState(false);
   const [sharedSaving, setSharedSaving] = useState(false);
@@ -99,7 +105,7 @@ const SuperAdminWhatsapp: React.FC = () => {
           setSharedForm({
             snaptoApiKey: s.snaptoApiKey || '', snaptoPhoneId: s.snaptoPhoneId || '', whatsappNumber: s.whatsappNumber || '', templateName: s.templateName || '',
             reminderTemplateName: s.reminderTemplateName || '', stockAlertTemplateName: s.stockAlertTemplateName || '',
-            renewalTemplateName: s.renewalTemplateName || '', language: s.language || 'en',
+            renewalTemplateName: s.renewalTemplateName || '', otpTemplateName: s.otpTemplateName || '', language: s.language || 'en',
           });
         }
         setSharedLoaded(true);
@@ -109,7 +115,7 @@ const SuperAdminWhatsapp: React.FC = () => {
           const compId = d.ref.parent.parent?.id;
           if (!compId || d.id !== 'current') return;
           const x = d.data();
-          const plan = x.sellarPlan || {};
+          const plan = (x.activeTier === 'snapto' ? x.officialPlan : x.sellarPlan) || {};
           statuses.set(compId, {
             tier: (x.activeTier || 'none') as Tier,
             active: !!x.active,
@@ -180,7 +186,7 @@ const SuperAdminWhatsapp: React.FC = () => {
     const on = rows.filter(r => r.status.tier !== 'none' && r.status.active);
     const sent = rows.reduce((s, r) => s + r.msgs.sent, 0);
     const failed = rows.reduce((s, r) => s + r.msgs.failed, 0);
-    const nearQuota = rows.filter(r => r.status.tier === 'sellar' && r.status.quotaTotal && r.status.quotaUsed / r.status.quotaTotal >= 0.8).length;
+    const nearQuota = rows.filter(r => isMetered(r.status) && r.status.quotaTotal && r.status.quotaUsed / r.status.quotaTotal >= 0.8).length;
     return {
       on: on.length, sent, failed, failRate: sent + failed ? Math.round((failed / (sent + failed)) * 100) : 0,
       failing: rows.filter(r => r.health === 'failing').length, nearQuota,
@@ -202,7 +208,7 @@ const SuperAdminWhatsapp: React.FC = () => {
 
   const planCounts = useMemo(() => {
     const m = new Map<string, number>();
-    rows.forEach(r => { if (r.status.tier === 'sellar' && r.status.planId) m.set(r.status.planId, (m.get(r.status.planId) || 0) + 1); });
+    rows.forEach(r => { if (isMetered(r.status)) m.set(r.status.planId, (m.get(r.status.planId) || 0) + 1); });
     return m;
   }, [rows]);
 
@@ -221,7 +227,8 @@ const SuperAdminWhatsapp: React.FC = () => {
 
   const onSaved = (id: string, form: CompanyConfigForm) => setRows(prev => prev.map(r => {
     if (r.company.id !== id) return r;
-    const status: WaStatus = {
+    // Own Snapto: the official plan is set by payment, not by this form.
+    const status: WaStatus = form.tier === 'snapto' ? { ...r.status, tier: form.tier, active: form.active } : {
       tier: form.tier, active: form.active, planId: form.planId, quotaUsed: r.status.quotaUsed,
       quotaTotal: form.quotaTotal === '' ? null : Number(form.quotaTotal), expiresAt: form.expiresAt ? new Date(form.expiresAt) : null,
     };
@@ -256,6 +263,11 @@ const SuperAdminWhatsapp: React.FC = () => {
             <Field label="Subscription renewal template" hint="Used by “Remind”. {{1}} owner name, {{2}} plan, {{3}} “expires on …” / “expired on …”">
               <input className={inputCls} value={sharedForm.renewalTemplateName} onChange={e => setSharedForm(p => ({ ...p, renewalTemplateName: e.target.value }))} />
             </Field>
+            {TIER_OTP_ENABLED && (
+              <Field label="Customer tier OTP template" hint="WhatsApp “Authentication” template. {{1}} = the 6-digit code.">
+                <input className={inputCls} value={sharedForm.otpTemplateName} onChange={e => setSharedForm(p => ({ ...p, otpTemplateName: e.target.value }))} />
+              </Field>
+            )}
           </div>
           <div className="flex justify-end mt-4"><Btn variant="primary" onClick={saveShared} disabled={sharedSaving || !sharedLoaded}>{sharedSaving ? 'Saving…' : 'Save shared config'}</Btn></div>
         </Card>
@@ -297,9 +309,10 @@ const SuperAdminWhatsapp: React.FC = () => {
             </div>
             {filtered.length === 0 ? <EmptyRow>No companies match.</EmptyRow> : filtered.slice(0, 100).map(r => {
               const s = r.status;
-              const plan = SELLAR_WHATSAPP_PLANS.find(p => p.id === s.planId);
-              const used = s.tier === 'sellar' ? s.quotaUsed : r.msgs.sent + r.msgs.failed;
-              const pctUsed = s.tier === 'sellar' && s.quotaTotal ? Math.min(100, (s.quotaUsed / s.quotaTotal) * 100) : 0;
+              const plan = ALL_WHATSAPP_PLANS.find(p => p.id === s.planId);
+              const metered = isMetered(s);
+              const used = metered ? s.quotaUsed : r.msgs.sent + r.msgs.failed;
+              const pctUsed = metered && s.quotaTotal ? Math.min(100, (s.quotaUsed / s.quotaTotal) * 100) : 0;
               const barCls = pctUsed >= 95 ? 'bg-red-600' : pctUsed >= 80 ? 'bg-amber-500' : 'bg-blue-600';
               return (
                 <div key={r.company.id} onClick={() => setSelectedId(r.company.id)}
@@ -309,10 +322,10 @@ const SuperAdminWhatsapp: React.FC = () => {
                     <p className="text-xs font-mono text-gray-500">{r.company.id}{r.requested !== null && <span className="ml-2 font-sans font-semibold text-amber-700">{r.requested === SNAPTO_REQUEST ? 'sent Snapto details' : 'requested plan'}</span>}</p>
                   </div>
                   <div><Chip cls={HEALTH_META[r.health].cls}>{HEALTH_META[r.health].label}</Chip></div>
-                  <div className="hidden md:block text-sm font-medium text-gray-800">{s.tier === 'sellar' ? (plan?.name || s.planId || 'Sellar number') : s.tier === 'snapto' ? 'Own Snapto account' : 'None'}</div>
+                  <div className="hidden md:block text-sm font-medium text-gray-800">{s.tier === 'sellar' ? (plan?.name || s.planId || 'Sellar number') : s.tier === 'snapto' ? (metered ? `Own Snapto · ${plan?.name || s.planId}` : 'Own Snapto account') : 'None'}</div>
                   <div className="hidden md:block">
-                    <p className="text-sm font-semibold">{used.toLocaleString('en-IN')}{s.tier === 'sellar' ? ` / ${s.quotaTotal === null ? '∞' : s.quotaTotal.toLocaleString('en-IN')}` : s.tier === 'snapto' ? ' · 30d' : ''}</p>
-                    {s.tier === 'sellar' && s.quotaTotal !== null && <div className="h-1.5 rounded-full bg-gray-200 mt-1 overflow-hidden"><div className={`h-full ${barCls}`} style={{ width: `${pctUsed}%` }} /></div>}
+                    <p className="text-sm font-semibold">{used.toLocaleString('en-IN')}{metered ? ` / ${s.quotaTotal === null ? '∞' : s.quotaTotal.toLocaleString('en-IN')}` : s.tier === 'snapto' ? ' · 30d' : ''}</p>
+                    {metered && s.quotaTotal !== null && <div className="h-1.5 rounded-full bg-gray-200 mt-1 overflow-hidden"><div className={`h-full ${barCls}`} style={{ width: `${pctUsed}%` }} /></div>}
                   </div>
                   <div className={`hidden md:block text-sm ${r.msgs.lastFailed ? 'text-red-600 font-semibold' : 'text-gray-700'}`}>
                     {r.msgs.last ? `${r.msgs.lastFailed ? 'Failed · ' : ''}${ageText(r.msgs.last)} ago` : '—'}
@@ -343,7 +356,21 @@ const SuperAdminWhatsapp: React.FC = () => {
                 </Card>
               ))}
             </div>
-            <p className="text-xs text-gray-500 mt-2">Prices excl. GST. Set in <span className="font-mono">SellarWhatsappPlans.ts</span> and <span className="font-mono">functions/lib/index.js</span> (WHATSAPP_PLANS) — keep both in sync. Paid plans activate automatically.</p>
+            <h2 className="text-lg font-medium text-gray-900 mt-4 mb-2">Official WhatsApp plans</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {OFFICIAL_WHATSAPP_PLANS.map(p => (
+                <Card key={p.id} className="p-4">
+                  <p className="font-semibold text-gray-900">{p.subtitle}</p>
+                  <p className="text-2xl font-semibold mt-1">{fmtMoney(p.price)}<span className="text-sm font-normal text-gray-500"> / {p.duration.toLowerCase()}</span></p>
+                  {p.mrp > p.price && (
+                    <p className="text-sm text-gray-500"><span className="line-through">{fmtMoney(p.mrp)}</span> <span className="font-semibold text-green-700">{discountPct(p)}% off</span></p>
+                  )}
+                  <p className="text-sm text-gray-600 mt-1">{p.quota === null ? 'Unlimited' : p.quota.toLocaleString('en-IN')} messages{perMessageRate(p) !== null && ` · ₹${perMessageRate(p)}/msg`}</p>
+                  <p className="text-sm text-gray-600">{planCounts.get(p.id) || 0} connected compan{(planCounts.get(p.id) || 0) === 1 ? 'y' : 'ies'} on it</p>
+                </Card>
+              ))}
+            </div>
+            <p className="text-xs text-gray-500 mt-2">Prices excl. GST. Set in <span className="font-mono">SellarWhatsappPlans.ts</span> and <span className="font-mono">functions/lib/index.js</span> (WHATSAPP_PLANS) — keep both in sync. Sellar-number plans activate automatically; official plans unlock the company's setup guide, and you still connect their Snapto details here.</p>
           </div>
         </div>
 
@@ -390,6 +417,7 @@ const CompanyPanel: React.FC<{ row: Row; onSaved: (id: string, form: CompanyConf
         next = {
           tier: (c.tier || 'none') as Tier, active: !!c.active, snaptoApiKey: c.snaptoApiKey || '', snaptoPhoneId: c.snaptoPhoneId || '', whatsappNumber: c.whatsappNumber || '',
           templateName: c.templateName || '', reminderTemplateName: c.reminderTemplateName || '', stockAlertTemplateName: c.stockAlertTemplateName || '',
+          otpTemplateName: c.otpTemplateName || '',
           language: c.language || 'en', planId: c.planId || '',
           quotaTotal: c.quotaTotal === null || c.quotaTotal === undefined ? '' : String(c.quotaTotal),
           expiresAt: toInput(toDate(c.expiresAt)), quotaUsed: c.quotaUsed || 0,
@@ -428,7 +456,7 @@ const CompanyPanel: React.FC<{ row: Row; onSaved: (id: string, form: CompanyConf
       await httpsCallable(getFunctions(), 'setCompanyWhatsappConfig')({
         companyId: id, tier: form.tier, active: form.active,
         snaptoApiKey: form.snaptoApiKey, snaptoPhoneId: form.snaptoPhoneId, whatsappNumber: form.whatsappNumber, templateName: form.templateName,
-        reminderTemplateName: form.reminderTemplateName, stockAlertTemplateName: form.stockAlertTemplateName, language: form.language,
+        reminderTemplateName: form.reminderTemplateName, stockAlertTemplateName: form.stockAlertTemplateName, otpTemplateName: form.otpTemplateName, language: form.language,
         planId: form.planId, quotaTotal: form.quotaTotal === '' ? null : Number(form.quotaTotal), expiresAt: form.expiresAt || null,
       });
       onSaved(id, form);
@@ -442,7 +470,7 @@ const CompanyPanel: React.FC<{ row: Row; onSaved: (id: string, form: CompanyConf
   };
 
   const s = row.status;
-  const plan = SELLAR_WHATSAPP_PLANS.find(p => p.id === s.planId);
+  const plan = ALL_WHATSAPP_PLANS.find(p => p.id === s.planId);
   const usedPct = s.quotaTotal ? Math.round((s.quotaUsed / s.quotaTotal) * 100) : null;
   const MSG_CLS: Record<string, string> = { sent: 'bg-green-100 text-green-700', delivered: 'bg-green-100 text-green-700', read: 'bg-blue-50 text-blue-700', failed: 'bg-red-100 text-red-700' };
 
@@ -493,6 +521,7 @@ const CompanyPanel: React.FC<{ row: Row; onSaved: (id: string, form: CompanyConf
               <Field label="Invoice / order"><input className={inputCls} value={form.templateName} onChange={e => update({ templateName: e.target.value })} /></Field>
               <Field label="Payment reminder"><input className={inputCls} value={form.reminderTemplateName} onChange={e => update({ reminderTemplateName: e.target.value })} /></Field>
               <Field label="Stock alert"><input className={inputCls} value={form.stockAlertTemplateName} onChange={e => update({ stockAlertTemplateName: e.target.value })} /></Field>
+              {TIER_OTP_ENABLED && <Field label="Customer tier OTP" hint="“Authentication” template. {{1}} = code."><input className={inputCls} value={form.otpTemplateName} onChange={e => update({ otpTemplateName: e.target.value })} /></Field>}
               <Field label="Language"><input className={inputCls} value={form.language} onChange={e => update({ language: e.target.value })} /></Field>
             </div>}
           </>}
@@ -516,9 +545,9 @@ const CompanyPanel: React.FC<{ row: Row; onSaved: (id: string, form: CompanyConf
         </div>
       )}
 
-      {s.tier === 'sellar' && (
+      {isMetered(s) && (
         <>
-          <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mt-5 mb-2">Sellar WhatsApp plan</p>
+          <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mt-5 mb-2">{s.tier === 'snapto' ? 'Official WhatsApp plan' : 'Sellar WhatsApp plan'}</p>
           <div className="grid grid-cols-2 gap-2">
             <div className="border border-gray-200 rounded-lg p-3"><p className="text-xs text-gray-500">Plan</p><p className="font-semibold">{plan?.name || s.planId || '—'}</p></div>
             <div className="border border-gray-200 rounded-lg p-3"><p className="text-xs text-gray-500">Expires</p><p className="font-semibold">{fmtDate(s.expiresAt)}</p></div>

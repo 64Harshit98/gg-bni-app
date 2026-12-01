@@ -159,6 +159,7 @@ interface PaymentOrder {
     planId?: string;
     planDays?: number;
     planQuota?: number;
+    waKind?: "sellar" | "official";
     couponCode?: string | null;
 }
 
@@ -168,7 +169,28 @@ const WHATSAPP_PLAN_QUOTA: Record<string, number> = {
     sellar_10k: 10000,
     sellar_25k: 25000,
     sellar_50k: 50000,
+    official_10k: 10000,
+    official_25k: 25000,
+    official_50k: 50000,
 };
+
+const whatsappKind = (order: PaymentOrder): "sellar" | "official" =>
+    order.waKind || (order.planId && order.planId.startsWith("official_") ? "official" : "sellar");
+
+interface StoredWhatsappPlan {
+    status?: string;
+    quotaTotal?: number | null;
+    quotaUsed?: number;
+    expiresAt?: FirebaseFirestore.Timestamp | null;
+}
+
+// Unused messages from a still-valid plan carry over into a new one.
+function carriedOverQuota(prevPlan: StoredWhatsappPlan | null | undefined, now: Date): number {
+    if (!prevPlan || prevPlan.status !== "active" || typeof prevPlan.quotaTotal !== "number") return 0;
+    const prevExpiry = prevPlan.expiresAt && prevPlan.expiresAt.toDate ? prevPlan.expiresAt.toDate() : null;
+    if (prevExpiry && prevExpiry <= now) return 0;
+    return Math.max(0, prevPlan.quotaTotal - (prevPlan.quotaUsed || 0));
+}
 
 // Marks the order's coupon as used by this company (one use per company,
 // enforced by resolveCoupon in lib/index.js) and bumps its usage count.
@@ -232,9 +254,14 @@ export const paymentWebhook = onRequest(
         // Every exit point goes through here: server-to-server calls get the
         // plain status/text ICICI's spec expects, browser navigations get
         // redirected to a friendly status page instead of raw text.
+        // Set once the order is known, so the return page can send a WhatsApp
+        // buyer back to WhatsApp instead of the subscription page.
+        let returnProduct = "";
         const finish = (httpStatus: number, text: string, redirectStatusParam: string) => {
             if (acceptsHtml && appBaseUrl) {
-                res.redirect(302, `${appBaseUrl}/subscription/payment-return?status=${redirectStatusParam}`);
+                const productParam = returnProduct ? `&product=${returnProduct}` : "";
+                const returnUrl = `${appBaseUrl}/subscription/payment-return`;
+                res.redirect(302, `${returnUrl}?status=${redirectStatusParam}${productParam}`);
                 return;
             }
             res.status(httpStatus).send(text);
@@ -278,6 +305,9 @@ export const paymentWebhook = onRequest(
             return;
         }
         const {orderRef, order, targetRef} = resolved;
+        if (order.targetCollection === "whatsappActivationRequests") {
+            returnProduct = whatsappKind(order) === "official" ? "whatsapp_official" : "whatsapp";
+        }
 
         // Idempotency: one doc per ICICI txnID, created in the same
         // transaction as the target update. A redelivered advice for a
@@ -366,21 +396,45 @@ export const paymentWebhook = onRequest(
                 // the company on the shared Sellar number directly, writing the
                 // same two docs setCompanyWhatsappConfig (lib/index.js) writes
                 // for a super-admin activation, so no manual step is needed.
-                if (shouldActivateWhatsapp && waStatusRef && waQuota) {
+                // Official-number plan: the company sends from its own Snapto
+                // account, which a super admin still has to connect — so only
+                // record the paid plan; never switch activeTier here.
+                // sendCompanyTemplate meters Snapto sends against it, and
+                // submitSnaptoSetup only accepts details once it exists.
+                if (shouldActivateWhatsapp && waStatusRef && waQuota && whatsappKind(order) === "official") {
                     const now = new Date();
                     const prev = (waStatusSnap && waStatusSnap.exists ? waStatusSnap.data() : {}) || {};
-                    const prevPlan = prev.sellarPlan || null;
-                    const prevExpiry = prevPlan && prevPlan.expiresAt && prevPlan.expiresAt.toDate ?
-                        prevPlan.expiresAt.toDate() :
-                        null;
-                    const prevStillValid =
-                        prev.activeTier === "sellar" &&
-                        prevPlan && prevPlan.status === "active" &&
-                        typeof prevPlan.quotaTotal === "number" &&
-                        (!prevExpiry || prevExpiry > now);
-                    const carriedOver = prevStillValid ?
-                        Math.max(0, prevPlan.quotaTotal - (prevPlan.quotaUsed || 0)) :
-                        0;
+                    const carriedOver = carriedOverQuota(prev.officialPlan, now);
+                    const quotaTotal = waQuota + carriedOver;
+                    const expiresAt = admin.firestore.Timestamp.fromDate(istEndOfDay(now, order.planDays || 365));
+
+                    tx.set(
+                        waStatusRef,
+                        {
+                            officialPlan: {
+                                planId: order.planId,
+                                status: "active",
+                                quotaTotal,
+                                quotaUsed: 0,
+                                expiresAt,
+                            },
+                        },
+                        {merge: true}
+                    );
+                    tx.set(
+                        targetRef,
+                        {
+                            officialPlanId: order.planId,
+                            officialCarriedOverMessages: carriedOver,
+                            officialPaidAt: admin.firestore.FieldValue.serverTimestamp(),
+                        },
+                        {merge: true}
+                    );
+                    recordCouponRedemption(tx, order, orderRef.id);
+                } else if (shouldActivateWhatsapp && waStatusRef && waQuota) {
+                    const now = new Date();
+                    const prev = (waStatusSnap && waStatusSnap.exists ? waStatusSnap.data() : {}) || {};
+                    const carriedOver = prev.activeTier === "sellar" ? carriedOverQuota(prev.sellarPlan, now) : 0;
 
                     const quotaTotal = waQuota + carriedOver;
                     const expiresAt = admin.firestore.Timestamp.fromDate(istEndOfDay(now, order.planDays || 365));

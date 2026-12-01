@@ -20,7 +20,7 @@ import { calculateFinalizedSaleItems, toCurrency } from '../sales.calculations';
 import { discountBaseOf } from '../sales.discountBase';
 import { omitKeys } from '../../../../lib/omitKeys';
 import { CART_ONLY_CUSTOMER_KEYS } from '../../../utils/customerPricing';
-import type { SalesInvoice, SalesItem } from '../sales.types';
+import type { SaleTierVerification, SalesInvoice, SalesItem } from '../sales.types';
 import {
     isNewItemLine,
     itemDocFromSalesLine,
@@ -103,6 +103,8 @@ interface UseSalesPaymentParams {
     showSuccessModal: (message: string, navigateTo?: string) => void;
     /** Loyalty settings switch. When off, saving never touches points (an edited bill keeps what it had). */
     loyaltyEnabled?: boolean;
+    /** How an OTP-protected tier price was allowed on this bill (new bills only). */
+    tierVerification?: SaleTierVerification | null;
 }
 
 // Owns the payment-drawer flow — moved verbatim from Sales.tsx:
@@ -141,6 +143,7 @@ export const useSalesPayment = ({
     setSavedBillData,
     showSuccessModal,
     loyaltyEnabled = false,
+    tierVerification = null,
 }: UseSalesPaymentParams) => {
     const [isSaving, setIsSaving] = useState(false);
 
@@ -475,6 +478,13 @@ return {
                 customerPricingId: items.find(i => i.customerPricingFor)?.customerPricingFor ?? null,
             };
             if (loyaltyField !== undefined) saleData.loyalty = loyaltyField;
+            if (!isEditMode) {
+                // Kept only when a line really carries that tier's price for that customer
+                const tierLine = items.find(i => i.customerTierId);
+                saleData.tierVerification = tierLine && tierVerification
+                    && tierVerification.tierId === tierLine.customerTierId && tierVerification.partyId === tierLine.customerPricingFor
+                    ? tierVerification : null;
+            }
 
             if (isNew) {
                 const counterRef = doc(db, 'companies', resolvedCompanyId, 'counters', 'invoiceCounter');

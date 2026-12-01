@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
     calcEarnPoints,
     calcMaxRedeemPoints,
+    calcMaxSettleRedeemPoints,
+    planSettleRedeem,
     calcReturnReversal,
     getDefaultLoyaltySettings,
     normalizeLoyaltyPhone,
@@ -44,6 +46,50 @@ describe('calcEarnPoints', () => {
     it('never goes negative or divides by zero', () => {
         expect(calcEarnPoints(-100, on())).toBe(0);
         expect(calcEarnPoints(1000, on({ earnPerAmount: 0 }))).toBe(0);
+    });
+});
+
+describe('calcMaxSettleRedeemPoints', () => {
+    it('is limited by the due, the balance and points already used against the % cap', () => {
+        // ₹630 due, 160 pts at ₹0.5 → ₹80 worth, all usable
+        expect(calcMaxSettleRedeemPoints(160, 630, 0, 630, on({ pointValue: 0.5 }))).toBe(160);
+        // only ₹30 left due → 60 pts at ₹0.5
+        expect(calcMaxSettleRedeemPoints(160, 630, 0, 30, on({ pointValue: 0.5 }))).toBe(60);
+        // 50% of a ₹1000 bill = 500 pts, 450 already used at billing → 50 left
+        expect(calcMaxSettleRedeemPoints(1000, 1000, 450, 600, on({ maxRedeemPercent: 50 }))).toBe(50);
+    });
+
+    it('is 0 when loyalty / redeeming is off, nothing is due or below the minimum', () => {
+        expect(calcMaxSettleRedeemPoints(100, 500, 0, 500, getDefaultLoyaltySettings())).toBe(0);
+        expect(calcMaxSettleRedeemPoints(100, 500, 0, 500, on({ redeemEnabled: false }))).toBe(0);
+        expect(calcMaxSettleRedeemPoints(100, 500, 0, 0, on())).toBe(0);
+        expect(calcMaxSettleRedeemPoints(40, 500, 0, 500, on({ minPointsToRedeem: 50 }))).toBe(0);
+    });
+});
+
+describe('planSettleRedeem', () => {
+    const ref = { refId: 's1', invoiceNumber: 'INV-1' };
+
+    it('adds to what the bill already used and lowers what it earned', () => {
+        // ₹1000 bill earned 10 pts; pays ₹300 of the due with 300 pts → earns on ₹700 = 7
+        const prev = { phone: '9876543210', earned: 10, redeemed: 0, redeemValue: 0 };
+        const { next, changes } = planSettleRedeem(prev, prev.phone, 300, 300, 1000, on(), ref);
+        expect(next).toEqual({ phone: prev.phone, earned: 7, redeemed: 300, redeemValue: 300 });
+        expect(changes.map((c) => [c.type, c.points])).toEqual([['redeem', -300], ['reverse', -3]]);
+    });
+
+    it('a bill with no loyalty yet only redeems', () => {
+        const { next, changes } = planSettleRedeem(null, '9876543210', 20, 10, 630, on({ pointValue: 0.5 }), ref);
+        expect(next).toEqual({ phone: '9876543210', earned: 0, redeemed: 20, redeemValue: 10 });
+        expect(changes).toHaveLength(1);
+    });
+
+    it('keeps a hand-overridden earn as it is', () => {
+        const prev = { phone: '9876543210', earned: 50, redeemed: 0, redeemValue: 0, autoEarned: 10, overriddenBy: 'u1' };
+        const { next, changes } = planSettleRedeem(prev, prev.phone, 300, 300, 1000, on(), ref);
+        expect(next.earned).toBe(50);
+        expect(next.overriddenBy).toBe('u1');
+        expect(changes).toHaveLength(1);
     });
 });
 

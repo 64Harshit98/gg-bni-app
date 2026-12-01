@@ -10,11 +10,27 @@ import { db } from '../../../lib/Firebase';
 import { clearSalesReportCache } from '../../Reports/SalesReportComponents/salesReportCache';
 import { clearPurchaseReportCache } from '../../Reports/PurchaseReportComponents/purchaseReportCache';
 import { loadAliases, groupPhones, loadGroupCredit, deductGroupCredit } from '../../Reports/CustomerReportComponents/customerAliases';
+import { useOptionalLoyaltySettings } from '../../../context/SettingsContext';
+import {
+  LOYALTY_PAYMENT_KEY,
+  calcMaxSettleRedeemPoints,
+  fetchLoyaltyAccount,
+  normalizeLoyaltyPhone,
+  planSettleRedeem,
+  pointsToRupees,
+  readLoyaltyInTxn,
+  readSaleLoyalty,
+  writeLoyaltyInTxn,
+} from '../../../lib/loyalty';
 import type { Invoice } from '../journal.types';
 
 interface UseInvoicePaymentParams {
   currentUser: any;
 }
+
+/** The customer whose points a sale uses: the one already on its loyalty block, else its party number. */
+const salePointsPhone = (sale: { loyalty?: unknown; partyNumber?: unknown }) =>
+  readSaleLoyalty(sale)?.phone || normalizeLoyaltyPhone(String(sale.partyNumber ?? ''));
 
 // Owns the "settle payment" modal flow — moved verbatim from Journal.tsx
 // (was the isModalOpen/selectedInvoice/customerCredit state, openPaymentModal,
@@ -23,10 +39,22 @@ export const useInvoicePayment = ({ currentUser }: UseInvoicePaymentParams) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [customerCredit, setCustomerCredit] = useState<number>(0);
+  const loyaltySettings = useOptionalLoyaltySettings();
+  // Customer's points balance for the open sales bill (null = not loaded / not offered)
+  const [loyaltyBalance, setLoyaltyBalance] = useState<number | null>(null);
 
   const openPaymentModal = async (invoice: Invoice) => {
     setSelectedInvoice(invoice);
     setIsModalOpen(true);
+    setLoyaltyBalance(null);
+
+    // Points can pay a sales bill's due (Settle payment → Points)
+    const pointsPhone = invoice.type === 'Credit' ? salePointsPhone(invoice) : '';
+    if (pointsPhone && currentUser?.companyId && loyaltySettings?.enabled && loyaltySettings.redeemEnabled) {
+      fetchLoyaltyAccount(db, currentUser.companyId, pointsPhone)
+        .then((acc) => setLoyaltyBalance(acc?.balance ?? 0))
+        .catch((err) => console.error('Error fetching loyalty points:', err));
+    }
 
     const phone = (invoice.partyNumber || '').replace(/\D/g, '').slice(-10);
     if (phone && currentUser?.companyId) {
@@ -66,6 +94,12 @@ export const useInvoicePayment = ({ currentUser }: UseInvoicePaymentParams) => {
     const companyId = currentUser.companyId;
     const collectionName = invoice.type === 'Credit' ? 'sales' : 'purchases';
     const docRef = doc(db, 'companies', companyId, collectionName, invoice.id);
+
+    if (method === LOYALTY_PAYMENT_KEY) {
+      await settleWithPoints(companyId, docRef, invoice, amount, paymentDate);
+      clearSalesReportCache(companyId);
+      return;
+    }
 
     const normalizedMethod = method.toLowerCase().replace(/\s+/g, '');
     const isCreditNote = normalizedMethod === 'credit' || normalizedMethod === 'creditnote'
@@ -161,7 +195,94 @@ export const useInvoicePayment = ({ currentUser }: UseInvoicePaymentParams) => {
     }
   };
 
+  // Pays part of a sales bill's due with the customer's points. `amount` is in ₹ and
+  // rounds down to whole points. The points, the bill's paymentMethods / due / history
+  // and its `loyalty` block are written in one transaction, in the same shape a bill
+  // that used points at billing has, so edit / return / delete undo it the same way.
+  const settleWithPoints = async (
+    companyId: string,
+    docRef: ReturnType<typeof doc>,
+    invoice: Pick<Invoice, 'type' | 'invoiceNumber' | 'partyName'>,
+    amount: number,
+    paymentDate: string,
+  ) => {
+    const settings = loyaltySettings;
+    if (invoice.type !== 'Credit' || !settings?.enabled || !settings.redeemEnabled) {
+      throw new Error('Loyalty points are turned off.');
+    }
+    const value = Number(settings.pointValue) || 1;
+    const points = Math.floor(amount / value + 1e-9);
+    if (points <= 0) throw new Error(`Enter at least ₹${pointsToRupees(1, settings).toFixed(2)} (1 point).`);
+    const applied = pointsToRupees(points, settings);
+
+    const balanceAfter = await runTransaction(db, async (transaction) => {
+      // Reads first: the bill, then the customer's points
+      const sfDoc = await transaction.get(docRef);
+      if (!sfDoc.exists()) throw new Error('Document does not exist!');
+      const data = sfDoc.data() as DocumentData;
+      const phone = salePointsPhone(data);
+      if (!phone) throw new Error('This bill has no 10-digit customer phone, so points cannot be used.');
+      const account = await readLoyaltyInTxn(transaction, db, companyId, phone);
+
+      const currentPaymentMethods = data.paymentMethods || {};
+      const currentDue = Number(currentPaymentMethods.due) || 0;
+      const billTotal = Number(data.totalAmount) || 0;
+      const prev = readSaleLoyalty(data);
+      const maxPoints = calcMaxSettleRedeemPoints(account.balance, billTotal, prev?.redeemed ?? 0, currentDue, settings);
+      if (points > maxPoints) {
+        throw new Error(`Only ${maxPoints} pts can be used on this bill now.`);
+      }
+
+      const { next, changes } = planSettleRedeem(prev, phone, points, applied, billTotal, settings, {
+        refId: docRef.id,
+        invoiceNumber: data.invoiceNumber || invoice.invoiceNumber || '',
+      });
+      const balance = writeLoyaltyInTxn(transaction, db, companyId, account, changes, {
+        name: data.partyName || invoice.partyName || '',
+        actor: { uid: currentUser.uid, name: currentUser.name || '' },
+      });
+
+      const newDue = Math.max(0, Math.round((currentDue - applied) * 100) / 100);
+      transaction.update(docRef, {
+        paymentMethods: {
+          ...currentPaymentMethods,
+          [LOYALTY_PAYMENT_KEY]: (Number(currentPaymentMethods[LOYALTY_PAYMENT_KEY]) || 0) + applied,
+          due: newDue,
+        },
+        paymentHistory: [...(data.paymentHistory || []), {
+          amount: applied,
+          method: LOYALTY_PAYMENT_KEY,
+          points,
+          date: new Date(paymentDate).toISOString(),
+          timestamp: Date.now(),
+          chequeNumber: '',
+          chequeDate: '',
+        }],
+        loyalty: next,
+      });
+      return balance;
+    });
+    setLoyaltyBalance(balanceAfter);
+  };
+
+  // What the Settle payment modal needs to offer "Points" on the open sales bill
+  const paymentLoyalty = (() => {
+    const inv = selectedInvoice;
+    if (!inv || inv.type !== 'Credit' || loyaltyBalance === null || !loyaltySettings) return undefined;
+    const maxPoints = calcMaxSettleRedeemPoints(
+      loyaltyBalance, Number(inv.amount) || 0, readSaleLoyalty(inv)?.redeemed ?? 0, Number(inv.dueAmount) || 0, loyaltySettings,
+    );
+    if (maxPoints <= 0) return undefined;
+    return {
+      balance: loyaltyBalance,
+      maxPoints,
+      maxValue: pointsToRupees(maxPoints, loyaltySettings),
+      pointValue: Number(loyaltySettings.pointValue) || 1,
+    };
+  })();
+
   return {
+    paymentLoyalty,
     customerCredit,
     setCustomerCredit,
     isModalOpen,

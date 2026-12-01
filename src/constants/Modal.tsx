@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { State } from "../enums";
 import { useLocation } from 'react-router';
@@ -35,6 +35,22 @@ export const Modal: React.FC<ModalProps> = ({
     const resolvedTheme: PaymentTheme =
         theme ?? (pathname.startsWith('/catalogue-home') ? 'catalogue' : 'pos');
     const t = MODAL_THEME_STYLES[resolvedTheme];
+
+    // Red Confirm = risky action, so Enter must NOT confirm it by accident
+    const isDanger = type === State.ERROR || type === State.INFO;
+    const primaryRef = useRef<HTMLButtonElement>(null); // OK or Confirm (only one renders)
+    const cancelRef = useRef<HTMLButtonElement>(null);
+
+    useEffect(() => {
+        const prev = document.activeElement as HTMLElement | null;
+        (showConfirmButton && isDanger ? cancelRef : primaryRef).current?.focus();
+        // give focus back (e.g. to the input that raised the error)
+        return () => {
+            if (prev && prev.isConnected) prev.focus();
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     const modalContent = (
         // Alerts/errors must sit above every other popup (drawers, sheets and dialogs go up to z-[10001],
         // portaled dropdowns to 99999), so a message raised from inside a popup is never hidden behind it.
@@ -57,6 +73,7 @@ export const Modal: React.FC<ModalProps> = ({
                 {showConfirmButton ? (
                     <div className="flex gap-3">
                         <button
+                            ref={cancelRef}
                             onClick={onClose}
                             data-esc-close
                             className="flex-1 bg-gray-200 text-gray-800 py-2 px-4 rounded-sm hover:bg-gray-300 transition-colors"
@@ -64,8 +81,9 @@ export const Modal: React.FC<ModalProps> = ({
                             Cancel
                         </button>
                         <button
+                            ref={primaryRef}
                             onClick={onConfirm}
-                            className={`flex-1 text-white py-2 px-4 rounded-sm transition-colors ${type === State.ERROR || type === State.INFO ? 'bg-red-600 hover:bg-red-700' : t.primaryBtn
+                            className={`flex-1 text-white py-2 px-4 rounded-sm transition-colors ${isDanger ? 'bg-red-600 hover:bg-red-700' : t.primaryBtn
                                 }`}
                         >
                             Confirm
@@ -73,6 +91,7 @@ export const Modal: React.FC<ModalProps> = ({
                     </div>
                 ) : (
                     <button
+                        ref={primaryRef}
                         onClick={onClose}
                         data-esc-close
                         className={`w-full text-white py-2 px-4 rounded-sm transition-colors ${t.primaryBtn}`}
@@ -222,6 +241,18 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
         }
     }, [invoice]);
 
+    // Focus the Cash amount so Enter works right away (desktop only, so the mobile keyboard doesn't pop up)
+    useEffect(() => {
+        if (!isOpen || !invoice) return;
+        if (!window.matchMedia('(pointer: fine)').matches) return;
+        const id = requestAnimationFrame(() => {
+            const el = document.getElementById('split-cash') as HTMLInputElement | null;
+            el?.focus();
+            el?.select();
+        });
+        return () => cancelAnimationFrame(id);
+    }, [isOpen, invoice?.id]);
+
     if (!isOpen || !invoice) return null;
 
     const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -259,6 +290,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (isSubmitting) return; // Enter spam guard
 
         const entries = Object.keys(splits)
             .map(m => ({ method: m, amount: round2(amountOf(m)) }))
@@ -635,6 +667,7 @@ export const PdcEditModal: React.FC<PdcEditModalProps> = ({
                                 <label className={LABEL_CLS}>Cheque number</label>
                                 <input
                                     type="text"
+                                    autoFocus
                                     value={chequeNumber}
                                     onChange={(e) => setChequeNumber(e.target.value)}
                                     className={`${INPUT_CLS} ${t.focus}`}

@@ -30,9 +30,8 @@ const FloatingButton: React.FC<IFloatingButtonProps> = ({
 
   const bgClass = isCatalogue ? 'bg-[#F97316] hover:bg-orange-600' : 'bg-sky-500 hover:bg-sky-600';
 
-  // Fixed square side length for each menu button, and how many squares sit
-  // in one grid row.
-  const SQUARE_SIZE = 66;
+  const isSmallScreen = typeof window !== 'undefined' && window.innerWidth < 400;
+  const SQUARE_SIZE = isSmallScreen ? 80 : 96;
   const COLUMNS = 3;
 
   // Pops the (already-permission-filtered) rendered buttons in with a small
@@ -57,9 +56,9 @@ const FloatingButton: React.FC<IFloatingButtonProps> = ({
       item.style.width = `${SQUARE_SIZE}px`;
       item.style.height = `${SQUARE_SIZE}px`;
       item.style.margin = '0';
-      item.style.padding = '6px';
+      item.style.padding = '8px';
       item.style.flexDirection = 'column';
-      item.style.gap = '4px';
+      item.style.gap = '6px';
       item.style.whiteSpace = 'normal';
       item.style.textAlign = 'center';
       item.style.overflow = 'hidden';
@@ -84,12 +83,12 @@ const FloatingButton: React.FC<IFloatingButtonProps> = ({
   return (
     <Popover open={isOpen} onOpenChange={setIsOpen}>
       {isOpen && createPortal(
-       <div
-  // z-[120]: above sticky page headers (100/50) and the share FAB (50) so they blur,
-  // but below the top strip / app header (140) and bottom nav (150) so those stay crisp.
-  className="fixed inset-0 z-[120] bg-black/10 backdrop-blur-sm"
-  onClick={() => setIsOpen(false)}
-/>,
+        <div
+          // z-[120]: above sticky page headers (100/50) and the share FAB (50) so they blur,
+          // but below the top strip / app header (140) and bottom nav (150) so those stay crisp.
+          className="fixed inset-0 z-[120] bg-black/10 backdrop-blur-sm"
+          onClick={() => setIsOpen(false)}
+        />,
         document.body,
       )}
       <PopoverTrigger
@@ -120,13 +119,15 @@ const FloatingButton: React.FC<IFloatingButtonProps> = ({
           side="top"
           sideOffset={10}
           collisionPadding={8}
-          className="w-auto z-[160] bg-slate-50 rounded-sm border border-gray-100 shadow-xl p-2 data-[state=open]:animate-none data-[state=closed]:animate-none"
+          className="w-auto z-[160] bg-slate-50 rounded-lg border border-gray-100 shadow-xl p-3 min-[400px]:p-4 data-[state=open]:animate-none data-[state=closed]:animate-none"
         >
-          <p className="text-center font-semibold text-gray-800 mb-3">Add</p>
+          <p className="text-center text-lg min-[400px]:text-xl font-semibold text-gray-800 mb-3 min-[400px]:mb-4">
+            Add
+          </p>
           <div
             ref={(node) => { if (node) animateMenuItems(node); }}
             onClick={() => setIsOpen(false)}
-            className="grid gap-2 justify-center"
+            className="grid gap-3 justify-center"
             style={{ gridTemplateColumns: `repeat(${COLUMNS}, ${SQUARE_SIZE}px)` }}
           >
             {children}

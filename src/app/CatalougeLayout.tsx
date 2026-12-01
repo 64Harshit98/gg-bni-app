@@ -6,7 +6,7 @@ import { ROUTES } from '../constants/routes.constants';
 import { CatItems, CatMobileNavItems } from '../routes/CatalougeRoutes';
 import { useAuth } from '../context/auth-context';
 import sellarLogo from '../assets/sellar-logo-heading.png';
-import { Share2, Store, Package, RotateCcw, Inbox, Wallet, UserPlus, Search, PackagePlus, LayoutTemplate } from "lucide-react";
+import { Share2, Store, Package, Inbox, Wallet, UserPlus, Search, PackagePlus, LayoutTemplate } from "lucide-react";
 import { useOrderSound } from '../Catalogue/hooks/useOrderSound';
 import { useConfirmedOrdersCount } from '../Catalogue/hooks/useConfirmedOrdersCount';
 import GlobalCatalogueModal from '../Components/CatalogueShareCard';
@@ -31,6 +31,16 @@ import { CommandPalette, LAYOUT_ACTION_EVENT, type Destination, type LayoutActio
 import { SubscriptionBanner, useSubscriptionBanner } from '../Components/layout/SubscriptionBanner';
 import { InstallAppPrompt } from '../Components/InstallAppPrompt';
 import { OrderLimitsHost } from '../Catalogue/Settings/OrderLimitsHost';
+import { useKeyboardShortcuts } from '../Pages/Master/Purchase/hooks/useKeyboardShortcuts';
+
+// Matched by CatItems label; adjust to your real labels
+const NAV_KEYS: Record<string, string> = {
+    Home: 'g h',
+    Dashboard: 'g d',
+    Orders: 'g o',
+    Account: 'g a',
+    Accounts: 'g a',
+};
 
 const CatalogueLayout = () => {
     const navigate = useNavigate();
@@ -262,19 +272,31 @@ const CatalogueLayout = () => {
     const sidebarNavItems = CatItems.map((item) => ({
         ...item,
         badge: item.label === 'Orders' ? confirmedCount : undefined,
+        shortcut: NAV_KEYS[item.label],
     }));
 
     // Sidebar quick actions
     const quickActions: QuickAction[] = [
-        { key: 'catalog', to: `${ROUTES.CHOME}/${ROUTES.ORDER}`, icon: <Store className="size-4" />, label: 'Edit Catalog', permission: Cata_Permissions.ViewShop },
-        { key: 'storepage', to: `${ROUTES.CHOME}/${ROUTES.CATA_STORE_PAGE}`, icon: <LayoutTemplate className="size-4" />, label: 'Store page', permission: Cata_Permissions.ManageStorePage },
-        { key: 'item', to: `${ROUTES.CHOME}/${ROUTES.ADD_PRODUCT}`, icon: <PackagePlus className="size-4" />, label: 'Add Item', permission: Cata_Permissions.ManageItems },
-        { key: 'requests', to: `${ROUTES.CHOME}/${ROUTES.CATA_REQUEST}`, icon: <Inbox className="size-4" />, label: 'Requests', permission: Cata_Permissions.ViewCatalogueRequests },
-        { key: 'returns', to: `${ROUTES.CHOME}/${ROUTES.ORDER_RETURN}`, icon: <RotateCcw className="size-4" />, label: 'Orders Return', permission: Cata_Permissions.ViewOrdersReturn },
-        { key: 'expense', icon: <Wallet className="size-4" />, label: 'Add Expense', permission: Cata_Permissions.ViewExpenseReport, onClick: () => setIsExpenseModalOpen(true) },
-        { key: 'user', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Cata_Permissions.ManageUserSettings, onClick: () => setIsAddUserModalOpen(true) },
+        { key: 'catalog', shortcut: 'g c', to: `${ROUTES.CHOME}/${ROUTES.ORDER}`, icon: <Store className="size-4" />, label: 'Edit Catalog', permission: Cata_Permissions.ViewShop },
+        { key: 'storepage', shortcut: 'g s', to: `${ROUTES.CHOME}/${ROUTES.CATA_STORE_PAGE}`, icon: <LayoutTemplate className="size-4" />, label: 'Store page', permission: Cata_Permissions.ManageStorePage },
+        { key: 'item', shortcut: 'a i', to: `${ROUTES.CHOME}/${ROUTES.ADD_PRODUCT}`, icon: <PackagePlus className="size-4" />, label: 'Add Item', permission: Cata_Permissions.ManageItems },
+        { key: 'requests', shortcut: 'g q', to: `${ROUTES.CHOME}/${ROUTES.CATA_REQUEST}`, icon: <Inbox className="size-4" />, label: 'Requests', permission: Cata_Permissions.ViewCatalogueRequests },
+{ key: 'expense', shortcut: 'a e', icon: <Wallet className="size-4" />, label: 'Add Expense', permission: Cata_Permissions.ViewExpenseReport, onClick: () => setIsExpenseModalOpen(true) },
+        { key: 'user', shortcut: 'a u', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Cata_Permissions.ManageUserSettings, onClick: () => setIsAddUserModalOpen(true) },
         { key: 'share', icon: <Share2 className="size-4" />, label: 'Share', onClick: handleShare },
     ];
+
+    // Sidebar renders only the items this user is allowed to see (ShowWrapper),
+    // so a shortcut just clicks its sidebar item. No separate permission check.
+    const shortcutKeys = [...sidebarNavItems, ...quickActions]
+        .map((a) => a.shortcut)
+        .filter((k): k is string => !!k);
+    useKeyboardShortcuts(
+        shortcutKeys.map((keys) => ({
+            keys,
+            run: () => document.querySelector<HTMLElement>(`[data-shortcut="${keys}"]`)?.click(),
+        }))
+    );
 
     // Search (Ctrl+K / mobile icon) me kya-kya milega
     const searchDestinations: Destination[] = [
@@ -286,9 +308,9 @@ const CatalogueLayout = () => {
         { label: 'Orders Return', hint: 'Returned orders', to: `${ROUTES.CHOME}/${ROUTES.ORDER_RETURN}` },
     ];
 
-    const fabActionClass = 'w-full mb-2 rounded-sm bg-white shadow-sm';
-    const fabIconBadgeClass = 'w-10 h-10 shrink-0 rounded-full bg-[#ffedd5] text-[#c2410c] flex items-center justify-center';
-    const fabLabelClass = 'text-[11px] font-medium text-gray-700 whitespace-nowrap leading-tight';
+    const fabActionClass = 'w-full mb-2 rounded-md bg-white shadow-sm';
+const fabIconBadgeClass = 'w-10 h-10 min-[400px]:w-12 min-[400px]:h-12 shrink-0 rounded-md bg-[#ffedd5] text-[#c2410c] flex items-center justify-center';
+const fabLabelClass = 'text-xs min-[400px]:text-sm font-medium text-gray-700 whitespace-nowrap leading-tight';
 
     const MobileActions = () => (
         <>
@@ -298,17 +320,17 @@ const CatalogueLayout = () => {
                     className={fabActionClass}
                     onClick={() => navigate(`${ROUTES.CHOME}/${ROUTES.ORDER}`)}
                 >
-                    <span className={fabIconBadgeClass}><Store size={18} /></span>
+                    <span className={fabIconBadgeClass}><Store size={24} /></span>
                     <span className={fabLabelClass}>Catalog</span>
                 </Button>
             </ShowWrapper>
-                        <ShowWrapper requiredPermission={Cata_Permissions.ManageStorePage}>
+            <ShowWrapper requiredPermission={Cata_Permissions.ManageStorePage}>
                 <Button
                     variant="outline"
                     className={fabActionClass}
                     onClick={() => navigate(`${ROUTES.CHOME}/${ROUTES.CATA_STORE_PAGE}`)}
                 >
-                    <span className={fabIconBadgeClass}><LayoutTemplate size={18} /></span>
+                    <span className={fabIconBadgeClass}><LayoutTemplate size={24} /></span>
                     <span className={fabLabelClass}>Store page</span>
                 </Button>
             </ShowWrapper>
@@ -318,18 +340,8 @@ const CatalogueLayout = () => {
                     className={fabActionClass}
                     onClick={() => navigate(`${ROUTES.CHOME}/${ROUTES.ADD_PRODUCT}`)}
                 >
-                    <span className={fabIconBadgeClass}><Package size={18} /></span>
+                    <span className={fabIconBadgeClass}><Package size={24} /></span>
                     <span className={fabLabelClass}>Item</span>
-                </Button>
-            </ShowWrapper>
-            <ShowWrapper requiredPermission={Cata_Permissions.ViewOrdersReturn}>
-                <Button
-                    variant="outline"
-                    className={fabActionClass}
-                    onClick={() => navigate(`${ROUTES.CHOME}/${ROUTES.ORDER_RETURN}`)}
-                >
-                    <span className={fabIconBadgeClass}><RotateCcw size={18} /></span>
-                    <span className={fabLabelClass}>Returns</span>
                 </Button>
             </ShowWrapper>
             <ShowWrapper requiredPermission={Cata_Permissions.ViewCatalogueRequests}>
@@ -338,21 +350,21 @@ const CatalogueLayout = () => {
                     className={fabActionClass}
                     onClick={() => navigate(`${ROUTES.CHOME}/${ROUTES.CATA_REQUEST}`)}
                 >
-                    <span className={fabIconBadgeClass}><Inbox size={18} /></span>
+                    <span className={fabIconBadgeClass}><Inbox size={24} /></span>
                     <span className={fabLabelClass}>Requests</span>
                 </Button>
             </ShowWrapper>
             <ShowWrapper requiredPermission={Cata_Permissions.ViewExpenseReport}>
                 <Button variant="outline" className={fabActionClass}
                     onClick={() => setIsExpenseModalOpen(true)}>
-                    <span className={fabIconBadgeClass}><Wallet size={18} /></span>
+                    <span className={fabIconBadgeClass}><Wallet size={24} /></span>
                     <span className={fabLabelClass}>Expense</span>
                 </Button>
             </ShowWrapper>
             <ShowWrapper requiredPermission={Cata_Permissions.ManageUserSettings}>
                 <Button variant="outline" className={fabActionClass}
                     onClick={() => setIsAddUserModalOpen(true)}>
-                    <span className={fabIconBadgeClass}><UserPlus size={18} /></span>
+                    <span className={fabIconBadgeClass}><UserPlus size={24} /></span>
                     <span className={fabLabelClass}>User</span>
                 </Button>
             </ShowWrapper>

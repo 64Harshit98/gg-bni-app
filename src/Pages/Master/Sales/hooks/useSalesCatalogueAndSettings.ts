@@ -156,6 +156,10 @@ export const useSalesCatalogueAndSettings = ({
             } else if (
                 !isEditMode &&
                 hasCartItems &&
+                // A K-bill draft's tax mode is 'exempt' only because it was a K bill.
+                // If K billing was turned off since, don't carry that over to the
+                // regular bill (it would save a GST bill with no tax) — use settings.
+                savedExemptDraft !== 'true' &&
                 (savedTaxMode === 'inclusive' || savedTaxMode === 'exclusive' || savedTaxMode === 'exempt')
             ) {
                 setActiveTaxMode(savedTaxMode);

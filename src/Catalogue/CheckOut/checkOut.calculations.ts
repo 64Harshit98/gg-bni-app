@@ -1,5 +1,6 @@
 import type { CartItem, CatalogueSalesSettings } from './checkOut.types';
 import { addOnStockOf } from '../../constants/models';
+import type { OfferLine } from '../../Catalogue/Orders/hooks/offers';
 
 /** Identifies one checkout line (item + pack + add-ons). Same format as the storefront cart's line key. */
 export const lineKeyOf = (i: { id: string | number; lineKey?: string }) => i.lineKey ?? String(i.id);
@@ -143,6 +144,14 @@ export const computeCartTotals = (
 
     return { baseSubtotal, totalTaxAmount, subtotal, totalPay };
 };
+
+// Per-line amount incl. GST, same rule as computeCartTotals. Offers are evaluated on these.
+export const cartLineTotals = (cartItems: CartItem[], scheme: string, taxType: string): OfferLine[] =>
+    cartItems.map((item) => {
+        const base = item.salesPrice * item.quantity;
+        const total = scheme === 'regular' && taxType === 'exclusive' ? base + base * ((item.tax || 0) / 100) : base;
+        return { itemId: String(item.id), qty: item.quantity, total };
+    });
 
 // Moved verbatim from the `isMovValid` closure (previously ~L392-395).
 export const isMinimumOrderValueMet = (

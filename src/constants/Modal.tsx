@@ -257,7 +257,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
 
     const round2 = (n: number) => Math.round(n * 100) / 100;
     const due = invoice.dueAmount ?? 0;
-    const amountOf = (m: string) => parseFloat(splits[m] || '') || 0;
+    // The Points card is typed in whole points; everything else (totals, Fill, submit) works in ₹.
+    const pointsTyped = Math.max(0, Math.floor(parseFloat(splits[LOYALTY_METHOD] || '') || 0));
+    const pointsValue = (pts: number) => (loyalty ? round2(pts * loyalty.pointValue) : 0);
+    const amountOf = (m: string) => (m === LOYALTY_METHOD ? pointsValue(pointsTyped) : parseFloat(splits[m] || '') || 0);
+    const pointsOver = !!loyalty && pointsTyped > loyalty.maxPoints;
     const totalEntered = round2(Object.keys(splits).reduce((s, k) => s + amountOf(k), 0));
     const remaining = Math.max(0, round2(due - totalEntered));
 
@@ -273,8 +277,20 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
         setError('');
     };
 
+    // Points Fill: whole points covering what's left, never more than the order allows
+    const pointsFillTarget = (): number => {
+        if (!loyalty || loyalty.pointValue <= 0) return 0;
+        const rupees = round2(pointsValue(Math.min(pointsTyped, loyalty.maxPoints)) + remaining);
+        return Math.min(loyalty.maxPoints, Math.floor(rupees / loyalty.pointValue + 1e-9));
+    };
+
     // Fill = current amount + whatever is still left, but not above this method's cap
     const handleFill = (m: string) => {
+        if (m === LOYALTY_METHOD) {
+            setSplits(prev => ({ ...prev, [m]: String(pointsFillTarget()) }));
+            setError('');
+            return;
+        }
         const fill = Math.min(getMethodCap(m), round2(amountOf(m) + remaining));
         setSplits(prev => ({ ...prev, [m]: fill.toFixed(2) }));
         setError('');
@@ -312,12 +328,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
                 return;
             }
             if (en.method === LOYALTY_METHOD && loyalty) {
-                if (en.amount > loyalty.maxValue + 0.01) {
-                    setError(`Points can pay up to ₹${loyalty.maxValue.toLocaleString('en-IN')} (${loyalty.maxPoints} pts) on this order.`);
-                    return;
-                }
-                if (Math.floor(en.amount / loyalty.pointValue + 1e-9) < 1) {
-                    setError(`Enter at least ₹${loyalty.pointValue.toLocaleString('en-IN')} (1 point).`);
+                if (pointsTyped > loyalty.maxPoints) {
+                    setError(`Up to ${loyalty.maxPoints} pts (₹${loyalty.maxValue.toLocaleString('en-IN')}) can be used on this order.`);
                     return;
                 }
             }
@@ -382,48 +394,53 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
     return createPortal(
         <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-[#020618]/50 p-4">
             <div role="dialog" aria-label="Settle payment" className="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col overflow-hidden rounded-sm bg-white shadow-[0_10px_28px_rgba(21,48,140,0.14),0_2px_6px_rgba(21,48,140,0.08)]">
-                <div className="flex flex-none items-center gap-3 border-b border-[#dfe6fb] px-4 py-3.5">
-                    <span className={`grid h-8 w-8 flex-none place-items-center rounded-sm ${t.chip}`}>
-                        <FiCheck size={18} />
+                <div className="flex flex-none items-center gap-2.5 border-b border-[#dfe6fb] px-3 py-2">
+                    <span className={`grid h-7 w-7 flex-none place-items-center rounded-sm ${t.chip}`}>
+                        <FiCheck size={16} />
                     </span>
                     <div className="min-w-0 flex-1">
                         <h2 className="text-[15px] font-semibold leading-snug text-[#0f172b]">Settle payment</h2>
                         <p className="truncate text-xs text-[#5b6b86]">For {invoice.partyName}</p>
                     </div>
-                    <button type="button" onClick={onClose} aria-label="Close" className="grid h-10 w-10 place-items-center rounded-sm text-[#45556c] hover:bg-[#f5f7ff] hover:text-[#0f172b]">
+                    <button type="button" onClick={onClose} aria-label="Close" className="grid h-9 w-9 place-items-center rounded-sm text-[#45556c] hover:bg-[#f5f7ff] hover:text-[#0f172b]">
                         <FiX size={20} />
                     </button>
                 </div>
 
                 <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-                    <div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4">
-                        <div className="flex items-baseline justify-between rounded-sm border border-[#dfe6fb] bg-[#f5f7ff] px-4 py-3">
-                            <span className="text-sm text-[#45556c]">Amount due</span>
-                            <span className="text-2xl font-semibold tracking-tight text-[#0f172b] tabular-nums">
-                                ₹{(invoice.dueAmount ?? 0).toLocaleString('en-IN')}
-                            </span>
+                    <div className="grid min-h-0 flex-1 content-start gap-3 overflow-y-auto p-3">
+                        {/* Amount due + payment date side by side */}
+                        <div className="grid grid-cols-2 gap-2">
+                            <div className="min-w-0">
+                                <span className={LABEL_CLS}>Amount due</span>
+                                <div className="flex h-10 items-center justify-end rounded-sm border border-[#dfe6fb] bg-[#f5f7ff] px-3">
+                                    <span className="truncate text-lg font-semibold tracking-tight text-[#0f172b] tabular-nums">
+                                        ₹{(invoice.dueAmount ?? 0).toLocaleString('en-IN')}
+                                    </span>
+                                </div>
+                            </div>
+                            <div className="min-w-0">
+                                <label htmlFor="paymentDate" className={LABEL_CLS}>Payment date</label>
+                                <input
+                                    type="date"
+                                    id="paymentDate"
+                                    value={paymentDate}
+                                    max={new Date().toISOString().split('T')[0]}
+                                    onChange={(e) => setPaymentDate(e.target.value)}
+                                    className={`${INPUT_CLS} min-w-0 ${t.focus}`}
+                                    required
+                                />
+                            </div>
                         </div>
 
                         {availableCredit > 0 && (
-                            <div className={`flex items-center justify-between rounded-sm border px-4 py-2.5 ${t.creditBox}`}>
+                            <div className={`flex items-center justify-between rounded-sm border px-3 py-2 ${t.creditBox}`}>
                                 <span className={`text-[11px] font-semibold uppercase tracking-[0.08em] ${t.creditLabel}`}>
                                     {isDebitNote ? 'Available Debit' : 'Available Credit'}
                                 </span>
                                 <span className={`text-sm font-semibold tabular-nums ${t.creditAmount}`}>₹{availableCredit.toLocaleString('en-IN')}</span>
                             </div>
                         )}
-                        <div className="min-w-0">
-                            <label htmlFor="paymentDate" className={LABEL_CLS}>Payment date</label>
-                            <input
-                                type="date"
-                                id="paymentDate"
-                                value={paymentDate}
-                                max={new Date().toISOString().split('T')[0]}
-                                onChange={(e) => setPaymentDate(e.target.value)}
-                                className={`${INPUT_CLS} min-w-0 ${t.focus}`}
-                                required
-                            />
-                        </div>
 
                         <div className="flex items-baseline justify-between text-[13px]">
                             <span className="text-[#45556c]">
@@ -459,44 +476,53 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
                                     <span className="mb-1.5 block text-[11px] font-semibold uppercase leading-4 tracking-[0.08em] text-[#5b6b86]">Payment method</span>
                                     <div role="group" aria-label="Payment method" className="grid grid-cols-2 gap-2">
                                         {methods.map((m) => {
+                                            const isPoints = m.value === LOYALTY_METHOD && !!loyalty;
                                             const val = splits[m.value] ?? '';
                                             const cur = amountOf(m.value);
                                             const on = cur > 0;
                                             const fillTarget = Math.min(getMethodCap(m.value), round2(cur + remaining));
-                                            const canFill = fillTarget > cur + 0.005;
+                                            const canFill = isPoints
+                                                ? pointsFillTarget() !== pointsTyped && pointsFillTarget() > 0
+                                                : fillTarget > cur + 0.005;
                                             return (
                                                 <div
                                                     key={m.value}
-                                                    className={`flex min-w-0 flex-col gap-2 rounded-sm border p-2.5 transition-shadow ${on
+                                                    className={`flex min-w-0 flex-col gap-1.5 rounded-sm border p-2 transition-shadow ${on
                                                         ? `bg-white ${t.cardOn}`
                                                         : 'border-[#dfe6fb] bg-white focus-within:bg-[#f5f7ff]'
                                                         }`}
                                                 >
                                                     <label htmlFor={`split-${m.value}`} className="flex min-w-0 cursor-pointer items-center gap-2">
-                                                        <span className={`grid h-8 w-8 flex-none place-items-center rounded-sm ${m.ui.tint}`}>{m.ui.icon}</span>
+                                                        <span className={`grid h-7 w-7 flex-none place-items-center rounded-sm ${m.ui.tint}`}>{m.ui.icon}</span>
                                                         <span className="flex-1 truncate text-sm font-medium text-[#0f172b]">{m.label}</span>
+                                                        {isPoints && (
+                                                            <span className="flex-none text-xs font-semibold tabular-nums text-[#bb4d00]">{loyalty!.balance} pts</span>
+                                                        )}
                                                     </label>
 
                                                     <div className="flex items-center gap-1.5">
-                                                        <div className="flex h-10 min-w-0 flex-1 items-center gap-1 rounded-sm border border-[#7a8aa3] bg-white px-2.5">
-                                                            <i className="not-italic text-sm text-[#5b6b86]">₹</i>
+                                                        <div className={`flex h-9 min-w-0 flex-1 items-center gap-1 rounded-sm border bg-white px-2.5 ${isPoints && pointsOver ? 'border-[#d5000c]' : 'border-[#7a8aa3]'}`}>
+                                                            {!isPoints && <i className="not-italic text-sm text-[#5b6b86]">₹</i>}
                                                             <input
                                                                 id={`split-${m.value}`}
                                                                 type="number"
-                                                                inputMode="decimal"
-                                                                step="any"
+                                                                inputMode={isPoints ? 'numeric' : 'decimal'}
+                                                                step={isPoints ? 1 : 'any'}
+                                                                min={isPoints ? 0 : undefined}
                                                                 placeholder="0"
                                                                 value={val}
-                                                                onChange={(e) => handleSplitChange(m.value, e.target.value)}
+                                                                onChange={(e) => handleSplitChange(m.value, isPoints ? e.target.value.replace(/[^\d]/g, '') : e.target.value)}
+                                                                aria-describedby={isPoints ? 'points-hint' : undefined}
                                                                 className="w-full min-w-0 bg-transparent text-right text-sm font-semibold tabular-nums text-[#0f172b] outline-none placeholder:font-normal placeholder:text-[#5b6b86] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                                                             />
+                                                            {isPoints && <i className="not-italic text-sm text-[#5b6b86]">pts</i>}
                                                         </div>
 
                                                         {canFill ? (
                                                             <button
                                                                 type="button"
                                                                 onClick={() => handleFill(m.value)}
-                                                                className="h-10 flex-none whitespace-nowrap rounded-sm border border-[#7a8aa3] bg-white px-2.5 text-[13px] font-medium text-[#0f172b] transition-colors hover:bg-[#f5f7ff]"
+                                                                className="h-9 flex-none whitespace-nowrap rounded-sm border border-[#7a8aa3] bg-white px-2.5 text-[13px] font-medium text-[#0f172b] transition-colors hover:bg-[#f5f7ff]"
                                                             >
                                                                 Fill
                                                             </button>
@@ -505,28 +531,31 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
                                                                 type="button"
                                                                 onClick={() => handleClear(m.value)}
                                                                 aria-label={`Clear ${m.label}`}
-                                                                className="grid h-10 w-10 flex-none place-items-center rounded-sm border border-[#7a8aa3] bg-white text-[#45556c] transition-colors hover:bg-[#f5f7ff] hover:text-[#0f172b]"
+                                                                className="grid h-9 w-9 flex-none place-items-center rounded-sm border border-[#7a8aa3] bg-white text-[#45556c] transition-colors hover:bg-[#f5f7ff] hover:text-[#0f172b]"
                                                             >
                                                                 <FiX size={16} />
                                                             </button>
                                                         ) : null}
                                                     </div>
+                                                    {/* Limit before typing, ₹ value while typing, red limit when over */}
+                                                    {isPoints && (
+                                                        <span id="points-hint" className={`text-right text-xs leading-4 tabular-nums ${pointsOver ? 'font-semibold text-[#d5000c]' : 'text-[#45556c]'}`}>
+                                                            {pointsTyped > 0 && !pointsOver
+                                                                ? `= ₹${cur.toLocaleString('en-IN')}`
+                                                                : `Max ${loyalty!.maxPoints} pts (₹${loyalty!.maxValue.toLocaleString('en-IN')})`}
+                                                        </span>
+                                                    )}
                                                 </div>
                                             );
                                         })}
                                     </div>
-                                    {amountOf(LOYALTY_METHOD) > 0 && loyalty && (
-                                        <p className="mt-2 text-xs text-[#5b6b86]">
-                                            {loyalty.balance} pts available · up to {loyalty.maxPoints} pts (₹{loyalty.maxValue.toLocaleString('en-IN')}) on this order. 1 pt = ₹{loyalty.pointValue.toLocaleString('en-IN')}; amounts round down to whole points.
-                                        </p>
-                                    )}
                                 </div>
                             );
                         })()}
                         {amountOf('PDC') > 0 && (
-                            <div className="grid gap-3 rounded-sm border border-[#dfe6fb] bg-[#f5f7ff] p-3">
+                            <div className="grid gap-2 rounded-sm border border-[#dfe6fb] bg-[#f5f7ff] p-2.5">
                                 <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#5b6b86]">Cheque details</div>
-                                <div className="grid grid-cols-2 gap-3">
+                                <div className="grid grid-cols-2 gap-2">
                                     <div>
                                         <label className={LABEL_CLS}>Cheque number</label>
                                         <input
@@ -553,7 +582,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
                         )}
                     </div>
 
-                    <div className="flex flex-none items-center justify-end gap-2 border-t border-[#dfe6fb] bg-white px-4 py-3">
+                    <div className="flex flex-none items-center justify-end gap-2 border-t border-[#dfe6fb] bg-white px-3 py-2.5">
                         <button
                             type="button"
                             onClick={onClose}

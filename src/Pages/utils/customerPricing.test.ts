@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { CustomerPricingRule } from '../../constants/models';
-import { getCustomerPriceSuggestion, getSupplierPriceSuggestion, resolveCustomerDiscount } from './customerPricing';
+import { getCustomerPriceSuggestion, getSupplierPriceSuggestion, pickRuleForLine, resolveCustomerDiscount, withoutCustomerPrice } from './customerPricing';
 
 const rule = (over: Partial<CustomerPricingRule> = {}): CustomerPricingRule => ({
     customerId: '9999999999',
@@ -102,5 +102,75 @@ describe('getCustomerPriceSuggestion', () => {
         expect(s!.net).toBeLessThanOrEqual(89.5);
         expect(getCustomerPriceSuggestion(
             { productId: 'p', mrp: 100, customPrice: 100, isCustomAmount: true }, rule())).toBeNull();
+    });
+});
+
+describe('pickRuleForLine (customer own pricing vs tier)', () => {
+    const gold = { isActive: true, defaultDiscountPct: 10, categoryDiscounts: { grocery: 15 }, itemOverrides: {} };
+
+    it("customer's own item rule beats the tier", () => {
+        const own = rule({ defaultDiscountPct: 0, categoryDiscounts: {} });
+        expect(pickRuleForLine(own, gold, { productId: 'y', itemGroupId: 'grocery' })).toEqual({ rule: own, fromTier: false });
+    });
+
+    it('tier fills in where the customer has no rule for the line', () => {
+        const own = rule({ defaultDiscountPct: 0, categoryDiscounts: {} });
+        expect(pickRuleForLine(own, gold, { productId: 'p', itemGroupId: 'grocery' })).toEqual({ rule: gold, fromTier: true });
+        expect(pickRuleForLine(null, gold, { productId: 'p' })).toEqual({ rule: gold, fromTier: true });
+    });
+
+    it("without a price check the customer's own rule wins where both match", () => {
+        const own = rule({ defaultDiscountPct: 5, categoryDiscounts: {}, itemOverrides: {} });
+        expect(pickRuleForLine(own, gold, { productId: 'p', itemGroupId: 'grocery' })?.fromTier).toBe(false);
+    });
+
+    describe('bigger discount wins (with a price check)', () => {
+        // Same pricing the bill uses, ignoring what is already applied
+        const netOf = (line: Parameters<typeof getCustomerPriceSuggestion>[0]) =>
+            (r: Parameters<typeof getCustomerPriceSuggestion>[1]) =>
+                getCustomerPriceSuggestion({ ...line, customPrice: undefined }, r, false)?.net ?? null;
+        const line = { productId: 'p', itemGroupId: 'grocery', mrp: 200, salesPrice: 200 };
+        const other = { productId: 'q', itemGroupId: 'snacks', mrp: 100, salesPrice: 100 };
+
+        it("tier's bigger % beats the customer's own smaller %", () => {
+            const own = rule({ defaultDiscountPct: 5, categoryDiscounts: {}, itemOverrides: {} });
+            expect(pickRuleForLine(own, gold, line, netOf(line))).toEqual({ rule: gold, fromTier: true });   // 15% vs 5%
+            expect(pickRuleForLine(own, gold, other, netOf(other))).toEqual({ rule: gold, fromTier: true }); // 10% vs 5%
+        });
+
+        it("customer's own bigger % beats the tier", () => {
+            const own = rule({ defaultDiscountPct: 12, categoryDiscounts: {}, itemOverrides: {} });
+            expect(pickRuleForLine(own, gold, other, netOf(other))?.fromTier).toBe(false); // 12% vs 10%
+            expect(pickRuleForLine(own, gold, line, netOf(line))?.fromTier).toBe(true);    // 12% vs Gold grocery 15%
+        });
+
+        it("a fixed item price is compared as a price (₹160 beats Gold's ₹170)", () => {
+            const own = rule({ defaultDiscountPct: 0, categoryDiscounts: {}, itemOverrides: { p: { name: 'P', type: 'netPrice', value: 160 } } });
+            expect(pickRuleForLine(own, gold, line, netOf(line))?.fromTier).toBe(false);
+            const dearer = rule({ defaultDiscountPct: 0, categoryDiscounts: {}, itemOverrides: { p: { name: 'P', type: 'netPrice', value: 180 } } });
+            expect(pickRuleForLine(dearer, gold, line, netOf(line))?.fromTier).toBe(true);
+        });
+
+        it("a tie keeps the customer's own rule, and an applied price doesn't change the pick", () => {
+            const own = rule({ defaultDiscountPct: 10, categoryDiscounts: {}, itemOverrides: {} });
+            expect(pickRuleForLine(own, gold, other, netOf(other))?.fromTier).toBe(false);
+            const applied = { ...line, customPrice: 170 };   // Gold's price already on the line
+            expect(pickRuleForLine(own, gold, applied, netOf(applied))?.fromTier).toBe(true);
+        });
+    });
+
+    it('a paused tier or no rules at all → nothing', () => {
+        expect(pickRuleForLine(null, { ...gold, isActive: false }, { productId: 'p' })).toBeNull();
+        expect(pickRuleForLine(null, null, { productId: 'p' })).toBeNull();
+    });
+
+    it('tier price uses the same maths as a customer rule', () => {
+        expect(getCustomerPriceSuggestion({ productId: 'p', itemGroupId: 'grocery', mrp: 200, salesPrice: 200, customPrice: 200 }, gold, false))
+            .toEqual({ net: 170, discount: 15, pct: 15, source: 'category' });
+    });
+
+    it('withoutCustomerPrice drops the tier tags', () => {
+        expect(withoutCustomerPrice({ id: '1', customerTierId: 'gold', customerTierName: 'Gold', customerPricingFor: 'x' }))
+            .toEqual({ id: '1' });
     });
 });

@@ -147,6 +147,7 @@ const Journal: React.FC = () => {
     selectedInvoice: paymentInvoice,
     openPaymentModal,
     handleSettlePayment,
+    paymentLoyalty,
   } = useInvoicePayment({ currentUser });
 
   const {
@@ -538,6 +539,7 @@ const Journal: React.FC = () => {
         onSubmit={handleSettlePayment}
         availableCredit={customerCredit}
         isDebitNote={paymentInvoice?.type === 'Debit'}
+        loyalty={paymentLoyalty}
       />
 
       {/* EDIT PDC CHEQUE DETAILS */}

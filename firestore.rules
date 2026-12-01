@@ -208,6 +208,13 @@ service cloud.firestore {
       match /customerPricing/{customerId} {
         allow read, write: if isCompanyMember(companyId);
       }
+      // Customer tiers (Gold / Silver …): shared discount rules, members only.
+      // Their WhatsApp OTP codes live in the top-level tierOtpSecrets collection, which
+      // has NO rule on purpose — only Cloud Functions (sendTierOtp / verifyTierOtp) touch it.
+      // Don't move it under companies/: the catch-all below would let members read it.
+      match /customerTiers/{tierId} {
+        allow read, write: if isCompanyMember(companyId);
+      }
       match /supplierPriceBook/{supplierId} {
         allow read, write: if isCompanyMember(companyId);
       }

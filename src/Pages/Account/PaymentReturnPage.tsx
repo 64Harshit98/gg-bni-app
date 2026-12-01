@@ -22,6 +22,14 @@ const PaymentReturnPage: React.FC = () => {
     const isCatalogueOnly = currentUser?.plan === PLANS.CATALOGUE_PRO || currentUser?.plan === PLANS.CALC_CATALOG;
     const dashboardRoute = isCatalogueOnly ? ROUTES.CHOME : ROUTES.HOME;
 
+    // paymentWebhook adds ?product= for WhatsApp plan payments.
+    const product = searchParams.get('product');
+    const next = product === 'whatsapp_official'
+        ? { success: ROUTES.WHATSAPP_OFFICIAL_SETUP, successLabel: 'Continue WhatsApp setup', back: ROUTES.WHATSAPP_CHOOSE, backLabel: 'Back to WhatsApp plans' }
+        : product === 'whatsapp'
+            ? { success: ROUTES.WHATSAPP_CHOOSE, successLabel: 'Go to WhatsApp', back: ROUTES.WHATSAPP_CHOOSE, backLabel: 'Back to WhatsApp plans' }
+            : { success: dashboardRoute, successLabel: 'Go to Dashboard', back: ROUTES.SUBSCRIPTION_PAGE, backLabel: 'Back to Subscription' };
+
     return (
         <div className="fixed inset-0 z-[100] h-screen w-screen overflow-hidden bg-canvas">
             <div aria-hidden="true" className={`pointer-events-none absolute inset-0 ${CANVAS_DOTS}`} />
@@ -63,10 +71,10 @@ const PaymentReturnPage: React.FC = () => {
                     )}
 
                     <button
-                        onClick={() => navigate(isSuccess ? dashboardRoute : ROUTES.SUBSCRIPTION_PAGE, { replace: true })}
+                        onClick={() => navigate(isSuccess ? next.success : next.back, { replace: true })}
                         className="mt-6 w-full rounded-sm bg-blue-600 py-2.5 font-semibold text-white transition-colors hover:bg-blue-700"
                     >
-                        {isSuccess ? 'Go to Dashboard' : 'Back to Subscription'}
+                        {isSuccess ? next.successLabel : next.backLabel}
                     </button>
                 </div>
             </div>

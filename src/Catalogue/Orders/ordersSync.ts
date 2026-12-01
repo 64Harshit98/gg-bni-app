@@ -181,6 +181,8 @@ export const mapOrderData = (id: string, data: RawOrder): Order => {
                     customerPricingName: i.customerPricingName,
                     customerDiscountPct: i.customerDiscountPct,
                     customerDiscountSource: i.customerDiscountSource,
+                    customerTierId: i.customerTierId,
+                    customerTierName: i.customerTierName,
                     customerPriceSkip: i.customerPriceSkip,
                     preCustomerPrice: i.preCustomerPrice,
                     preCustomerDiscount: i.preCustomerDiscount,

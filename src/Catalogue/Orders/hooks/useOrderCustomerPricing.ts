@@ -58,6 +58,7 @@ export const useOrderCustomerPricing = ({
         pricedFor: l => l.customerPricingFor,
         pricedName: l => l.customerPricingName,
         pricedPct: l => Number(l.customerDiscountPct || 0),
+        pricedTier: l => l.customerTierName,
         skip: l => l.customerPriceSkip,
         // Same shape the editor already gives the cart list (see mappedOrderItems).
         // Lines placed from the storefront save their category as `groupId`, lines added
@@ -85,6 +86,7 @@ export const useOrderCustomerPricing = ({
             customerDiscountSource: s.source,
             customerPricingFor: partyId,
             customerPricingName: partyName,
+            ...(s.tierId ? { customerTierId: s.tierId, customerTierName: s.tierName || '' } : {}),
         }, s.net, s.discount, 0),
         revert: (l, skip) => withPrice({
             ...(withoutCustomerPrice(l as any) as OrderItem),

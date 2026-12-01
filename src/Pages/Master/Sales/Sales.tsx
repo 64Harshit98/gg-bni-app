@@ -20,6 +20,8 @@ import BarcodeLinkModal from '../../../Components/BarcodeLinkModal';
 import { AddUserModal } from '../../../Components/AddUserModal';
 import { FiTrash2, FiX, FiEdit, FiCamera, FiDelete, FiSearch, FiMoreVertical, FiCalendar, FiCheck, FiChevronUp, FiChevronRight, FiMinus, FiPlus, FiSliders, FiUser, FiUserPlus, FiTag } from 'react-icons/fi';
 import CustomerPricingEditorModal from '../../../Components/CustomerPricingEditorModal';
+import TierOtpModal from '../../../Components/TierOtpModal';
+import { formatTierDate, hasOwnDiscount, TIER_OTP_ENABLED } from '../../../lib/customerTiers';
 import { GenericBillFooter } from '../../../Components/Footer';
 import { CartLinesCompact } from '../../../Components/CartLinesCompact';
 import { QuickItemSheet } from '../../../Components/QuickItemSheet';
@@ -30,8 +32,8 @@ import { buildUpiUri } from '../../../UseComponents/upiQr';
 import { FiSend, FiShare2 } from 'react-icons/fi';
 import CalcDisplay from '../../../Components/CalcDisplay';
 import { useWhatsappProvider } from '../../Additional/Whatsapp/useWhatsappProvider';
-import type { SalesItem } from './sales.types';
-import { useCustomerPricing } from './hooks/useCustomerPricing';
+import type { SalesItem, SaleTierVerification } from './sales.types';
+import { useCustomerPricing, type CustomerPriceOffer } from './hooks/useCustomerPricing';
 import { TierPickerModal } from '../../../Components/TierPickerModal';
 import { hasMultiplePricing } from '../../utils/pricingUtils';
 import type { Item, AddOnGroup } from '../../../constants/models';
@@ -158,6 +160,11 @@ const Sales: React.FC = () => {
     const [customerPhone, setCustomerPhone] = useState(prefillParty?.number ?? '');
     const [showCustomerModal, setShowCustomerModal] = useState(false);
     const [showPricingInfo, setShowPricingInfo] = useState(false); // customer's discount details popup
+    // Tier that asks for a WhatsApp OTP: this bill's verification (cleared with the customer / after save)
+    const [tierVerification, setTierVerification] = useState<SaleTierVerification | null>(null);
+    const [tierOtpSkippedFor, setTierOtpSkippedFor] = useState<string | null>(null);
+    const [showTierOtp, setShowTierOtp] = useState(false);
+    const resetTierOtp = () => { setTierVerification(null); setTierOtpSkippedFor(null); setShowTierOtp(false); };
     const [customerDraft, setCustomerDraft] = useState({ name: '', phone: '' });
     // Customer popup suggestions (same behaviour as PaymentDrawer)
     const [customerSuggestions, setCustomerSuggestions] = useState<CustomerSuggestion[]>([]);
@@ -197,6 +204,7 @@ const Sales: React.FC = () => {
         setCustomerPhone('');
         setCustomerDraft({ name: '', phone: '' });
         setPricingParty({ name: '', number: '' });
+        resetTierOtp();
     };
 
     // Desktop inline fields: save the customer when focus leaves both fields (or on Enter)
@@ -750,6 +758,7 @@ const Sales: React.FC = () => {
         setSavedBillData,
         showSuccessModal,
         loyaltyEnabled,
+        tierVerification,
     });
 
     // ── Customer-wise fixed pricing ──
@@ -767,9 +776,76 @@ const Sales: React.FC = () => {
         setItems,
         salesSettings,
         canOverride: hasPermission(Permissions.OverrideCustomerDiscount),
+        tierOtpRequired: TIER_OTP_ENABLED && !!salesSettings?.tierOtpRequired,
+        tierVerified: tierVerification,
     });
     const decorateLine = <T extends SalesItem>(line: T): T =>
         customerPricingEnabled ? { ...line, ...customerPricing.decorate(line) } : line;
+
+    /** "Has fixed prices", "Gold tier · till 31 May" or both; plus why a tier isn't applied. */
+    const customerPricingStatus = () => {
+        const tier = customerPricing.tier;
+        const tierLive = !!tier && tier.state === 'active' && !tier.paused;
+        const tierNeedsOtp = tierLive && tier!.otp === 'needed';
+        const tierApplies = tierLive && !tierNeedsOtp;
+        const own = !!customerPricing.rule && hasOwnDiscount(customerPricing.rule);
+        const parts = [
+            own ? 'Has fixed prices' : '',
+            tierApplies
+                ? `${tier!.name} tier${tier!.otp === 'verified' ? ' ✓' : ''}${tier!.until ? ` · till ${formatTierDate(tier!.until, true)}` : ''}`
+                : '',
+        ].filter(Boolean);
+        const tierNote = !tier || tierApplies ? null
+            : tier.state === 'expired'
+                ? `${tier.name} tier expired on ${formatTierDate(tier.until, true)} — not applied`
+                : tier.paused
+                    ? `${tier.name} tier is paused — not applied`
+                    : tierOtpSkippedFor === customerPricing.partyId
+                        ? `${tier.name} tier not applied — OTP skipped`
+                        : `${tier.name} tier needs a WhatsApp OTP`;
+        return { applies: own || tierApplies, text: parts.join(' · '), tierNote, tierNeedsOtp };
+    };
+
+    /** "Verify with OTP" message for the bar / payment drawer, until verified or skipped. */
+    const tierOtpOffer: CustomerPriceOffer | null = (() => {
+        const t = customerPricing.tier;
+        if (!customerPricingEnabled || customerPricing.loading || !t || t.otp !== 'needed' || t.state !== 'active' || t.paused) return null;
+        if (tierOtpSkippedFor === customerPricing.partyId) return null;
+        const who = (customerPricing.rule?.customerName || pricingParty.name).trim().split(/\s+/)[0] || 'This customer';
+        return {
+            tone: 'info',
+            text: `${who} is in the ${t.name} tier — verify with a WhatsApp OTP to apply tier prices.`,
+            actionLabel: 'Verify',
+            onAction: () => setShowTierOtp(true),
+        };
+    })();
+    const billOffer = tierOtpOffer ?? customerPricing.offer;
+
+    const renderTierOtpModal = () => {
+        const t = customerPricing.tier;
+        if (!showTierOtp || !t || t.otp !== 'needed') return null;
+        const partyId = customerPricing.partyId;
+        return (
+            <TierOtpModal
+                partyId={partyId}
+                customerLabel={customerPricing.rule?.customerName || pricingParty.name || pricingParty.number || 'The customer'}
+                phone={pricingParty.number}
+                tierName={t.name}
+                tierColor={t.color}
+                canOverride={hasPermission(Permissions.ManageCustomerPricing)}
+                onVerified={(method) => {
+                    setTierVerification({
+                        partyId, tierId: t.id, tierName: t.name, method,
+                        at: new Date().toISOString(), by: currentUser?.uid || '', byName: currentUser?.name || '',
+                    });
+                    setTierOtpSkippedFor(null);
+                    setShowTierOtp(false);
+                }}
+                onSkip={() => { setTierOtpSkippedFor(partyId); setShowTierOtp(false); }}
+                onClose={() => setShowTierOtp(false)}
+            />
+        );
+    };
 
     // Print / WhatsApp ticks from PaymentDrawer — fire once the bill is saved
     const postSaveOptionsRef = useRef<{ printBill?: boolean; sendWhatsApp?: boolean } | null>(null);
@@ -844,6 +920,7 @@ const Sales: React.FC = () => {
             setCustomerDraft({ name: '', phone: '' });
             setPricingParty({ name: '', number: '' });
             setShowPricingInfo(false);
+            resetTierOtp();
         }
     }, [savedBillData, isEditMode]);
     // ---------- Tutorial ----------
@@ -1294,13 +1371,14 @@ const Sales: React.FC = () => {
         const shownPhone = showSampleCustomer ? TUTORIAL_SAMPLE_CUSTOMER.phone : isEditMode ? (invoiceToEdit?.partyNumber || '') : customerPhone;
         const hasCustomer = !!(shownName || shownPhone);
         const hasRule = showSampleCustomer || !!customerPricing.rule;
-        const offer = showSampleCustomer ? null : customerPricing.offer;
+        const offer = showSampleCustomer ? null : billOffer;
+        const cps = showSampleCustomer ? { applies: true, text: 'Has fixed prices', tierNote: null, tierNeedsOtp: false } : customerPricingStatus();
         const status = !hasCustomer
             ? 'Add a customer to see their fixed prices'
             : !showSampleCustomer && customerPricing.loading
                 ? 'Checking customer prices…'
                 : hasRule
-                    ? 'Has fixed prices'
+                    ? (cps.text || 'Prices set, not applied now')
                     : 'No fixed prices for this customer';
         const offerCls = offer?.tone === 'warn'
             ? 'bg-[#fff3dd] text-[#bb4d00]'
@@ -1376,12 +1454,20 @@ const Sales: React.FC = () => {
                                 </div>
                                 {hasCustomer && hasRule ? (
                                     <button type="button" onClick={() => { if (!showSampleCustomer) setShowPricingInfo(true); }}
-                                        className="inline-flex items-center gap-1 p-0 border-0 bg-transparent text-xs font-medium text-[#008236] underline underline-offset-2 cursor-pointer">
+                                        className={`inline-flex items-center gap-1 p-0 border-0 bg-transparent text-xs font-medium underline underline-offset-2 cursor-pointer ${cps.applies ? 'text-[#008236]' : 'text-[#5b6b86]'}`}>
                                         <FiTag size={12} aria-hidden /> {status} · View / edit
                                     </button>
                                 ) : (
                                     <div className="text-xs truncate text-[#5b6b86]">{status}</div>
                                 )}
+                                {hasCustomer && !customerPricing.loading && cps.tierNote && (cps.tierNeedsOtp ? (
+                                    <button type="button" onClick={() => setShowTierOtp(true)}
+                                        className="block max-w-full p-0 border-0 bg-transparent text-left text-xs font-medium truncate text-[#bb4d00] underline underline-offset-2 cursor-pointer">
+                                        {cps.tierNote} · Verify
+                                    </button>
+                                ) : (
+                                    <div className="text-xs truncate text-[#bb4d00]">{cps.tierNote}</div>
+                                ))}
                             </div>
                             {!isEditMode && !showSampleCustomer && (
                                 <button type="button" onClick={openCustomerModal}
@@ -1447,10 +1533,11 @@ const Sales: React.FC = () => {
                 </button>
             );
         }
-        const hasRule = showSampleCustomer || !!customerPricing.rule;
-        const tone = hasRule ? 'border-[#b9e8c9] bg-[#e9faef] text-[#008236]' : 'border-[#c9d3ea] bg-white text-[#0f172b]';
+        const cps = showSampleCustomer ? { applies: true, text: 'Has fixed prices', tierNote: null, tierNeedsOtp: false } : customerPricingStatus();
+        const tone = cps.applies ? 'border-[#b9e8c9] bg-[#e9faef] text-[#008236]'
+            : cps.tierNote ? 'border-[#f5d5a0] bg-[#fff8eb] text-[#bb4d00]' : 'border-[#c9d3ea] bg-white text-[#0f172b]';
         const hint = !showSampleCustomer && customerPricing.loading ? 'Checking customer prices…'
-            : hasRule ? 'Has fixed prices' : 'No fixed prices for this customer';
+            : [cps.text, cps.tierNote].filter(Boolean).join(' · ') || 'No fixed prices for this customer';
         return (
             <span className={`inline-flex items-center h-8 max-w-[170px] sm:max-w-[240px] rounded-sm border ${tone}`} title={`${label}${shownName && shownPhone ? ` · ${shownPhone}` : ''} — ${hint}`}>
                 <button type="button" onClick={isEditMode ? undefined : openCustomerModal} disabled={isEditMode}
@@ -2464,7 +2551,7 @@ const Sales: React.FC = () => {
                     initialPartyNumber={isEditMode ? invoiceToEdit?.partyNumber : customerPhone}
                     onPartyChange={isEditMode ? undefined : handleDrawerPartyChange}
                     onPartyInput={isEditMode ? undefined : handleDrawerPartyInput}
-                    partyOffer={customerPricing.offer}
+                    partyOffer={billOffer}
                     initialPaymentMethods={isEditMode ? invoiceToEdit?.paymentMethods : undefined}
                     totalItemDiscount={totalDiscount} totalQuantity={totalQuantity}
                     totalMrp={totalMrp}
@@ -2514,10 +2601,12 @@ const Sales: React.FC = () => {
                             number: isEditMode ? (invoiceToEdit?.partyNumber || '') : customerPhone,
                         }}
                         rule={customerPricing.rule}
+                        canEditTier={hasPermission(Permissions.ManageCustomerPricing)}
                         onClose={() => setShowPricingInfo(false)}
                         onSaved={refreshCustomerPricing}
                     />
                 )}
+                {renderTierOtpModal()}
                 {renderSavedBillModals()}
             </div >
         );
@@ -2870,7 +2959,7 @@ ${colClass || ''}`}
                 initialPartyNumber={isEditMode ? invoiceToEdit?.partyNumber : customerPhone}
                 onPartyChange={isEditMode ? undefined : handleDrawerPartyChange}
                 onPartyInput={isEditMode ? undefined : handleDrawerPartyInput}
-                partyOffer={customerPricing.offer}
+                partyOffer={billOffer}
                 initialPaymentMethods={isEditMode ? invoiceToEdit?.paymentMethods : undefined}
                 totalItemDiscount={totalDiscount} totalQuantity={totalQuantity}
                 requireCustomerName={salesSettings?.requireCustomerName}
@@ -2917,10 +3006,12 @@ ${colClass || ''}`}
                         number: isEditMode ? (invoiceToEdit?.partyNumber || '') : customerPhone,
                     }}
                     rule={customerPricing.rule}
+                    canEditTier={hasPermission(Permissions.ManageCustomerPricing)}
                     onClose={() => setShowPricingInfo(false)}
                     onSaved={refreshCustomerPricing}
                 />
             )}
+            {renderTierOtpModal()}
             {renderSavedBillModals()}
         </div >
     );

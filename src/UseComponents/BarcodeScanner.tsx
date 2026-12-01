@@ -1,11 +1,11 @@
 // src/UseComponents/BarcodeScanner.tsx
 
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
     Html5Qrcode,
     Html5QrcodeScannerState,
     Html5QrcodeSupportedFormats,
-    type Html5QrcodeResult,
 } from 'html5-qrcode';
 
 /**
@@ -50,18 +50,28 @@ const FORMATS = [
 ];
 
 // Wait between decode attempts. The library adds this AFTER each decode
-// finishes, so 25 fps = 40ms idle instead of the previous 100ms.
+// finishes, so 25 fps = 40ms idle. On iOS the JS decoder itself is the slow
+// part, so a shorter idle gap means noticeably more attempts per second.
 const FPS = 25;
-// 1D codes must be read this many times (within CONFIRM_WINDOW_MS) before they
-// are accepted. Cuts misreads like an EAN-13 partially read as a UPC-E. QR has
-// strong error correction, so it is accepted on the first read.
-const CONFIRM_READS = 2;
-const CONFIRM_WINDOW_MS = 900;
+// Zoom the camera starts at on devices that decode in JS (iPhone: Safari and
+// Chrome on iOS have no native BarcodeDetector). The JS decoder only sees a
+// scan-box-sized canvas (~300 CSS px), so a barcode has to fill the box, and
+// at 1x modern iPhones can't focus that close. At 2x the phone stays far
+// enough back to focus while the barcode still fills the box.
+const JS_DECODER_START_ZOOM = 2;
+const hasNativeBarcodeDetector = () =>
+    typeof window !== 'undefined' && 'BarcodeDetector' in window;
+// Codes are accepted on the first read. ZXing / BarcodeDetector already verify
+// the EAN/UPC check digit, and requiring two identical reads made slow decoders
+// (iOS has no native BarcodeDetector) miss most scans.
 // Continuous mode: the same code is not added again until it has been out of
 // view for this long, and at least REPEAT_MIN_MS has passed. Prevents one
 // barcode held in front of the camera from being added on every frame.
 const REPEAT_GAP_MS = 1000;
 const REPEAT_MIN_MS = 1500;
+
+const zoomTarget = (range: { min: number; max: number }) =>
+    Math.min(range.max, Math.max(range.min, JS_DECODER_START_ZOOM));
 
 const safeStop = async (scanner: Html5Qrcode) => {
     try {
@@ -126,6 +136,8 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
     // the camera, which is slow and loses focus).
     const onScanRef = useRef(onScanSuccess);
     onScanRef.current = onScanSuccess;
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
     const continuousRef = useRef(continuous);
     continuousRef.current = continuous;
 
@@ -153,7 +165,6 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
         setZoomed(false);
 
         // Per-session decode state
-        let candidate: { code: string; reads: number; firstAt: number } | null = null;
         let lastAccepted: { code: string; acceptedAt: number; lastSeenAt: number } | null = null;
         let busy = false;
         let finished = false;
@@ -187,7 +198,7 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
             }
         };
 
-        const onDecoded = (decodedText: string, result: Html5QrcodeResult) => {
+        const onDecoded = (decodedText: string) => {
             if (cancelled || finished) return;
             const code = decodedText.trim();
             if (!code) return;
@@ -201,18 +212,6 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
                 if (!(outOfViewLongEnough && cooledDown)) return;
             }
             if (busy) return;
-
-            // Confirmation for 1D barcodes
-            const isQr = result?.result?.format?.format === Html5QrcodeSupportedFormats.QR_CODE;
-            if (!isQr) {
-                if (!candidate || candidate.code !== code || now - candidate.firstAt > CONFIRM_WINDOW_MS) {
-                    candidate = { code, reads: 1, firstAt: now };
-                } else {
-                    candidate.reads += 1;
-                }
-                if (candidate.reads < CONFIRM_READS) return;
-            }
-            candidate = null;
 
             if (!continuousRef.current) {
                 // Single-shot: hand the code over once; parent closes us.
@@ -228,11 +227,12 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
 
         const qrbox = qrboxWidth && qrboxHeight
             ? { width: qrboxWidth, height: qrboxHeight }
-            // Wide, short box: 1D barcodes are wide, and the library decodes a
-            // canvas the size of this box, so width = more pixels per bar.
+            // The library decodes a canvas the CSS size of this box: wide gives
+            // more pixels per bar; height is kept moderate because the JS
+            // decoder (iOS) binarises the whole box on every frame for QR.
             : (vw: number, vh: number) => {
-                const width = Math.max(120, Math.floor(Math.min(vw * 0.9, 520)));
-                const height = Math.max(80, Math.floor(Math.min(vh * 0.7, width * 0.6)));
+                const width = Math.max(120, Math.floor(Math.min(vw * 0.9, 420)));
+                const height = Math.max(120, Math.floor(Math.min(vh * 0.85, width * 0.65)));
                 return { width, height };
             };
 
@@ -244,23 +244,25 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
             disableFlip: true,
         };
 
+        // Reads torch/zoom support. On JS-decoder devices (iPhone) it also
+        // starts at 2x zoom, see JS_DECODER_START_ZOOM. Focus/resolution are
+        // left alone (changing them after start hurt focus on some phones).
         const afterStart = async (scanner: Html5Qrcode) => {
-            // Continuous autofocus where the browser exposes it (mostly Android Chrome).
-            try {
-                const caps = scanner.getRunningTrackCapabilities() as MediaTrackCapabilities & { focusMode?: string[] };
-                if (caps.focusMode?.includes('continuous')) {
-                    // focusMode isn't in TS's MediaTrackConstraintSet yet
-                    await scanner.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] });
-                }
-            } catch {
-                /* not supported */
-            }
             try {
                 const camCaps = scanner.getRunningTrackCameraCapabilities();
                 if (!cancelled) setTorchSupported(camCaps.torchFeature().isSupported());
                 const zoom = camCaps.zoomFeature();
                 if (!cancelled && zoom.isSupported() && zoom.max() > zoom.min()) {
-                    setZoomRange({ min: zoom.min(), max: zoom.max() });
+                    const range = { min: zoom.min(), max: zoom.max() };
+                    setZoomRange(range);
+                    if (!hasNativeBarcodeDetector()) {
+                        try {
+                            await zoom.apply(zoomTarget(range));
+                            if (!cancelled) setZoomed(true);
+                        } catch (err) {
+                            console.error('Auto zoom failed:', err);
+                        }
+                    }
                 }
             } catch {
                 /* not supported */
@@ -278,21 +280,10 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
             });
             scannerRef.current = scanner;
             try {
-                await scanner.start(
-                    { facingMode: 'environment' },
-                    {
-                        ...scanConfig,
-                        // Ask for a sharp HD stream from the rear camera. `ideal`
-                        // never fails; devices without it give what they have.
-                        videoConstraints: {
-                            facingMode: { ideal: 'environment' },
-                            width: { ideal: 1920 },
-                            height: { ideal: 1080 },
-                        },
-                    },
-                    onDecoded,
-                    undefined
-                );
+                // Default stream (no forced HD): the decoder only sees the
+                // scan-box canvas, so HD added per-frame cost without adding
+                // detail, and made the portrait preview too tall for the screen.
+                await scanner.start({ facingMode: 'environment' }, scanConfig, onDecoded, undefined);
             } catch (err) {
                 console.error('Rear camera start failed, trying any camera:', err);
                 if (cancelled) return;
@@ -319,6 +310,16 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
         };
     }, [isOpen, containerId, qrboxWidth, qrboxHeight, flashFor]);
 
+    // Escape closes the scanner (desktop / hardware keyboards).
+    useEffect(() => {
+        if (!isOpen) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') onCloseRef.current();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [isOpen]);
+
     const toggleTorch = async () => {
         const scanner = scannerRef.current;
         if (!scanner) return;
@@ -335,7 +336,7 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
         if (!scanner || !zoomRange) return;
         try {
             // 2x lets the phone stay far enough away to focus on small printed labels.
-            const target = zoomed ? zoomRange.min : Math.min(zoomRange.max, Math.max(zoomRange.min, 2));
+            const target = zoomed ? zoomRange.min : zoomTarget(zoomRange);
             await scanner.getRunningTrackCameraCapabilities().zoomFeature().apply(target);
             setZoomed(v => !v);
         } catch (err) {
@@ -349,17 +350,26 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
 
     const flashRing = flash === 'ok' ? 'ring-4 ring-green-400' : flash === 'bad' ? 'ring-4 ring-red-500' : 'ring-0';
 
-    return (
-        <div className="fixed inset-0 bg-black z-50 flex flex-col items-center p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <div className="w-full max-w-md flex items-center justify-between text-white mb-3">
-                <p className="text-sm font-semibold">
+    // Portal to <body> with a z-index above the app shell: the mobile header and
+    // bottom nav in MainLayout are z-[150], and they were covering the top bar
+    // and the Close/Done button of the scanner (which was only z-50), leaving
+    // no way to close the camera.
+    return createPortal(
+        <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Barcode scanner"
+            className="fixed inset-0 bg-black z-[1000] flex flex-col items-center px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+        >
+            <div className="w-full max-w-md flex items-center justify-between gap-2 text-white mb-3 shrink-0">
+                <p className="text-sm font-semibold truncate">
                     {continuous
                         ? totalScanned > 0
                             ? `${totalScanned} item${totalScanned === 1 ? '' : 's'} scanned`
                             : 'Scan items one after another'
                         : 'Point the camera at a barcode'}
                 </p>
-                <div className="flex gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                     {zoomRange && (
                         <button
                             type="button"
@@ -382,40 +392,53 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
                             Light
                         </button>
                     )}
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="w-9 h-9 flex items-center justify-center rounded-full bg-white/15 text-white text-xl leading-none hover:bg-white/25"
+                        aria-label="Close scanner"
+                    >
+                        ✕
+                    </button>
                 </div>
             </div>
 
-            {errorMessage && (
-                <p className="w-full max-w-md text-center text-red-200 bg-red-900/60 p-2 rounded mb-3 text-sm">{errorMessage}</p>
-            )}
+            {/* Middle scrolls if the camera + list don't fit, so the bottom
+                button is never pushed off-screen. */}
+            <div className="w-full max-w-md flex-1 min-h-0 overflow-y-auto flex flex-col">
+                {errorMessage && (
+                    <p className="w-full text-center text-red-200 bg-red-900/60 p-2 rounded-sm mb-3 text-sm">{errorMessage}</p>
+                )}
 
-            <div
-                id={containerId}
-                className={`w-full max-w-md bg-gray-900 rounded-lg overflow-hidden transition-shadow ${flashRing}`}
-            ></div>
+                <div
+                    id={containerId}
+                    className={`w-full shrink-0 bg-gray-900 rounded-sm overflow-hidden transition-shadow ${flashRing}`}
+                ></div>
 
-            {continuous && log.length > 0 && (
-                <ul className="w-full max-w-md mt-3 flex-1 min-h-0 overflow-y-auto space-y-1.5" aria-live="polite">
-                    {log.map(entry => (
-                        <li
-                            key={`${entry.ok ? 'ok' : 'bad'}-${entry.code}`}
-                            className={`flex items-center justify-between rounded-md px-3 py-2 text-sm ${entry.ok ? 'bg-white/10 text-white' : 'bg-red-900/50 text-red-100'}`}
-                        >
-                            <span className="truncate mr-2">{entry.text}</span>
-                            {entry.ok && <span className="shrink-0 font-bold">×{entry.count}</span>}
-                        </li>
-                    ))}
-                </ul>
-            )}
+                {continuous && log.length > 0 && (
+                    <ul className="w-full mt-3 space-y-1.5" aria-live="polite">
+                        {log.map(entry => (
+                            <li
+                                key={`${entry.ok ? 'ok' : 'bad'}-${entry.code}`}
+                                className={`flex items-center justify-between rounded-sm px-3 py-2 text-sm ${entry.ok ? 'bg-white/10 text-white' : 'bg-red-900/50 text-red-100'}`}
+                            >
+                                <span className="truncate mr-2">{entry.text}</span>
+                                {entry.ok && <span className="shrink-0 font-bold">×{entry.count}</span>}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
 
             <button
                 type="button"
                 onClick={onClose}
-                className={`mt-4 font-bold py-3 px-6 rounded-lg shadow-lg transition w-full max-w-md ${continuous && totalScanned > 0 ? 'bg-green-500 text-white hover:bg-green-600' : 'bg-white text-gray-800 hover:bg-gray-200'}`}
+                className={`mt-3 shrink-0 font-bold py-3 px-6 rounded-sm shadow-lg transition w-full max-w-md ${continuous && totalScanned > 0 ? 'bg-green-500 text-white hover:bg-green-600' : 'bg-white text-gray-800 hover:bg-gray-200'}`}
             >
                 {continuous ? (totalScanned > 0 ? `Done (${totalScanned})` : 'Close') : 'Close Scanner'}
             </button>
-        </div>
+        </div>,
+        document.body
     );
 };
 

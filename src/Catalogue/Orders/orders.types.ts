@@ -35,6 +35,8 @@ export interface OrderItem {
     customerPricingName?: string;
     customerDiscountPct?: number;
     customerDiscountSource?: string;
+    customerTierId?: string;         // set when the price came from the customer's tier
+    customerTierName?: string;
     customerPriceSkip?: string;
     preCustomerPrice?: number;
     preCustomerDiscount?: number;

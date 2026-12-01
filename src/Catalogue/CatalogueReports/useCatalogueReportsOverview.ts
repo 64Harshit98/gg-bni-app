@@ -45,7 +45,7 @@ export function useCatalogueReportsOverview() {
   const posExpenses = useCachedRange(loadPosExpensesForRange, companyId, last30, authLoading);
   const openingBalances = useCachedRange(loadOpeningBalancesForRange, companyId, last30, authLoading);
 
-  console.log('hub sales', sales.records);
+ 
   const stats = useMemo(() => {
     const inLast30 = (t: number) => t >= last30.start && t <= last30.end;
     const salesList = sales.records.filter((s) => inLast30(s.createdAt));

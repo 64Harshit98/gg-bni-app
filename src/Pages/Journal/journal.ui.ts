@@ -3,6 +3,19 @@ import type { Invoice } from './journal.types';
 // ─── UI helpers (display only), shared by the bill list and the bill detail ──
 export const fmt = (n: number) =>
   Number(n).toLocaleString('en-IN', { style: 'currency', currency: 'INR' });
+
+// Sirf totals ke liye: poora rupaya ho to .00 hatao (₹1,000), paise ho to dono digit rakho (₹112.50)
+export const fmtTotal = (n: number) => {
+  const num = Number(n) || 0;
+  const isWhole = Math.round(num * 100) % 100 === 0;
+  return num.toLocaleString('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: isWhole ? 0 : 2,
+    maximumFractionDigits: isWhole ? 0 : 2,
+  });
+};
+
 export const fmt0 = (n: number) =>
   Number(n).toLocaleString('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 });
 
@@ -14,7 +27,7 @@ export const fmtCompact = (n: number) => {
   const trim = (v: number) => v.toFixed(2).replace(/\.?0+$/, '');
   if (abs >= 1e7) return `${sign}₹${trim(abs / 1e7)} Cr`;
   if (abs >= 1e5) return `${sign}₹${trim(abs / 1e5)} L`;
-  return fmt(num);
+      return fmt(num);
 };
 
 export const getActiveModes = (invoice: Invoice) =>

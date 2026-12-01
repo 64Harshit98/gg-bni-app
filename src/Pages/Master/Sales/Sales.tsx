@@ -27,7 +27,7 @@ import { looksLikeBarcode, normalizeItemName, type QuickItemDetails } from '../.
 import { IconScanCircle, IconPrint } from '../../../constants/Icons';
 import QRCode from 'react-qr-code';
 import { buildUpiUri } from '../../../UseComponents/upiQr';
-import { FiSend } from 'react-icons/fi';
+import { FiSend, FiShare2 } from 'react-icons/fi';
 import CalcDisplay from '../../../Components/CalcDisplay';
 import { useWhatsappProvider } from '../../Additional/Whatsapp/useWhatsappProvider';
 import type { SalesItem } from './sales.types';
@@ -615,7 +615,7 @@ const Sales: React.FC = () => {
         sortOrder !== SORT_OPTIONS[0].value;
     const showTaxRow = (activeTaxMode !== 'exempt');
 
-        const [isMoreOpen, setIsMoreOpen] = useState(false);
+    const [isMoreOpen, setIsMoreOpen] = useState(false);
     const [isFilterOpen, setIsFilterOpen] = useState(false);
     const [isFooterExpanded, setIsFooterExpanded] = useState(false);
     const [isBillOpen, setIsBillOpen] = useState(false); // phone/tablet bill sheet (card view)
@@ -665,6 +665,7 @@ const Sales: React.FC = () => {
         savedBillData, setSavedBillData,
         sendingPdf,
         printingPdf,
+        sharingPdf,
         showPrintSubMenu, setShowPrintSubMenu,
         enableTriplicate,
         upiPayee,
@@ -672,6 +673,7 @@ const Sales: React.FC = () => {
         handleSendWhatsapp,
         handleSendWhatsappSnapto,
         handlePrintAction,
+        handleSharePdf,
         showSuccessModal,
         handleCloseQrModal,
     } = useSalesCommunication({
@@ -1051,7 +1053,7 @@ const Sales: React.FC = () => {
                         ))}
                     </div>
                 )}
-                           </div>
+            </div>
         </div>
     );
 
@@ -1549,7 +1551,7 @@ const Sales: React.FC = () => {
                         </div>
                     </div>
 
-                                        {items.length > 0 && (
+                    {items.length > 0 && (
                         <button
                             type="button"
                             onClick={() => { setIsMoreOpen(false); handleClearCart(); }}
@@ -1801,7 +1803,7 @@ const Sales: React.FC = () => {
 
     const renderSavedBillModals = () => (
         <>
-                        {savedBillData && (
+            {savedBillData && (
                 <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-[#020618]/60 backdrop-blur-sm p-4">
                     <div className={`bg-white border border-[#dfe6fb] rounded-sm ${SHADOW_FLOAT} w-full max-w-sm max-h-[92dvh] overflow-y-auto flex flex-col animate-in fade-in zoom-in duration-300`}>
                         {/* Header: status + invoice number */}
@@ -1873,13 +1875,20 @@ const Sales: React.FC = () => {
                                 </p>
                             )}
 
-                            <div className="grid grid-cols-2 gap-2.5">
+                            <div className="grid grid-cols-3 gap-2.5">
                                 <button
                                     onClick={() => setShowPrintSubMenu(true)}
                                     disabled={printingPdf}
                                     className="h-11 rounded-sm bg-white border border-[#7a8aa3] text-[#0f172b] font-medium hover:bg-[#f5f7ff] transition-colors flex items-center justify-center gap-2 disabled:opacity-[.45]"
                                 >
                                     {printingPdf ? <Spinner /> : <><IconPrint /> Print</>}
+                                </button>
+                                <button
+                                    onClick={() => handleSharePdf(savedBillData.invoiceData)}
+                                    disabled={sharingPdf}
+                                    className="h-11 rounded-sm bg-white border border-[#7a8aa3] text-[#0f172b] font-medium hover:bg-[#f5f7ff] transition-colors flex items-center justify-center gap-2 disabled:opacity-[.45]"
+                                >
+                                    {sharingPdf ? <Spinner /> : <><FiShare2 /> Share</>}
                                 </button>
                                 <button
                                     onClick={handleCloseQrModal}

@@ -216,7 +216,6 @@ const PurchaseSettingsPage: React.FC = () => {
                 if (docSnap.exists()) {
                     mergedSettings = { ...mergedSettings, ...docSnap.data() };
                 } else {
-                    console.log(`No purchase settings found. Creating defaults...`);
                     await setDoc(settingsDocRef, defaultSettings);
                 }
 

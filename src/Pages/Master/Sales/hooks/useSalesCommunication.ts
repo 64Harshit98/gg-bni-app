@@ -49,6 +49,7 @@ export const useSalesCommunication = ({
     const [savedBillData, setSavedBillData] = useState<{ id: string, number: string, invoiceData?: any } | null>(null);
     const [sendingPdf, setSendingPdf] = useState(false);
     const [printingPdf, setPrintingPdf] = useState(false);
+    const [sharingPdf, setSharingPdf] = useState(false);
     const [showPrintSubMenu, setShowPrintSubMenu] = useState(false);
     const [enableTriplicate, setEnableTriplicate] = useState(false);
     const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -345,6 +346,47 @@ export const useSalesCommunication = ({
             setPrintingPdf(false);
         }
     };
+
+    // Opens the OS share sheet with the bill PDF attached (same as Journal's handleSharePdf).
+    const handleSharePdf = async (invoice: any) => {
+        if (!currentUser?.companyId) return;
+        setSharingPdf(true);
+        try {
+            const dataForPdf = await preparePdfData(invoice);
+            if (!dataForPdf) throw new Error('Could not prepare PDF data');
+
+            const pdfBlob = await generatePdfBlob(dataForPdf);
+            const safeNum = String(invoice.invoiceNumber).replace(/[\/\\?%*:|"<>]/g, '-');
+            const file = new File([pdfBlob], `${safeNum}.pdf`, { type: 'application/pdf' });
+
+            if (!navigator.canShare || !navigator.canShare({ files: [file] })) {
+                setModal({ message: 'Sharing PDF files is not supported on this device.', type: State.ERROR });
+                return;
+            }
+
+            const amountText = Number(invoice.amount || 0).toLocaleString('en-IN', { style: 'currency', currency: 'INR' });
+            const dueAmt = Number(invoice.dueAmount || 0);
+            const dueText = dueAmt > 0
+                ? `\nBalance due: ${dueAmt.toLocaleString('en-IN', { style: 'currency', currency: 'INR' })}`
+                : '';
+            const from = dataForPdf.companyName ? ` from ${dataForPdf.companyName}` : '';
+
+            await navigator.share({
+                files: [file],
+                title: `Bill ${invoice.invoiceNumber}`,
+                text: `Hello ${invoice.partyName || 'Customer'},\n\nHere is your invoice #${invoice.invoiceNumber}${from}.\nAmount: ${amountText}${dueText}\n\nThank you!`,
+            });
+        } catch (err: any) {
+            // User closed the share sheet: not an error
+            if (err?.name !== 'AbortError') {
+                console.error('Share PDF Error:', err);
+                setModal({ message: 'Failed to share bill PDF.', type: State.ERROR });
+            }
+        } finally {
+            setSharingPdf(false);
+        }
+    };
+
     const showSuccessModal = (message: string, navigateTo?: string) => {
         sessionStorage.removeItem('sales_cart_draft');
         sessionStorage.removeItem('sales_tax_mode_draft');
@@ -359,6 +401,7 @@ export const useSalesCommunication = ({
         savedBillData, setSavedBillData,
         sendingPdf, setSendingPdf,
         printingPdf, setPrintingPdf,
+        sharingPdf,
         showPrintSubMenu, setShowPrintSubMenu,
         enableTriplicate,
         upiPayee,
@@ -367,6 +410,7 @@ export const useSalesCommunication = ({
         handleSendWhatsapp,
         handleSendWhatsappSnapto,
         handlePrintAction,
+        handleSharePdf,
         showSuccessModal,
         handleCloseQrModal,
     };

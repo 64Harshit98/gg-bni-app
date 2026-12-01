@@ -477,6 +477,8 @@ const BillSettings: React.FC = () => {
 
             setSettings(prev => ({ ...prev, signatureBase64: currentSignature }));
             setSavedSettings({ ...settings, signatureBase64: currentSignature }); // UI only
+            // Saved signature ab <img> se dikhta hai — canvas clear karo warna double dikhega
+            sigPadRef.current?.clear(); // UI only
             setSigDirty(false); // UI only
             setModal({ message: 'Bill settings saved successfully!', type: State.SUCCESS });
         } catch (error) {

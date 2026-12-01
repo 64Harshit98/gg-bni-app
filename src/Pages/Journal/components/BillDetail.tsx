@@ -12,9 +12,10 @@ import {
   BADGE,
   BTN_PRIMARY,
   BTN_SECONDARY,
-  fmt,
+    fmt,
   fmt0,
   fmtCompact,
+  fmtTotal,
   fmtReturnDate,
   getActiveModes,
   modeBadgeClass,
@@ -36,7 +37,8 @@ const NUMBER_INDENT = 'xl:pl-[22px]';
 interface BillDetailProps {
   invoice: Invoice;
   showBilledBy: boolean;
-  pdfGenerating: string | null;
+    pdfGenerating: string | null;
+  sharingPdfId: string | null;
   sendingPdf: boolean;
   onClose?: () => void;
   onSettle: (invoice: Invoice) => void;
@@ -60,9 +62,10 @@ interface BillDetailProps {
 // Full bill (desktop side pane and mobile sheet): header and actions stay pinned,
 // the items and the breakdown scroll between them.
 export const BillDetail: React.FC<BillDetailProps> = ({
-  invoice,
+    invoice,
   showBilledBy,
   pdfGenerating,
+  sharingPdfId,
   sendingPdf,
   onClose,
   onSettle,
@@ -170,7 +173,7 @@ export const BillDetail: React.FC<BillDetailProps> = ({
         <div className="flex items-start gap-1 shrink-0 xl:hidden">
           <div className="text-right">
             <p className="text-xs text-[#45556c]">Total</p>
-            <p className="text-lg leading-[26px] font-semibold text-[#0f172b] tabular-nums" title={fmt(invoice.amount)}>{fmtCompact(invoice.amount)}</p>
+            <p className="text-lg leading-[26px] font-semibold text-[#0f172b] tabular-nums" title={fmt(invoice.amount)}>{fmtTotal(invoice.amount)}</p>
           </div>
           {onClose && (
             <button
@@ -224,10 +227,10 @@ export const BillDetail: React.FC<BillDetailProps> = ({
     <div className={`flex flex-col gap-3 ${GUTTER} pb-5 pt-3 xl:flex-row xl:flex-wrap xl:items-center xl:gap-x-4 xl:pb-3.5 xl:pt-3.5`}>
       <div className="hidden min-w-[120px] xl:flex xl:flex-1 xl:flex-col">
         <span className="text-xs text-[#45556c]">Total · {lineCount} {lineCount === 1 ? 'item' : 'items'}</span>
-        <b className="text-[22px] leading-7 font-semibold text-[#0f172b] tabular-nums" title={fmt(invoice.amount)}>{fmtCompact(invoice.amount)}</b>
+        <b className="text-[22px] leading-7 font-semibold text-[#0f172b] tabular-nums" title={fmt(invoice.amount)}>{fmtTotal(invoice.amount)}</b>
         {invoice.status === 'Unpaid' && dueAmount > 0 ? (
           <span className="text-xs font-medium text-[#bb4d00] tabular-nums">
-            {isSale ? 'They owe you' : 'You owe'} {fmtCompact(dueAmount)}
+            {isSale ? 'They owe you' : 'You owe'} {fmtTotal(dueAmount)}
           </span>
         ) : paidVia ? (
           <span className="text-xs font-medium text-[#008236]">Paid via {paidVia}</span>
@@ -277,12 +280,12 @@ export const BillDetail: React.FC<BillDetailProps> = ({
         )}
 
         {onShare && typeof navigator !== 'undefined' && 'share' in navigator && (
-          <button
+                    <button
             onClick={(e) => { e.stopPropagation(); onShare(invoice); }}
-            disabled={pdfGenerating === invoice.id}
+            disabled={sharingPdfId === invoice.id}
             className={`${BTN_SECONDARY} xl:px-3`}
           >
-            {pdfGenerating === invoice.id ? <Spinner /> : 'Share'}
+            {sharingPdfId === invoice.id ? <Spinner /> : 'Share'}
           </button>
         )}
 
@@ -534,12 +537,12 @@ export const BillDetail: React.FC<BillDetailProps> = ({
         ) : null}
 
         <dt className="pt-2 mt-1 border-t border-[#dfe6fb] text-base font-semibold text-[#0f172b]">Total</dt>
-        <dd className="pt-2 mt-1 border-t border-[#dfe6fb] text-right text-base font-semibold text-[#0f172b] tabular-nums" title={fmt(invoice.amount)}>{fmtCompact(invoice.amount)}</dd>
+        <dd className="pt-2 mt-1 border-t border-[#dfe6fb] text-right text-base font-semibold text-[#0f172b] tabular-nums" title={fmt(invoice.amount)}>{fmtTotal(invoice.amount)}</dd>
 
         {activeModes.map(([key, val]) => (
           <React.Fragment key={key}>
             <dt className="text-[#45556c]">Paid via {key === 'upi' ? 'UPI' : key.charAt(0).toUpperCase() + key.slice(1)}</dt>
-            <dd className="text-right tabular-nums font-medium text-[#008236]" title={fmt(Number(val))}>{fmtCompact(Number(val))}</dd>
+            <dd className="text-right tabular-nums font-medium text-[#008236]" title={fmt(Number(val))}>{fmtTotal(Number(val))}</dd>
 
             {key.toLowerCase() === 'pdc' && onEditPdc && pdcEntries.map(({ payment, paymentIndex }) => (
               <div key={`pdc-${paymentIndex}`} className="col-span-2 flex items-center justify-between gap-2 text-xs text-[#5b6b86]">
@@ -565,7 +568,7 @@ export const BillDetail: React.FC<BillDetailProps> = ({
         {invoice.status === 'Unpaid' && dueAmount > 0 && (
           <>
             <dt className="font-medium text-[#bb4d00]">{isSale ? 'They owe you' : 'You owe'}</dt>
-            <dd className="text-right tabular-nums font-semibold text-[#bb4d00]" title={fmt(dueAmount)}>{fmtCompact(dueAmount)}</dd>
+            <dd className="text-right tabular-nums font-semibold text-[#bb4d00]" title={fmt(dueAmount)}>{fmtTotal(dueAmount)}</dd>
           </>
         )}
       </dl>

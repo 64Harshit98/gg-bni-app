@@ -26,7 +26,7 @@ import { BillDetail, JournalListFilters, InvoiceActionSheet, PrintSubMenuModal, 
 import { JournalTabs } from '../Journal/Journaltabs';
 import { formatClockTime, formatDayLabel } from '../../lib/format';
 import { useCollapsingPageHeader } from '../../lib/useCollapsingPageHeader';
-import { BADGE, BTN_PRIMARY, BTN_SECONDARY, FIELD_INPUT, FIELD_LABEL, fmt, getActiveModes, modeBadgeClass, modeLabel, returnModeClass } from './journal.ui';
+import { BADGE, BTN_PRIMARY, BTN_SECONDARY, FIELD_INPUT, FIELD_LABEL, fmtTotal, getActiveModes, modeBadgeClass, modeLabel, returnModeClass } from './journal.ui';
 import { useWhatsappProvider } from '../Additional/Whatsapp/useWhatsappProvider';
 import { useCatalogueData } from '../../context/CatalogueDataContext';
 import { printItemLabels } from '../../lib/printLabels';
@@ -315,8 +315,9 @@ const Journal: React.FC = () => {
     fetchPlan();
   }, [currentUser?.companyId]);
 
-  const {
+    const {
     pdfGenerating,
+    sharingPdfId,
     invoiceToPrint, setInvoiceToPrint,
     showQrModal, setShowQrModal,
     sendingPdf,
@@ -435,7 +436,8 @@ const Journal: React.FC = () => {
       key={invoice.id}
       invoice={invoice}
       showBilledBy={!!salesSettings?.enableSalesmanSelection}
-      pdfGenerating={pdfGenerating}
+            pdfGenerating={pdfGenerating}
+      sharingPdfId={sharingPdfId}
       sendingPdf={sendingPdf}
       onClose={onClose}
       onSettle={openPaymentModal}
@@ -502,7 +504,7 @@ const Journal: React.FC = () => {
                 )}
               </div>
               <div className={`text-right text-[15px] font-semibold tabular-nums ${hasDue ? 'text-[#bb4d00]' : 'text-[#0f172b]'}`}>
-                {fmt(hasDue ? (invoice.dueAmount as number) : invoice.amount)}
+                {fmtTotal(hasDue ? (invoice.dueAmount as number) : invoice.amount)}
               </div>
               <div className="text-[13px] text-[#45556c] truncate">
                 {invoice.partyName || 'Walk-in customer'}

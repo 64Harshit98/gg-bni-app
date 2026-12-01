@@ -251,9 +251,10 @@ const OrdersPage: React.FC = () => {
         setModal,
     });
 
-    const {
+        const {
         selectedOrderForAction, setSelectedOrderForAction,
         pdfLoadingOrderId, setPdfLoadingOrderId,
+        sharingOrderId,
         showQrModal, setShowQrModal,
         sendingPdf,
         showPrintSubMenu, setShowPrintSubMenu,
@@ -365,10 +366,11 @@ const OrdersPage: React.FC = () => {
         setItemGroupMap(groupMap);
     }, [catalogueItemGroups]);
 
-    const cardProps = {
+        const cardProps = {
         openEditor,
         setSelectedOrderForAction,
         pdfLoadingOrderId,
+        sharingOrderId,
         handleSharePdf,
         handleSendReminder,
         handleSendReminderSnapto,
@@ -509,8 +511,9 @@ const OrdersPage: React.FC = () => {
                                         expandedorderId={expandedorderId}
                                         handleOrderClick={handleOrderClick}
                                         openEditor={openEditor}
-                                        setSelectedOrderForAction={setSelectedOrderForAction}
+                                                                                setSelectedOrderForAction={setSelectedOrderForAction}
                                         pdfLoadingOrderId={pdfLoadingOrderId}
+                                        sharingOrderId={sharingOrderId}
                                         handleSharePdf={handleSharePdf}
                                         handleSendReminder={handleSendReminder}
                                         handleSendReminderSnapto={handleSendReminderSnapto}

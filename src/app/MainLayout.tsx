@@ -25,6 +25,15 @@ import { Header } from '../Components/layout/Header';
 import { CommandPalette, LAYOUT_ACTION_EVENT, type LayoutAction } from '../Components/layout/CommandPalette';
 import { SubscriptionBanner, useSubscriptionBanner } from '../Components/layout/SubscriptionBanner';
 import { InstallAppPrompt } from '../Components/InstallAppPrompt';
+import { useKeyboardShortcuts } from '../Pages/Master/Purchase/hooks/useKeyboardShortcuts';
+
+// Page shortcuts: G + key = go to page, A + key = add something.
+// Keys are matched by sidebar label; fix the labels here if bottomRoutes uses different names.
+const NAV_KEYS: Record<string, string> = {
+  Transactions: 'g t',
+  Home: 'g h',
+  Account: 'g a',
+};
 
 const MainLayout = () => {
   const location = useLocation();
@@ -48,7 +57,7 @@ const MainLayout = () => {
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
-   useEffect(() => {
+  useEffect(() => {
     const onAction = (e: Event) => {
       const action = (e as CustomEvent<LayoutAction>).detail;
       if (action === 'add-user') setIsAddUserModalOpen(true);
@@ -181,45 +190,45 @@ const MainLayout = () => {
 
   const isActive = (path: string) => location.pathname === path;
 
-  const fabActionClass = 'w-full mb-2 rounded-sm bg-white shadow-sm';
-  const fabIconBadgeClass = 'w-10 h-10 rounded-sm bg-[#e6eeff] text-[#155dfc] flex items-center justify-center';
-  const fabLabelClass = 'text-[11px] font-medium text-gray-700';
+  const fabActionClass = 'w-full mb-2 rounded-md bg-white shadow-sm';
+  const fabIconBadgeClass = 'w-10 h-10 min-[400px]:w-12 min-[400px]:h-12 rounded-md bg-[#e6eeff] text-[#155dfc] flex items-center justify-center';
+  const fabLabelClass = 'text-xs min-[400px]:text-sm font-medium text-gray-700';
 
   const MobileActionButtons = () => (
     <>
       <ShowWrapper requiredPermission={Permissions.CreateSales}>
         <Button variant="outline" className={fabActionClass} onClick={() => navigate(ROUTES.SALES)}>
-          <span className={fabIconBadgeClass}><Receipt size={18} /></span>
+          <span className={fabIconBadgeClass}><Receipt size={24} /></span>
           <span className={fabLabelClass}>Sales</span>
         </Button>
       </ShowWrapper>
       <ShowWrapper requiredPermission={Permissions.CreatePurchase}>
         <Button variant="outline" className={fabActionClass} onClick={() => navigate(ROUTES.PURCHASE)}>
-          <span className={fabIconBadgeClass}><ShoppingCart size={18} /></span>
+          <span className={fabIconBadgeClass}><ShoppingCart size={24} /></span>
           <span className={fabLabelClass}>Purchase</span>
         </Button>
       </ShowWrapper>
       <ShowWrapper requiredPermission={Permissions.ManageItems}>
         <Button variant="outline" className={fabActionClass} onClick={() => navigate(ROUTES.ITEM_ADD)}>
-          <span className={fabIconBadgeClass}><Package size={18} /></span>
+          <span className={fabIconBadgeClass}><Package size={24} /></span>
           <span className={fabLabelClass}>Item</span>
         </Button>
       </ShowWrapper>
       <ShowWrapper requiredPermission={Permissions.PrintQR}>
         <Button variant="outline" className={fabActionClass} onClick={() => navigate(ROUTES.PRINTQR)}>
-          <span className={fabIconBadgeClass}><ScanLine size={18} /></span>
+          <span className={fabIconBadgeClass}><ScanLine size={24} /></span>
           <span className={fabLabelClass}>Barcode</span>
         </Button>
       </ShowWrapper>
       <ShowWrapper requiredPermission={Permissions.CreateUsers}>
         <Button variant="outline" className={fabActionClass} onClick={() => setIsAddUserModalOpen(true)}>
-          <span className={fabIconBadgeClass}><UserPlus size={18} /></span>
+          <span className={fabIconBadgeClass}><UserPlus size={24} /></span>
           <span className={fabLabelClass}>User</span>
         </Button>
       </ShowWrapper>
       <ShowWrapper requiredPermission={Permissions.ViewReports}>
         <Button variant="outline" className={fabActionClass} onClick={() => setIsExpenseModalOpen(true)}>
-          <span className={fabIconBadgeClass}><Wallet size={18} /></span>
+          <span className={fabIconBadgeClass}><Wallet size={24} /></span>
           <span className={fabLabelClass}>Expense</span>
         </Button>
       </ShowWrapper>
@@ -254,15 +263,26 @@ const MainLayout = () => {
     );
   };
 
-  // Desktop sidebar quick actions
+  const sidebarNavItems = navItems.map((i) => ({ ...i, shortcut: NAV_KEYS[i.label] }));
+
   const quickActions: QuickAction[] = [
-    { key: 'sales', to: ROUTES.SALES, icon: <ShoppingCart className="size-4" />, label: 'Add Sales', permission: Permissions.CreateSales },
-    { key: 'purchase', to: ROUTES.PURCHASE, icon: <PackagePlus className="size-4" />, label: 'Add Purchase', permission: Permissions.CreatePurchase },
-    { key: 'item', to: ROUTES.ITEM_ADD, icon: <Plus className="size-4" />, label: 'Add Item', permission: Permissions.ManageItems },
-    { key: 'barcode', to: ROUTES.PRINTQR, icon: <Scan className="size-4" />, label: 'Add Barcode', permission: Permissions.PrintQR },
-    { key: 'user', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Permissions.CreateUsers, onClick: () => setIsAddUserModalOpen(true) },
-    { key: 'expense', icon: <Receipt className="size-4" />, label: 'Add Expense', permission: Permissions.ViewReports, onClick: () => setIsExpenseModalOpen(true) },
+    { key: 'sales', shortcut: 'a s', to: ROUTES.SALES, icon: <ShoppingCart className="size-4" />, label: 'Add Sales', permission: Permissions.CreateSales },
+    { key: 'purchase', shortcut: 'a p', to: ROUTES.PURCHASE, icon: <PackagePlus className="size-4" />, label: 'Add Purchase', permission: Permissions.CreatePurchase },
+    { key: 'item', shortcut: 'a i', to: ROUTES.ITEM_ADD, icon: <Plus className="size-4" />, label: 'Add Item', permission: Permissions.ManageItems },
+    { key: 'barcode', shortcut: 'a b', to: ROUTES.PRINTQR, icon: <Scan className="size-4" />, label: 'Add Barcode', permission: Permissions.PrintQR },
+    { key: 'user', shortcut: 'a u', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Permissions.CreateUsers, onClick: () => setIsAddUserModalOpen(true) },
+    { key: 'expense', shortcut: 'a e', icon: <Receipt className="size-4" />, label: 'Add Expense', permission: Permissions.ViewReports, onClick: () => setIsExpenseModalOpen(true) },
   ];
+
+    const shortcutKeys = [...sidebarNavItems, ...quickActions]
+    .map((a) => a.shortcut)
+    .filter((k): k is string => !!k);
+  useKeyboardShortcuts(
+    shortcutKeys.map((keys) => ({
+      keys,
+      run: () => document.querySelector<HTMLElement>(`[data-shortcut="${keys}"]`)?.click(),
+    }))
+  );
 
   return (
     <div className="relative h-dvh w-screen flex flex-col md:flex-row overflow-hidden bg-[#eef2ff]">
@@ -322,7 +342,7 @@ const MainLayout = () => {
 
       {/* DESKTOP SIDEBAR (new) */}
       <Sidebar
-        navItems={navItems}
+        navItems={sidebarNavItems}
         quickActions={quickActions}
         userName={currentUser?.name}
         userRole={currentUser?.role}
@@ -360,8 +380,8 @@ const MainLayout = () => {
       </main>
 
       {/* MOBILE BOTTOM NAV (unchanged) */}
-{/* z-[150]: above the FAB overlay (z-[120]) so the nav stays crisp; below the Add popup (z-[160]). */}
-<nav className="md:hidden fixed bottom-0 left-0 w-full bg-white z-[150]">
+      {/* z-[150]: above the FAB overlay (z-[120]) so the nav stays crisp; below the Add popup (z-[160]). */}
+      <nav className="md:hidden fixed bottom-0 left-0 w-full bg-white z-[150]">
         <div className="flex justify-around items-center gap-2 px-2 pt-2 pb-3">
           {mobileNavItems.slice(0, 2).map((item) => renderMobileNavLink(item))}
 

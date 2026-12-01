@@ -10,9 +10,14 @@ import type { Address } from './checkOut.types';
 import {
     deriveTaxContext,
     computeCartTotals,
+    cartLineTotals,
+    applyOfferToCart,
     isMinimumOrderValueMet,
     lineKeyOf,
 } from './checkOut.calculations';
+import { CartOffers } from './CartOffers';
+import { useOfferUsage } from '../../Catalogue/Orders/hooks/useOfferUsage';
+import { evaluateOffer, getCartOffers, offerTitle, type StoreOffer } from '../../Catalogue/Orders/hooks/offers';
 import {
     useBusinessInfo,
     useCart,
@@ -119,8 +124,9 @@ const CartPage: React.FC = () => {
     const [shipping, setShipping] = useState<Address>(initialDetails.shipping);
     const [billing, setBilling] = useState<Address>(initialDetails.billing);
     const [isSameAsShipping, setIsSameAsShipping] = useState<boolean>(initialDetails.same);
-        const [movError, setMovError] = useState<string | null>(null);
+    const [movError, setMovError] = useState<string | null>(null);
     const [limitError, setLimitError] = useState<string | null>(null);
+    const [appliedOfferId, setAppliedOfferId] = useState<string | null>(null); // customer ne jo offer apply kiya
     const [specialInstruction, setSpecialInstruction] = useState("");
 
     const { cartItems: rawCartItems, setCartItems, updateItemNote, updateQuantity, removeFromCart } = useCart(effectiveCompanyId, salesSettings);
@@ -161,7 +167,7 @@ const CartPage: React.FC = () => {
 
     const groupsOfLine = (line: any): AddOnGroup[] =>
         (storeData?.items.find((i) => String(i.id) === String(line.id))?.addOnGroups ?? []) as AddOnGroup[];
-        // Order limit: same item ki sab lines (alag add-ons wali bhi) ki quantity jodkar check hoti hai
+    // Order limit: same item ki sab lines (alag add-ons wali bhi) ki quantity jodkar check hoti hai
     const limitOfLine = (line: any): number | null => {
         const full = storeData?.items.find((i) => String(i.id) === String(line.id));
         return full ? getMaxOrderQty(full, salesSettings as any) : null;
@@ -192,7 +198,7 @@ const CartPage: React.FC = () => {
     const closeAddOnEdit = () => { setEditLineKey(null); setEditSel({}); setIsNewLine(false); };
 
     // Add-ons wale item par "+" popup puchta hai, baaki items par seedha quantity badhti hai
-        const handleInc = (item: any) => {
+    const handleInc = (item: any) => {
         const lim = limitOfLine(item);
         if (lim !== null && qtyOfItem(item) >= lim) { setLimitError(limitMsg(item, lim)); return; }
         setLimitError(null);
@@ -285,15 +291,38 @@ const CartPage: React.FC = () => {
         closeAddOnEdit();
     };
 
-        useEffect(() => {
+    useEffect(() => {
         if (movError || limitError) window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
     }, [movError, limitError]);
 
     // 1. Evaluate the master tax logic
     const { scheme, taxType, applyExclusiveTax } = deriveTaxContext(salesSettings);
     // 2. Calculate Subtotal & Tax safely handling both scenarios
-    const { baseSubtotal, totalTaxAmount, totalPay } = computeCartTotals(cartItems, scheme, taxType);
-    const isMovValid = () => isMinimumOrderValueMet(salesSettings, totalPay);
+    // Offer se pehle ka total: minimum order value isi par check hota hai
+    const { totalPay: payBeforeOffer } = computeCartTotals(cartItems, scheme, taxType);
+
+    // Offers: sirf tab lagta hai jab customer Apply dabaye. Eligibility original prices par check hoti hai.
+    const offerLines = cartLineTotals(cartItems, scheme, taxType);
+    const allOffers = (salesSettings as { offers?: StoreOffer[] } | null)?.offers;
+    // Is customer ne limit jitni baar offer use kar liya ho, toh wo cart mein dikhna hi nahi chahiye
+    const offerUsage = useOfferUsage(effectiveCompanyId, billing.phone || getSavedLead().phone, allOffers);
+    const cartOffers = getCartOffers(allOffers, offerLines.map((l) => l.itemId))
+        .filter((o) => !(o.perCustomerLimit > 0 && (offerUsage[o.id] ?? 0) >= o.perCustomerLimit));
+    const appliedOffer = cartOffers.find((o) => o.id === appliedOfferId) ?? null;
+    const offerEval = appliedOffer ? evaluateOffer(appliedOffer, offerLines) : null;
+    const offerEligible = (id: string) =>
+        !appliedOffer || appliedOffer.scope === 'cart' || (appliedOffer.itemIds ?? []).includes(id);
+
+    // Discount seedha item prices mein: shownCartItems me nayi (kam) price hai, display aur totals dono isi se
+    const { items: shownCartItems, saved: offerSaved } = appliedOffer && offerEval?.applicable
+        ? applyOfferToCart(cartItems, offerEval.discount, scheme, taxType, offerEligible)
+        : { items: cartItems, saved: 0 };
+        const appliedOfferInfo = appliedOffer && offerEval?.applicable && offerSaved > 0
+        ? { id: appliedOffer.id, title: offerTitle(appliedOffer), discountType: appliedOffer.discountType, discountValue: appliedOffer.discountValue, amount: offerEval.discount }
+        : null;
+
+    const { baseSubtotal, totalTaxAmount, totalPay } = computeCartTotals(shownCartItems, scheme, taxType);
+    const isMovValid = () => isMinimumOrderValueMet(salesSettings, payBeforeOffer);
 
     const isUserApproved = leadStatus === "approved";
     const hidePriceEnabled = salesSettings?.hidePrice === true;
@@ -302,7 +331,7 @@ const CartPage: React.FC = () => {
     const minOrder = Number(salesSettings?.minimumOrderValue || 0);
     const itemCount = cartItems.reduce((a, c) => a + Number(c.quantity || 0), 0);
 
-    const { isPlacing, orderSuccess, placedOrderId, placeOrder } = usePlaceOrder({
+    const { isPlacing, orderSuccess, placedOrderId, placeOrder, placeError, clearPlaceError } = usePlaceOrder({
         effectiveCompanyId,
         billing,
         shipping,
@@ -313,6 +342,7 @@ const CartPage: React.FC = () => {
         scheme,
         taxType,
         applyExclusiveTax,
+        offer: appliedOfferInfo,
         setShowAlert,
     });
 
@@ -335,12 +365,12 @@ const CartPage: React.FC = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [orderSuccess]);
 
-    const shortBy = () => Math.max(0, minOrder - totalPay);
+    const shortBy = () => Math.max(0, minOrder - payBeforeOffer);
     const movMessage = () => `Minimum order is ${formatINR(minOrder)}. Add ${formatINR(shortBy())} more to place this order.`;
 
     /** The one forward action: Cart → Delivery details → Place order. */
     const next = () => {
-                if (cartItems.length === 0) return;
+        if (cartItems.length === 0) return;
         const over = cartItems.find((c: any) => { const lim = limitOfLine(c); return lim !== null && qtyOfItem(c) > lim; });
         if (over) { setLimitError(limitMsg(over, limitOfLine(over)!)); return; }
         setLimitError(null);
@@ -357,17 +387,57 @@ const CartPage: React.FC = () => {
     if (loadError) return <StorefrontError onRetry={retryStorefront} />;
     if (isResolvingDomain) return <div className="min-h-[100dvh] bg-sf-canvas" aria-busy="true" />;
 
-    const actionLabel = isPlacing ? 'Placing order…' : step === 1 ? 'Continue to delivery details' : `Place order${shouldShowPrice ? ` · ${formatINR(totalPay)}` : ''}`;
+        const actionLabel = isPlacing ? 'Placing order…' : step === 1 ? 'Continue to delivery details' : `Place order${shouldShowPrice ? ` · ${formatINR(totalPay)}` : ''}`;
 
-    const summary = (
+    // Order summary ke andar chhota Apply / Remove block (main column wale Offers card ke saath-saath)
+    const summaryOffers = shouldShowPrice && cartOffers.length > 0 ? (
+        <div className="mt-3 grid gap-2 border-t border-sf-line pt-3">
+            {cartOffers.map((o) => {
+                const ev = evaluateOffer(o, offerLines);
+                const applied = o.id === appliedOfferId;
+                return (
+                    <div key={o.id} className={cx('flex items-center justify-between gap-3 rounded-sm border border-dashed px-3 py-2', applied ? 'border-sf-primary bg-sf-soft' : 'border-sf-control')}>
+                        <div className="min-w-0">
+                            <b className="block truncate text-[13px] font-semibold text-slate-900">{offerTitle(o)}</b>
+                            <span className={cx('block text-xs leading-4', applied ? 'text-green-700' : ev.applicable ? 'text-slate-600' : 'text-yellow-800')}>
+                                {applied ? 'Offer applied' : ev.applicable ? `Save ${formatINR(ev.discount, true)}` : ev.reason}
+                            </span>
+                        </div>
+                        {applied
+                            ? <button type="button" onClick={() => setAppliedOfferId(null)} className={btnClass('ghost', 'sm')}>Remove</button>
+                            : <button type="button" disabled={!ev.applicable} onClick={() => setAppliedOfferId(o.id)} className={btnClass('outline', 'sm')}>Apply</button>}
+                    </div>
+                );
+            })}
+        </div>
+    ) : null;
+
+        const summary = (
+        <>
         <dl className="grid grid-cols-[1fr_auto] gap-y-2 text-sm">
             <dt className="text-slate-600">Items ({itemCount})</dt><dd className="text-right tabular-nums">{shouldShowPrice ? formatINR(baseSubtotal, true) : '—'}</dd>
             {totalTaxAmount > 0 && <><dt className="text-slate-600">{applyExclusiveTax ? 'GST' : 'GST included'}</dt><dd className="text-right tabular-nums">{shouldShowPrice ? formatINR(totalTaxAmount, true) : '—'}</dd></>}
             <dt className="text-slate-600">Delivery</dt><dd className="text-right text-slate-500">Shop confirms</dd>
             <dt className="border-t border-sf-line pt-2.5 text-base font-semibold text-slate-900">Total</dt>
             <dd className="border-t border-sf-line pt-2.5 text-right text-base font-semibold tabular-nums text-slate-900">{shouldShowPrice ? formatINR(totalPay) : '—'}</dd>
+                       {appliedOfferInfo && shouldShowPrice && (
+                <dt className="col-span-2 text-[13px] font-medium text-green-700">You saved {formatINR(appliedOfferInfo.amount, true)} with {appliedOfferInfo.title}</dt>
+            )}
         </dl>
+        {summaryOffers}
+        </>
     );
+
+    // Offers card: cart (step 1) aur delivery details (step 2) dono mein wahi
+    const offersCard = shouldShowPrice && cartOffers.length > 0 ? (
+        <CartOffers
+            offers={cartOffers}
+            evaluate={(o) => evaluateOffer(o, offerLines)}
+            appliedId={appliedOfferId}
+            onApply={setAppliedOfferId}
+            onRemove={() => setAppliedOfferId(null)}
+        />
+    ) : null;
 
     return (
         <div className={cx('flex min-h-[100dvh] flex-col bg-sf-canvas font-sans text-slate-900', cartItems.length > 0 && 'pb-[calc(7.5rem+env(safe-area-inset-bottom))] lg:pb-0')}>
@@ -395,7 +465,7 @@ const CartPage: React.FC = () => {
                     </nav>
                 </div>
 
-                                {movError && <div className="mt-4"><Note tone="warning" onClose={() => setMovError(null)}><b>Minimum order not reached.</b> {movError}</Note></div>}
+                {movError && <div className="mt-4"><Note tone="warning" onClose={() => setMovError(null)}><b>Minimum order not reached.</b> {movError}</Note></div>}
                 {limitError && <div className="mt-4"><Note tone="warning" onClose={() => setLimitError(null)}><b>Order limit reached.</b> {limitError}</Note></div>}
 
                 <div className="mt-5 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
@@ -409,8 +479,12 @@ const CartPage: React.FC = () => {
                                                 <h2 className="text-base font-semibold">{itemCount} item{itemCount === 1 ? '' : 's'}</h2>
                                                 <button type="button" onClick={() => navigate(homeTo)} className="text-[13px] font-medium text-sf-primary hover:underline">Continue shopping</button>
                                             </div>
-                                            {cartItems.map((item) => {
-                                                const struck = item.quantitySlabs?.length && item.baseSalesPrice !== undefined && item.salesPrice < item.baseSalesPrice;
+                                            {shownCartItems.map((item) => {
+                                                const offerWas = item.offerOriginalPrice;
+                                                const struck = offerWas !== undefined
+                                                    ? offerWas > item.salesPrice
+                                                    : item.quantitySlabs?.length && item.baseSalesPrice !== undefined && item.salesPrice < item.baseSalesPrice;
+                                                const struckPrice = offerWas ?? item.baseSalesPrice;
                                                 const lk = lineKeyOf(item);
                                                 const lineAddOns = ((item as { addOns?: { price?: number }[] }).addOns ?? []);
                                                 const addOnSum = lineAddOns.reduce((s, a) => s + (Number(a.price) || 0), 0);
@@ -434,7 +508,7 @@ const CartPage: React.FC = () => {
                                                             )}
                                                             <p className="text-xs leading-[18px] text-slate-500">
                                                                 {item.unitMultiplier && item.unitMultiplier > 1 ? `${item.unitMultiplier} pcs` : '1 pc'}
-                                                                {shouldShowPrice && <> · {formatINR(item.salesPrice)} each {struck ? <s className="ml-0.5">{formatINR(item.baseSalesPrice!)}</s> : null}</>}
+                                                                {shouldShowPrice && <> · {formatINR(item.salesPrice)} each {struck ? <s className="ml-0.5">{formatINR(struckPrice!)}</s> : null}</>}
                                                             </p>
                                                             <div className="mt-2.5 flex flex-wrap items-center gap-3">
                                                                 <QtyStepper value={item.quantity} size="sm" outline trash={item.quantity <= Number(item.moq || 1)} className="w-[120px]"
@@ -445,7 +519,12 @@ const CartPage: React.FC = () => {
                                                             <input aria-label={`Note for ${item.name}`} value={item.note} onChange={(e) => updateItemNote(lk, e.target.value)}
                                                                 placeholder="Add a note for this item (optional)" className="mt-2.5 h-8 w-full rounded-sm border border-sf-line bg-sf-sunken px-2.5 text-[13px] placeholder:text-slate-500 focus:bg-white focus:outline-2 focus:outline-sf-primary" />
                                                         </div>
-                                                        <b className="text-[15px] font-semibold tabular-nums">{shouldShowPrice ? formatINR(item.salesPrice * item.quantity) : ''}</b>
+                                                        <div className="text-right">
+                                                            {shouldShowPrice && offerWas !== undefined && struck && (
+                                                                <s className="block text-xs tabular-nums text-slate-500">{formatINR(offerWas * item.quantity)}</s>
+                                                            )}
+                                                            <b className="text-[15px] font-semibold tabular-nums">{shouldShowPrice ? formatINR(item.salesPrice * item.quantity) : ''}</b>
+                                                        </div>
                                                     </div>
                                                 );
                                             })}
@@ -455,6 +534,7 @@ const CartPage: React.FC = () => {
                                             action={<button type="button" onClick={() => navigate(homeTo)} className={btnClass('secondary', 'sm')}>Back to store</button>} />
                                     )}
                                 </div>
+                                {offersCard}
                                 {cartItems.length > 0 && (
                                     <div className="rounded-sm border border-sf-line bg-white p-4 shadow-sf-card md:p-5">
                                         <label htmlFor="special" className="mb-1.5 block text-[13px] font-medium">Anything the shop should know? <small className="font-normal text-slate-500">(optional)</small></label>
@@ -466,6 +546,7 @@ const CartPage: React.FC = () => {
                             </>
                         ) : (
                             <>
+                                {offersCard}
                                 <div className="rounded-sm border border-sf-line bg-white p-4 shadow-sf-card md:p-5">
                                     <h2 className="mb-4 text-base font-semibold">Billing details</h2>
                                     <AddressFields id="bill" value={billing} onChange={setBilling}
@@ -531,6 +612,16 @@ const CartPage: React.FC = () => {
             <Sheet open={showAlert} title="A few details are missing" onClose={() => setShowAlert(false)}
                 footer={<button type="button" onClick={() => setShowAlert(false)} className={btnClass('primary')}>OK</button>}>
                 <p className="text-sm text-slate-600">Fill in your name, a 10-digit mobile number, city, state and address so the shop can deliver your order.</p>
+            </Sheet>
+
+            <Sheet open={!!placeError} title={placeError?.title ?? ''} onClose={clearPlaceError}
+                footer={<>
+                    {placeError?.kind === 'offer' && (
+                        <button type="button" onClick={() => { setAppliedOfferId(null); clearPlaceError(); }} className={btnClass('primary')}>Remove offer</button>
+                    )}
+                    <button type="button" onClick={clearPlaceError} className={btnClass(placeError?.kind === 'offer' ? 'secondary' : 'primary')}>OK</button>
+                </>}>
+                <p className="text-sm text-slate-600">{placeError?.message}</p>
             </Sheet>
 
             {/* Edit add-ons popup: bottom sheet on phones, centred card on desktop */}

@@ -20,6 +20,7 @@ interface OrderCardProps {
     openEditor: (order: Order) => void;
     setSelectedOrderForAction: (order: Order | null) => void;
     pdfLoadingOrderId: string | null;
+    sharingOrderId: string | null;
     handleSharePdf: (order: Order) => void;
     handleSendReminder: (order: Order) => void;
     handleSendReminderSnapto: (order: Order) => void;
@@ -122,6 +123,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({
     openEditor,
     setSelectedOrderForAction,
     pdfLoadingOrderId,
+    sharingOrderId,
     handleSharePdf,
     handleSendReminder,
     handleSendReminderSnapto,
@@ -745,12 +747,12 @@ export const OrderCard: React.FC<OrderCardProps> = ({
                         e.stopPropagation();
                         handleSharePdf(Order);
                     }}
-                    disabled={pdfLoadingOrderId === Order.id}
+                    disabled={sharingOrderId === Order.id}
                     aria-label="Share bill PDF"
                     title="Share bill PDF"
                     className={compact ? ICON_BTN_SECONDARY : BTN_SECONDARY}
                 >
-                    {pdfLoadingOrderId === Order.id ? <Spinner /> : compact ? <FiShare2 className="w-4 h-4" /> : 'Share'}
+                    {sharingOrderId === Order.id ? <Spinner /> : compact ? <FiShare2 className="w-4 h-4" /> : 'Share'}
                 </button>
             )}
 

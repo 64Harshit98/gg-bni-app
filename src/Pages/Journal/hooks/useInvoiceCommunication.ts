@@ -36,7 +36,9 @@ export const useInvoiceCommunication = ({
   const navigate = useNavigate();
   const loyaltySettings = useOptionalLoyaltySettings();
 
-  const [pdfGenerating, setPdfGenerating] = useState<string | null>(null);
+    const [pdfGenerating, setPdfGenerating] = useState<string | null>(null);
+  // Share ka apna loading state, taaki Print button ke saath na ghume
+  const [sharingPdfId, setSharingPdfId] = useState<string | null>(null);
   const [invoiceToPrint, setInvoiceToPrint] = useState<Invoice | null>(null);
   const [showQrModal, setShowQrModal] = useState<Invoice | null>(null);
   const [sendingPdf, setSendingPdf] = useState(false);
@@ -601,9 +603,9 @@ export const useInvoiceCommunication = ({
 
   // Opens the OS share sheet with the bill PDF attached (Web Share API, files).
   const handleSharePdf = async (invoice: Invoice) => {
-    if (!currentUser?.companyId) return;
+        if (!currentUser?.companyId) return;
 
-    setPdfGenerating(invoice.id);
+    setSharingPdfId(invoice.id);
     try {
       const dataForPdf = await preparePdfData(
         { ...invoice, isEstimate: billType === 'estimate' } as any,
@@ -636,10 +638,10 @@ export const useInvoiceCommunication = ({
       // User closed the share sheet: not an error
       if (err?.name !== 'AbortError') {
         console.error('Share PDF Error:', err);
-        setModal({ message: 'Failed to share bill PDF.', type: State.ERROR });
+                setModal({ message: 'Failed to share bill PDF.', type: State.ERROR });
       }
     } finally {
-      setPdfGenerating(null);
+      setSharingPdfId(null);
     }
   };
 
@@ -667,8 +669,9 @@ export const useInvoiceCommunication = ({
     });
   };
 
-  return {
+    return {
     pdfGenerating, setPdfGenerating,
+    sharingPdfId,
     invoiceToPrint, setInvoiceToPrint,
     showQrModal, setShowQrModal,
     sendingPdf, setSendingPdf,

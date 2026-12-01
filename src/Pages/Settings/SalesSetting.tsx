@@ -426,7 +426,6 @@ const SalesSettingsPage: React.FC = () => {
                 if (docSnap.exists()) {
                     dbSettings = { ...dbSettings, ...docSnap.data() };
                 } else {
-                    console.log(`Creating default sales settings...`);
                     await setDoc(settingsDocRef, dbSettings);
                 }
 

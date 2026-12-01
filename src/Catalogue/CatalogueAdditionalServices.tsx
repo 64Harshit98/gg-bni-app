@@ -33,13 +33,13 @@ const SERVICES: ServiceItem[] = [
     {
         id: 'label-design',
         title: 'Label Design',
-        description: 'Custom label design for your products. ₹1,100 per design.',
+        description: 'Custom label design for your products. ₹999 + GST per design.',
         requiresContact: true,
     },
     {
         id: 'bill-design',
         title: 'Bill Design',
-        description: 'Custom bill design for your business. ₹1,100 per design.',
+        description: 'Custom bill design for your business. ₹999 + GST per design.',
         requiresContact: true,
     },
 ];
@@ -241,7 +241,7 @@ const CatalogueAdditionalServices: React.FC = () => {
                 {/* 2 x 2 grid on desktop, single column on phones */}
                 <div className="mx-auto grid max-w-5xl grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
                     {SERVICES.map((service) => {
-                                        const ui = SERVICE_UI[service.id] || FALLBACK_UI;
+                        const ui = SERVICE_UI[service.id] || FALLBACK_UI;
                         const checkingThis = isChecking && service.id === 'whatsapp';
 
                         return (

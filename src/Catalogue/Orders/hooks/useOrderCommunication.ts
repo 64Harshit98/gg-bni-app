@@ -293,7 +293,9 @@ export const useOrderCommunication = ({
     const navigate = useNavigate();
 
     const [selectedOrderForAction, setSelectedOrderForAction] = useState<Order | null>(null);
-    const [pdfLoadingOrderId, setPdfLoadingOrderId] = useState<string | null>(null);
+       const [pdfLoadingOrderId, setPdfLoadingOrderId] = useState<string | null>(null);
+    // Share ka apna loading state, taaki Print button ke saath na ghume
+    const [sharingOrderId, setSharingOrderId] = useState<string | null>(null);
     const [showQrModal, setShowQrModal] = useState<Order | null>(null);
     const [sendingPdf, setSendingPdf] = useState(false);
     const [showPrintSubMenu, setShowPrintSubMenu] = useState(false);
@@ -746,9 +748,9 @@ export const useOrderCommunication = ({
 
     // Opens the OS share sheet with the order bill PDF attached (Web Share API, files).
     const handleSharePdf = async (Order: Order) => {
-        if (!currentUser?.companyId) return;
+                if (!currentUser?.companyId) return;
 
-        setPdfLoadingOrderId(Order.id);
+        setSharingOrderId(Order.id);
 
         try {
             const businessDocRef = doc(db, 'companies', currentUser.companyId, 'business_info', currentUser.companyId);
@@ -818,16 +820,17 @@ export const useOrderCommunication = ({
             // User closed the share sheet: not an error
             if (err?.name !== 'AbortError') {
                 console.error('Share PDF Error:', err);
-                setModal({ message: 'Failed to share order bill PDF.', type: State.ERROR });
+                                setModal({ message: 'Failed to share order bill PDF.', type: State.ERROR });
             }
         } finally {
-            setPdfLoadingOrderId(null);
+            setSharingOrderId(null);
         }
     };
 
     return {
         selectedOrderForAction, setSelectedOrderForAction,
-        pdfLoadingOrderId, setPdfLoadingOrderId,
+                pdfLoadingOrderId, setPdfLoadingOrderId,
+        sharingOrderId,
         showQrModal, setShowQrModal,
         sendingPdf, setSendingPdf,
         showPrintSubMenu, setShowPrintSubMenu,

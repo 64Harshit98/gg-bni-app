@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { Info, Search } from 'lucide-react';
 import { ROUTES } from '../../../constants/routes.constants';
 import type { RangeKey } from './data';
 
@@ -50,15 +50,16 @@ export const StatCard: React.FC<{
   label: string;
   value: React.ReactNode;
   sub?: React.ReactNode;
+  info?: string;
   active?: boolean;
   valueCls?: string;
   onClick?: () => void;
-}> = ({ dot, label, value, sub, active, valueCls = 'text-gray-900', onClick }) => {
+}> = ({ dot, label, value, sub, info, active, valueCls = 'text-gray-900', onClick }) => {
   const body = (
     <>
       <p className="flex items-start gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-600 leading-tight">
         <span className={`w-2 h-2 rounded-full shrink-0 mt-[3px] ${dot}`} />
-        <span>{label}</span>
+        <span>{label}{info && <InfoTip text={info} />}</span>
       </p>
       <p className={`text-3xl font-semibold mt-1.5 ${valueCls}`}>{value}</p>
       {sub && <div className="text-xs text-gray-500 mt-1">{sub}</div>}
@@ -69,6 +70,17 @@ export const StatCard: React.FC<{
     ? <button onClick={onClick} className={`${cls} hover:border-gray-300`}>{body}</button>
     : <div className={cls}>{body}</div>;
 };
+export const InfoTip: React.FC<{ text: string }> = ({ text }) => (
+  <span className="relative group inline-flex align-middle ml-1 normal-case" tabIndex={0}>
+    <Info className="w-3.5 h-3.5 text-gray-400" />
+    <span
+      role="tooltip"
+      className="pointer-events-none absolute z-30 left-1/2 -translate-x-1/2 top-5 w-56 rounded-lg bg-gray-900 text-white text-xs font-normal tracking-normal normal-case leading-snug p-2 opacity-0 group-hover:opacity-100 group-focus:opacity-100 transition-opacity"
+    >
+      {text}
+    </span>
+  </span>
+);
 
 export const Chip: React.FC<{ cls: string; children: React.ReactNode; className?: string }> = ({ cls, children, className = '' }) => (
   <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${cls} ${className}`}>{children}</span>

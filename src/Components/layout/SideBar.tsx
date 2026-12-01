@@ -13,12 +13,28 @@ type AnyPermission = Permissions | Cata_Permissions;
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(' ');
 
+const ShortcutHint = ({ keys, active }: { keys?: string; active?: boolean }) =>
+  keys ? (
+    <kbd
+      className={cx(
+        'ml-auto shrink-0 rounded-sm border px-1.5 py-0.5 text-[10px] font-medium uppercase leading-none',
+        active ? 'border-white/30 bg-white/15 text-white' : 'border-slate-200 bg-white text-slate-500',
+      )}
+    >
+      {keys}
+    </kbd>
+  ) : null;
+
+const withHint = (label: string, keys?: string) =>
+  keys ? `${label} (${keys.toUpperCase()} or Alt+${keys.split(' ')[1].toUpperCase()})` : label;
+
 interface NavItem {
   to: string;
   icon: ReactNode;
   label: string;
   badge?: number;
   permission?: AnyPermission | null;
+  shortcut?: string; // e.g. 'g h'
 }
 
 export interface QuickAction {
@@ -28,6 +44,7 @@ export interface QuickAction {
   permission?: AnyPermission | null;
   to?: string;
   onClick?: () => void;
+  shortcut?: string; // e.g. 'a s'
 }
 
 export interface SidebarTutorial {
@@ -123,47 +140,50 @@ export function Sidebar({ navItems, quickActions, userName, userRole, switcher, 
 
         {/* Primary nav */}
         <nav className={cx('flex-1 space-y-1 overflow-y-auto py-4', collapsed ? 'px-2' : 'px-3')}>
-          {navItems.map(({ to, icon, label, badge }) =>
+          {navItems.map(({ to, icon, label, badge, shortcut }) =>
             withTutorial(
               `nav:${to}`,
               <NavLink
                 key={to}
                 to={to}
                 end
-              title={collapsed ? label : undefined}
-              className={({ isActive }) =>
-                cx(
-                  'group relative flex items-center rounded-sm py-2.5 text-sm font-medium transition-all',
-                  collapsed ? 'justify-center px-0' : 'gap-3 px-3',
-                  isActive
-                    ? t.navActive
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
-                )
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  <span className={cx('relative shrink-0 [&>svg]:size-[18px]', isActive && 'text-white')}>
-                    {icon}
-                    {collapsed && !!badge && (
-                      <span className="absolute -right-1.5 -top-1 size-2 rounded-sm bg-red-500 ring-2 ring-white" />
-                    )}
-                  </span>
-                  {!collapsed && <span className="truncate">{label}</span>}
-                  {!collapsed && !!badge && (
-                    <span
-                      className={cx(
-                        'ml-auto flex min-w-[18px] items-center justify-center rounded-sm px-1.5 py-0.5 text-[10px] font-bold',
-                        isActive ? 'bg-white/25 text-white' : 'bg-red-500 text-white',
+                data-shortcut={shortcut}
+                title={collapsed ? withHint(label, shortcut) : undefined}
+                className={({ isActive }) =>
+                  cx(
+                    'group relative flex items-center rounded-sm py-2.5 text-sm font-medium transition-all',
+                    collapsed ? 'justify-center px-0' : 'gap-3 px-3',
+                    isActive
+                      ? t.navActive
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+                  )
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    <span className={cx('relative shrink-0 [&>svg]:size-[18px]', isActive && 'text-white')}>
+                      {icon}
+                      {collapsed && !!badge && (
+                        <span className="absolute -right-1.5 -top-1 size-2 rounded-sm bg-red-500 ring-2 ring-white" />
                       )}
-                    >
-                      {badge}
                     </span>
-                  )}
-                </>
-              )}
-            </NavLink>
-          ))}
+                    {!collapsed && <span className="truncate">{label}</span>}
+                    {!collapsed && <ShortcutHint keys={shortcut} active={isActive} />}
+                    {!collapsed && !!badge && (
+                      <span
+                        className={cx(
+                          shortcut ? 'ml-2' : 'ml-auto',
+                          'flex min-w-[18px] items-center justify-center rounded-sm px-1.5 py-0.5 text-[10px] font-bold',
+                          isActive ? 'bg-white/25 text-white' : 'bg-red-500 text-white',
+                        )}
+                      >
+                        {badge}
+                      </span>
+                    )}
+                  </>
+                )}
+              </NavLink>
+            ))}
 
           {!collapsed ? (
             <p className="px-3 pb-1.5 pt-5 text-xs font-semibold text-slate-400">Quick actions</p>
@@ -182,7 +202,8 @@ export function Sidebar({ navItems, quickActions, userName, userRole, switcher, 
                 key={action.key}
                 to={action.to}
                 end
-                title={collapsed ? action.label : undefined}
+                data-shortcut={action.shortcut}
+                title={collapsed ? withHint(action.label, action.shortcut) : undefined}
                 className={({ isActive }) =>
                   cx(
                     rowBase,
@@ -199,6 +220,7 @@ export function Sidebar({ navItems, quickActions, userName, userRole, switcher, 
                       {action.icon}
                     </span>
                     {!collapsed && <span className="truncate">{action.label}</span>}
+                    {!collapsed && <ShortcutHint keys={action.shortcut} />}
                   </>
                 )}
               </NavLink>
@@ -207,7 +229,8 @@ export function Sidebar({ navItems, quickActions, userName, userRole, switcher, 
                 key={action.key}
                 type="button"
                 onClick={action.onClick}
-                title={collapsed ? action.label : undefined}
+                data-shortcut={action.shortcut}
+                title={collapsed ? withHint(action.label, action.shortcut) : undefined}
                 className={cx(
                   'w-full border-transparent text-slate-600 hover:border-slate-200 hover:bg-slate-50 hover:text-slate-900',
                   rowBase,
@@ -216,10 +239,11 @@ export function Sidebar({ navItems, quickActions, userName, userRole, switcher, 
               >
                 <span className={cx(iconBase, idleIcon)}>{action.icon}</span>
                 {!collapsed && <span className="truncate">{action.label}</span>}
+                {!collapsed && <ShortcutHint keys={action.shortcut} />}
               </button>
             );
 
-                        const wrapped = withTutorial(`qa:${action.key}`, node);
+            const wrapped = withTutorial(`qa:${action.key}`, node);
 
             return action.permission ? (
               <ShowWrapper key={action.key} requiredPermission={action.permission as any}>

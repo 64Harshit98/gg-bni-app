@@ -33,14 +33,14 @@ const SERVICES: ServiceItem[] = [
     {
         id: 'label-design',
         title: 'Label Design',
-        description: 'Custom label design for your products.',
+        description: 'Custom label design for your products. ₹999 + GST per design.',
         route: '/label-design',
         isLocked: false,
     },
     {
         id: 'bill-design',
         title: 'Bill Design',
-        description: 'Custom bill design for your business.',
+        description: 'Custom bill design for your business. ₹999 + GST per design.',
         route: '/bill-design',
         isLocked: false,
     }

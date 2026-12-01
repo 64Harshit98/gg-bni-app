@@ -29,7 +29,7 @@ export const syncCompanyPermissions = async (
     syncedDefaults: defaults,
     lastAutoSync: new Date()
 }, { merge: true });
-                console.log(`✅ Auto-synced new default permissions for ${role}`);
+            
             } catch (err) {
                 console.error(`Failed to auto-sync permissions for ${role}`, err);
             }
@@ -44,7 +44,6 @@ export const syncCompanyPermissions = async (
         allowedPermissions: defaults,
         lastAutoSync: new Date()
     }, { merge: true });
-    console.log(`✅ Initialized default permissions for ${role}`);
 
     return defaults;
 };

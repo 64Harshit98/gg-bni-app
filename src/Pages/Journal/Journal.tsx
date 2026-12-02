@@ -9,7 +9,7 @@ import {
   runTransaction,
 } from 'firebase/firestore';
 import { useAuth } from '../../context/auth-context';
-import { State, PLANS } from '../../enums';
+import { State, PLANS, Permissions } from '../../enums';
 import { normalizePlan } from '../../context/Plan';
 import { Spinner } from '../../constants/Spinner';
 import { ROUTES } from '../../constants/routes.constants';
@@ -136,7 +136,9 @@ const Journal: React.FC = () => {
 
   const { salesSettings } = useSalesSettings();
 
-  const { currentUser, loading: authLoading, hasPermission } = useAuth();
+    const { currentUser, loading: authLoading, hasPermission } = useAuth();
+  const canEditTransactions = hasPermission(Permissions.EditTransactions);
+  const canDeleteTransactions = hasPermission(Permissions.DeleteTransactions);
   const { items: catalogueItems } = useCatalogueData();
 
   const {
@@ -361,6 +363,10 @@ const Journal: React.FC = () => {
   };
 
   const handleEditInvoice = async (invoice: Invoice) => {
+    if (!canEditTransactions) {
+      setModal({ message: 'You do not have permission to edit transactions.', type: State.ERROR });
+      return;
+    }
     if (await isBlockedImport(invoice, 'edited')) return;
     if (invoice.type === 'Credit') {
       navigate(ROUTES.SALES, { state: { invoiceData: invoice, isEditMode: true } });
@@ -430,7 +436,13 @@ const Journal: React.FC = () => {
   const selectedInvoice: Invoice | null = expandedInvoiceId
     ? filteredInvoices.find((i) => i.id === expandedInvoiceId) || null
     : null;
-
+const handleDeleteInvoice = async (inv: Invoice) => {
+    if (!canDeleteTransactions) {
+      setModal({ message: 'You do not have permission to delete transactions.', type: State.ERROR });
+      return;
+    }
+    if (!(await isBlockedImport(inv, 'deleted'))) promptDeleteInvoice(inv);
+  };
   // Full bill (used in the desktop side pane and the mobile sheet)
   const renderBillDetail = (invoice: Invoice, onClose?: () => void) => (
     <BillDetail
@@ -449,9 +461,9 @@ const Journal: React.FC = () => {
       onEditPdc={(inv, paymentIndex) => setPdcEditTarget({ invoice: inv, paymentIndex })}
       onRemind={whatsappProvider === 'none' ? undefined : whatsappProvider === 'botmaster' ? handleSendReminder : handleSendReminderSnapto}
       onReturn={isImportedInvoice(invoice) ? undefined : (inv) => (inv.type === 'Credit' ? handleSalesReturn(inv) : handlePurchaseReturn(inv))}
-      onEdit={isImportedInvoice(invoice) ? undefined : handleEditInvoice}
+            onEdit={isImportedInvoice(invoice) || !canEditTransactions ? undefined : handleEditInvoice}
       onPrintLabels={invoice.type === 'Credit' ? undefined : handlePrintLabels}
-      onDelete={isImportedInvoice(invoice) ? undefined : async (inv) => { if (!(await isBlockedImport(inv, 'deleted'))) promptDeleteInvoice(inv); }}
+      onDelete={isImportedInvoice(invoice) || !canDeleteTransactions ? undefined : handleDeleteInvoice}
     />
   );
 

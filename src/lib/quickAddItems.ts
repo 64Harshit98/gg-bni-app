@@ -82,6 +82,8 @@ export interface QuickItemDoc {
     discount: number;
     purchasediscount: number;
     tax: number;
+    /** Barcode scanned at the counter. When empty, the reserved id is used as the barcode. */
+    barcode?: string;
 }
 
 /**
@@ -103,6 +105,7 @@ export const itemDocFromSalesLine = (line: QuickAddLineBase): QuickItemDoc => {
         purchasePrice: num(line.purchasePrice),
         ...NO_PRESET_DISCOUNTS,
         tax: num(line.tax),
+        barcode: String(line.barcode || '').trim(),
     };
 };
 
@@ -130,8 +133,8 @@ export const buildQuickItemPayload = (data: QuickItemDoc, barcode: string, compa
     itemGroupId: '',
     itemGroupIds: [] as string[],
     stock: 0, // the bill's own stock update (−sold / +purchased) runs right after in the same transaction
-    amount: 0,
-    barcode,
+        amount: 0,
+    barcode: data.barcode?.trim() || barcode,   // scanned code wins; else the reserved id
     restockQuantity: 0,
     moq: 1,
     unit: 'pcs',
@@ -275,12 +278,12 @@ export const remapNewItemIds = <T extends { id?: string; productId?: string; isN
         const rest: T = { ...line };
         delete rest.isNewItem;
         if (!temp) return rest;
-        const real = idMap.get(temp)!;
+               const real = idMap.get(temp)!;
         return {
             ...rest,
             productId: real,
             ...(line.id === temp ? { id: real } : {}),
-            barcode: real,
+            barcode: (line.barcode || '').trim() || real,   // keep a scanned barcode
         };
     });
 

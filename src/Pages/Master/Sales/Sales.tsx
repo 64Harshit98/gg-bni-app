@@ -333,6 +333,8 @@ const Sales: React.FC = () => {
 
     // Quick-add / New item sheet (declared before useSalesCart: the scanner callback uses it)
     const [quickSheet, setQuickSheet] = useState<{ mode: 'create'; name: string } | { mode: 'edit'; lineId: string } | null>(null);
+    // Barcode that was scanned and not found: attached to the new item created from the sheet
+    const [pendingBarcode, setPendingBarcode] = useState('');
 
     const {
         items, setItems,
@@ -397,7 +399,10 @@ const Sales: React.FC = () => {
         setModal,
         companyId: currentUser?.companyId,
         // Scanned barcode not in catalogue → open the "New item" sheet instead of "Not found"
-        onUnknownBarcode: () => setQuickSheet({ mode: 'create', name: '' }),
+        onUnknownBarcode: (barcode: string) => {
+            setPendingBarcode(barcode);
+            setQuickSheet({ mode: 'create', name: '' });
+        },
     });
     // --- QUICK-ADD (item not in the catalogue yet; created when the bill is saved) ---
     // List view: typed in the search box, details filled in the cart row.
@@ -425,7 +430,8 @@ const Sales: React.FC = () => {
     const quickSheetLine: SalesItem | null | undefined = quickSheet?.mode === 'edit' ? items.find(i => i.id === quickSheet.lineId) : null;
     const handleQuickSheetSubmit = (d: QuickItemDetails) => {
         if (quickSheet?.mode === 'edit') applyNewItemDetails(quickSheet.lineId, d);
-        else handleQuickAddItem(d.name, d);
+        else handleQuickAddItem(d.name, d, pendingBarcode);
+        setPendingBarcode('');
         setQuickSheet(null);
     };
     const renderQuickItemSheet = () => (
@@ -442,11 +448,12 @@ const Sales: React.FC = () => {
                     quantity: Number(quickSheetLine.quantity) || 1,
                 }
                 : { name: quickSheet?.mode === 'create' ? quickSheet.name : '', tax: Number(salesSettings?.defaultTaxRate ?? 0) || 0, quantity: 1 }}
-            priceLabel="Selling price"
+                        priceLabel="Selling price"
             extraLabel="Purchase price"
+            note={quickSheet?.mode === 'create' && pendingBarcode ? `Barcode: ${pendingBarcode}` : undefined}
             isNameTaken={isCatalogueName}
             onSubmit={handleQuickSheetSubmit}
-            onClose={() => setQuickSheet(null)}
+            onClose={() => { setPendingBarcode(''); setQuickSheet(null); }}
         />
     );
     // Card view: "add as new item" tile, first in the grid while searching
@@ -886,7 +893,7 @@ const Sales: React.FC = () => {
     const showQuickPrint = !isEditMode && !isCalculatorView;
     const startQuickPrint = () => {
         if (needsFullDrawer) { handleProceedToPayment(); return; }
-               if (validateBeforePayment('print')) setIsQuickPayOpen(true);
+        if (validateBeforePayment('print')) setIsQuickPayOpen(true);
     };
     const handleQuickPay = async (method: 'cash' | 'upi' | 'card') => {
         setIsQuickPayOpen(false);
@@ -2434,10 +2441,10 @@ const Sales: React.FC = () => {
                                             );
                                         }
 
-                                       // ───────── COMPACT CARD (bina photo): bilkul original, koi change nahi ─────────
-return (
-    <div key={item.id} className="relative min-w-0 h-[100px]">
-        <button
+                                        // ───────── COMPACT CARD (bina photo): bilkul original, koi change nahi ─────────
+                                        return (
+                                            <div key={item.id} className="relative min-w-0 h-[100px]">
+                                                <button
                                                     type="button"
                                                     aria-label={`Add one ${item.name}${isSelected ? `, ${quantity} in bill` : ''}`}
                                                     onClick={handleTileTap}

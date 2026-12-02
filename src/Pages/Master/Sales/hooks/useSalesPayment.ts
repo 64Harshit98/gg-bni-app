@@ -436,7 +436,7 @@ export const useSalesPayment = ({
             const reservation = await reserveNewItemIdsInTxn(transaction, db, resolvedCompanyId, tempNewItemIds);
             itemsForDb = remapNewItemIds(finalizedItems, reservation.idMap);
             const docs = newItemDocs(items, reservation.idMap, itemDocFromSalesLine);
-            createdItems = docs.map(d => ({ ...d.data, id: d.barcode, barcode: d.barcode, stock: 0, unit: 'pcs', unitMultiplier: 1, moq: 1, restockQuantity: 0, amount: 0, itemGroupId: '', isDeleted: false } as unknown as Item));
+                        createdItems = docs.map(d => ({ ...d.data, id: d.barcode, barcode: d.data.barcode || d.barcode, stock: 0, unit: 'pcs', unitMultiplier: 1, moq: 1, restockQuantity: 0, amount: 0, itemGroupId: '', isDeleted: false } as unknown as Item));
             return {
                 stockItems: remapNewItemIds(items, reservation.idMap),
                 // Call after every transaction read: creates the items (stock 0) before the stock update runs

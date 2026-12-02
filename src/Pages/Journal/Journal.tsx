@@ -30,6 +30,7 @@ import { BADGE, BTN_PRIMARY, BTN_SECONDARY, FIELD_INPUT, FIELD_LABEL, fmtTotal, 
 import { useWhatsappProvider } from '../Additional/Whatsapp/useWhatsappProvider';
 import { useCatalogueData } from '../../context/CatalogueDataContext';
 import { printItemLabels } from '../../lib/printLabels';
+import { usePurchaseCommunication } from '../Master/Purchase/hooks/usePurchaseCommunication';
 // ─── Total tutorial steps for Journal ───────────────────────────────────────
 const TOTAL_STEPS = 6;
 
@@ -136,7 +137,7 @@ const Journal: React.FC = () => {
 
   const { salesSettings } = useSalesSettings();
 
-    const { currentUser, loading: authLoading, hasPermission } = useAuth();
+  const { currentUser, loading: authLoading, hasPermission } = useAuth();
   const canEditTransactions = hasPermission(Permissions.EditTransactions);
   const canDeleteTransactions = hasPermission(Permissions.DeleteTransactions);
   const { items: catalogueItems } = useCatalogueData();
@@ -318,7 +319,7 @@ const Journal: React.FC = () => {
     fetchPlan();
   }, [currentUser?.companyId]);
 
-    const {
+  const {
     pdfGenerating,
     sharingPdfId,
     invoiceToPrint, setInvoiceToPrint,
@@ -334,7 +335,6 @@ const Journal: React.FC = () => {
     handleSendReminderSnapto,
     handleSharePdf,
     handleShowQr,
-    handlePrintQr,
   } = useInvoiceCommunication({ currentUser, salesSettings, isPosBasicPlan, setModal });
 
   // Any bill that came from an Excel/CSV import (item-wise or summary)
@@ -383,6 +383,42 @@ const Journal: React.FC = () => {
   const handlePurchaseReturn = async (invoice: Invoice) => {
     if (await isBlockedImport(invoice, 'returned')) return;
     navigate(`${ROUTES.PURCHASE_RETURN}`, { state: { invoiceData: invoice } });
+  };
+
+  // Purchase bill: Journal ke Invoice me poora purchase doc nahi hota, isliye Firestore se laate hain
+  const {
+    printingPdf: printingPurchasePdf,
+    sharingPdf: sharingPurchasePdf,
+    handlePrintAction: printPurchasePdf,
+    handleSharePdf: sharePurchasePdf,
+  } = usePurchaseCommunication({ currentUser, purchaseSettings: null, setModal });
+
+  const fetchPurchaseDoc = async (invoice: Invoice) => {
+    if (!currentUser?.companyId) return null;
+    try {
+      const snap = await getDoc(doc(db, 'companies', currentUser.companyId, 'purchases', invoice.id));
+      return snap.exists() ? { ...snap.data(), id: snap.id } : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const handlePurchasePrint = async (invoice: Invoice) => {
+    const purchase = await fetchPurchaseDoc(invoice);
+    if (!purchase) {
+      setModal({ message: 'Purchase bill load nahi ho paya. Please try again.', type: State.ERROR });
+      return;
+    }
+    await printPurchasePdf(purchase);
+  };
+
+  const handlePurchaseShare = async (invoice: Invoice) => {
+    const purchase = await fetchPurchaseDoc(invoice);
+    if (!purchase) {
+      setModal({ message: 'Purchase bill load nahi ho paya. Please try again.', type: State.ERROR });
+      return;
+    }
+    await sharePurchasePdf(purchase);
   };
 
   const handlePrintLabels = async (invoice: Invoice) => {
@@ -436,7 +472,7 @@ const Journal: React.FC = () => {
   const selectedInvoice: Invoice | null = expandedInvoiceId
     ? filteredInvoices.find((i) => i.id === expandedInvoiceId) || null
     : null;
-const handleDeleteInvoice = async (inv: Invoice) => {
+  const handleDeleteInvoice = async (inv: Invoice) => {
     if (!canDeleteTransactions) {
       setModal({ message: 'You do not have permission to delete transactions.', type: State.ERROR });
       return;
@@ -449,19 +485,18 @@ const handleDeleteInvoice = async (inv: Invoice) => {
       key={invoice.id}
       invoice={invoice}
       showBilledBy={!!salesSettings?.enableSalesmanSelection}
-            pdfGenerating={pdfGenerating}
-      sharingPdfId={sharingPdfId}
+      pdfGenerating={invoice.type !== 'Credit' && printingPurchasePdf ? invoice.id : pdfGenerating}
+      sharingPdfId={invoice.type !== 'Credit' && sharingPurchasePdf ? invoice.id : sharingPdfId}
       sendingPdf={sendingPdf}
       onClose={onClose}
       onSettle={openPaymentModal}
-      onPrint={setInvoiceToPrint}
-      onPrintQr={handlePrintQr}
+      onPrint={invoice.type === 'Credit' ? setInvoiceToPrint : handlePurchasePrint}
       onTransport={setTransportPopupInvoice}
-      onShare={handleSharePdf}
+      onShare={invoice.type === 'Credit' ? handleSharePdf : handlePurchaseShare}
       onEditPdc={(inv, paymentIndex) => setPdcEditTarget({ invoice: inv, paymentIndex })}
       onRemind={whatsappProvider === 'none' ? undefined : whatsappProvider === 'botmaster' ? handleSendReminder : handleSendReminderSnapto}
       onReturn={isImportedInvoice(invoice) ? undefined : (inv) => (inv.type === 'Credit' ? handleSalesReturn(inv) : handlePurchaseReturn(inv))}
-            onEdit={isImportedInvoice(invoice) || !canEditTransactions ? undefined : handleEditInvoice}
+      onEdit={isImportedInvoice(invoice) || !canEditTransactions ? undefined : handleEditInvoice}
       onPrintLabels={invoice.type === 'Credit' ? undefined : handlePrintLabels}
       onDelete={isImportedInvoice(invoice) || !canDeleteTransactions ? undefined : handleDeleteInvoice}
     />

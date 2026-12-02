@@ -81,7 +81,9 @@ const PERMISSION_DESCRIPTIONS: Partial<Record<Permissions, string>> = {
     [Permissions.ViewTopCustomers]: 'Biggest buyers and their totals.',
     [Permissions.CreateSales]: 'New sale, collect payment, print or share bill.',
     [Permissions.CreateSalesReturn]: 'Take items back and refund or give credit.',
-    [Permissions.ViewTransactions]: 'Browse the full transaction history log.',
+    [Permissions.ViewTransactions]: 'See all past bills on the Transactions page.',
+    [Permissions.EditTransactions]: 'Change an existing bill. Needs Transactions page.',
+    [Permissions.DeleteTransactions]: 'Delete a bill for good. Needs Transactions page.',
     [Permissions.ViewPaymentmethods]: 'View and select payment types during checkout.',
     [Permissions.ViewSalesReport]: 'Every bill with totals.',
     [Permissions.ViewPNLReport]: 'Profit, margins and expenses.',
@@ -150,6 +152,10 @@ const PERMISSION_LABELS: Partial<Record<Permissions, string>> = {
     [Permissions.OverrideCustomerDiscount]: 'Edit party-priced lines',
     [Permissions.ManageLoyaltyPoints]: 'Manage loyalty points',
     [Permissions.OverrideLoyaltyPoints]: 'Change points on a bill',
+    // Transactions
+    [Permissions.ViewTransactions]: 'Open Transactions page',
+    [Permissions.EditTransactions]: 'Edit transactions',
+    [Permissions.DeleteTransactions]: 'Delete transactions',
     // Purchases
     [Permissions.CreatePurchase]: 'Create purchase bills',
     [Permissions.CreatePurchaseReturn]: 'Create purchase returns',
@@ -210,6 +216,19 @@ const NESTED_PERMISSIONS: Permissions[] = [
     Permissions.ManageCustomerPricing,   // NEW
     Permissions.ManageLoyaltyPoints,     // NEW
 ];
+// Transactions page ke andar ke actions: parent = ViewTransactions
+const TRANSACTION_CHILD_PERMISSIONS: Permissions[] = [
+    Permissions.EditTransactions,
+    Permissions.DeleteTransactions,
+];
+
+// Kis permission ka parent kaun hai (null = koi parent nahi)
+const getParentPermission = (p: Permissions): Permissions | null => {
+    if (TRANSACTION_CHILD_PERMISSIONS.includes(p)) return Permissions.ViewTransactions;
+    if (NESTED_PERMISSIONS.includes(p)) return Permissions.ViewReports;
+    return null;
+};
+
 // NEW: popup ka message "setting" wala dikhana hai ya "report" wala
 const SETTINGS_PAGE_PERMISSIONS: Permissions[] = [
     Permissions.ManageSalesSetting,
@@ -236,6 +255,13 @@ const GROUP_META: Record<string, { title: string; navLabel: string; subtitle: st
         subtitle: 'Billing at the counter',
         tint: ['bg-[#e6eeff]', 'text-[#155dfc]'],
         icon: ['M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z', 'M14 3v5h5M9 13h6M9 17h4'],
+    },
+    transactions: {
+        title: 'Transactions',
+        navLabel: 'Transactions',
+        subtitle: 'Past bills — view, edit and delete',
+        tint: ['bg-[#f3ecff]', 'text-[#7c3aed]'],
+        icon: ['M7 7h11l-3-3', 'M17 17H6l3 3'],
     },
     purchases: {
         title: 'Purchases',
@@ -345,6 +371,14 @@ const permissionGroups = {
             //Permissions.SalesmanwiseBilling,
         ],
     },
+    transactions: {
+        title: 'Transactions',
+        permissions: [
+            Permissions.ViewTransactions,
+            Permissions.EditTransactions,
+            Permissions.DeleteTransactions,
+        ],
+    },
     purchases: {
         title: 'Purchases',
         permissions: [
@@ -433,7 +467,6 @@ const HIDDEN_FROM_UI_PERMISSIONS = [
     Permissions.ViewPartnerDashboard,
     Permissions.SetPermissions,
     Permissions.ManageUsers,
-    Permissions.ViewTransactions,
     Permissions.ViewFilterbutton,
     Permissions.PrintQR,
     Permissions.ViewPaymentmethods,
@@ -862,14 +895,19 @@ const ManagePermissionsPage: React.FC = () => {
             if (isChecked) {
                 return { ...prev, [role]: [...new Set([...currentPermissions, permission])] };
             } else {
-                return { ...prev, [role]: currentPermissions.filter(p => p !== permission) };
+                const toRemove: Permissions[] =
+                    permission === Permissions.ViewTransactions
+                        ? [permission, ...TRANSACTION_CHILD_PERMISSIONS]
+                        : [permission];
+                return { ...prev, [role]: currentPermissions.filter(p => !toRemove.includes(p)) };
             }
         });
     };
     // NEW: popup ke Confirm par master permission + jo tick karna chahte the, dono on
     const handleEnableReportsFromPrompt = () => {
         if (blockedPrompt) {
-            handlePermissionChange(blockedPrompt.role, Permissions.ViewReports, true);
+            const parent = getParentPermission(blockedPrompt.permission) ?? Permissions.ViewReports;
+            handlePermissionChange(blockedPrompt.role, parent, true);
             handlePermissionChange(blockedPrompt.role, blockedPrompt.permission, true);
         }
         setBlockedPrompt(null);
@@ -881,8 +919,11 @@ const ManagePermissionsPage: React.FC = () => {
             const current = prev[role] || [];
             const eligible = perms.filter(p => !(isBasicPlan && !BASIC_ALLOWED_PERMISSIONS.includes(p)));
             if (select) {
-                const masterOn = perms.includes(Permissions.ViewReports) || current.includes(Permissions.ViewReports);
-                const toAdd = eligible.filter(p => !(NESTED_PERMISSIONS.includes(p) && !masterOn));
+                const toAdd = eligible.filter(p => {
+                    const parent = getParentPermission(p);
+                    if (!parent) return true;
+                    return perms.includes(parent) || current.includes(parent);
+                });
                 return { ...prev, [role]: [...new Set([...current, ...toAdd])] };
             }
             return { ...prev, [role]: current.filter(p => !eligible.includes(p)) };
@@ -1003,18 +1044,21 @@ const ManagePermissionsPage: React.FC = () => {
     const renderCb = (role: string, permission: Permissions) => {
         const lockedByPlan = isBasicPlan && !BASIC_ALLOWED_PERMISSIONS.includes(permission);
         const checked = has(role, permission);
-        const blockedByReports =
-            NESTED_PERMISSIONS.includes(permission) && !has(role, Permissions.ViewReports) && !checked;
+        const parent = getParentPermission(permission);
+        const blockedByParent = !!parent && !has(role, parent) && !checked;
+        const parentLabel = parent === Permissions.ViewTransactions
+            ? 'Open Transactions page'
+            : 'Open Reports & Settings tabs';
         return (
             <Cb
                 checked={checked}
                 locked={lockedByPlan}
                 disabled={lockedByPlan}
-                dimmed={blockedByReports}
+                dimmed={blockedByParent}
                 label={`${role}: ${PERMISSION_LABELS[permission] || permission}`}
-                title={lockedByPlan ? 'Upgrade to Pro/Enterprise to unlock' : blockedByReports ? 'Turn on "Open Reports & Settings tabs" first' : undefined}
+                title={lockedByPlan ? 'Upgrade to Pro/Enterprise to unlock' : blockedByParent ? `Turn on "${parentLabel}" first` : undefined}
                 onToggle={() => {
-                    if (blockedByReports) {
+                    if (blockedByParent) {
                         setBlockedPrompt({ role, permission });   // popup dikhao, tick mat karo
                         return;
                     }
@@ -1347,9 +1391,11 @@ const ManagePermissionsPage: React.FC = () => {
             {blockedPrompt && (
                 <Modal
                     message={
-                        SETTINGS_PAGE_PERMISSIONS.includes(blockedPrompt.permission)
-                            ? `${PERMISSION_LABELS[blockedPrompt.permission] || 'This setting'} needs the Settings tab. Confirm to turn on "Open Reports & Settings tabs" for ${blockedPrompt.role} too.`
-                            : `${PERMISSION_LABELS[blockedPrompt.permission] || 'This report'} needs the Reports tab. Confirm to turn on "Open Reports & Settings tabs" for ${blockedPrompt.role} too.`
+                        TRANSACTION_CHILD_PERMISSIONS.includes(blockedPrompt.permission)
+                            ? `${PERMISSION_LABELS[blockedPrompt.permission] || 'This action'} needs the Transactions page. Confirm to turn on "Open Transactions page" for ${blockedPrompt.role} too.`
+                            : SETTINGS_PAGE_PERMISSIONS.includes(blockedPrompt.permission)
+                                ? `${PERMISSION_LABELS[blockedPrompt.permission] || 'This setting'} needs the Settings tab. Confirm to turn on "Open Reports & Settings tabs" for ${blockedPrompt.role} too.`
+                                : `${PERMISSION_LABELS[blockedPrompt.permission] || 'This report'} needs the Reports tab. Confirm to turn on "Open Reports & Settings tabs" for ${blockedPrompt.role} too.`
                     }
                     type={State.ERROR}
                     showConfirmButton={true}

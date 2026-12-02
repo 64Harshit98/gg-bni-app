@@ -16,6 +16,8 @@ export enum Permissions {
     ViewCatalogue = 'ViewCatalogue',
     // Transactions
     ViewTransactions = 'ViewTransactions',
+    EditTransactions = 'EditTransactions',       // Transactions page: edit bill (nested under ViewTransactions)
+    DeleteTransactions = 'DeleteTransactions',   // Transactions page: delete bill (nested under ViewTransactions)
     ViewPurchaseTransactions = 'ViewPurchaseTransactions',
     ViewFilterbutton = 'ViewFilterbutton',
     ViewEditReturn = 'ViewEditReturn',

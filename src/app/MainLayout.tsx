@@ -29,10 +29,11 @@ import { useKeyboardShortcuts } from '../Pages/Master/Purchase/hooks/useKeyboard
 
 // Page shortcuts: G + key = go to page, A + key = add something.
 // Keys are matched by sidebar label; fix the labels here if bottomRoutes uses different names.
+// Alt + letter shortcuts
 const NAV_KEYS: Record<string, string> = {
-  Transactions: 'g t',
-  Home: 'g h',
-  Account: 'g a',
+  Transactions: 'alt t',
+  Home: 'alt h',
+  Account: 'alt a',
 };
 
 const MainLayout = () => {
@@ -266,12 +267,12 @@ const MainLayout = () => {
   const sidebarNavItems = navItems.map((i) => ({ ...i, shortcut: NAV_KEYS[i.label] }));
 
   const quickActions: QuickAction[] = [
-    { key: 'sales', shortcut: 'a s', to: ROUTES.SALES, icon: <ShoppingCart className="size-4" />, label: 'Add Sales', permission: Permissions.CreateSales },
-    { key: 'purchase', shortcut: 'a p', to: ROUTES.PURCHASE, icon: <PackagePlus className="size-4" />, label: 'Add Purchase', permission: Permissions.CreatePurchase },
-    { key: 'item', shortcut: 'a i', to: ROUTES.ITEM_ADD, icon: <Plus className="size-4" />, label: 'Add Item', permission: Permissions.ManageItems },
-    { key: 'barcode', shortcut: 'a b', to: ROUTES.PRINTQR, icon: <Scan className="size-4" />, label: 'Add Barcode', permission: Permissions.PrintQR },
-    { key: 'user', shortcut: 'a u', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Permissions.CreateUsers, onClick: () => setIsAddUserModalOpen(true) },
-    { key: 'expense', shortcut: 'a e', icon: <Receipt className="size-4" />, label: 'Add Expense', permission: Permissions.ViewReports, onClick: () => setIsExpenseModalOpen(true) },
+    { key: 'sales', shortcut: 'alt s', to: ROUTES.SALES, icon: <ShoppingCart className="size-4" />, label: 'Add Sales', permission: Permissions.CreateSales },
+    { key: 'purchase', shortcut: 'alt p', to: ROUTES.PURCHASE, icon: <PackagePlus className="size-4" />, label: 'Add Purchase', permission: Permissions.CreatePurchase },
+    { key: 'item', shortcut: 'alt i', to: ROUTES.ITEM_ADD, icon: <Plus className="size-4" />, label: 'Add Item', permission: Permissions.ManageItems },
+    { key: 'barcode', shortcut: 'alt b', to: ROUTES.PRINTQR, icon: <Scan className="size-4" />, label: 'Add Barcode', permission: Permissions.PrintQR },
+    { key: 'user', shortcut: 'alt u', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Permissions.CreateUsers, onClick: () => setIsAddUserModalOpen(true) },
+    { key: 'expense', shortcut: 'alt e', icon: <Receipt className="size-4" />, label: 'Add Expense', permission: Permissions.ViewReports, onClick: () => setIsExpenseModalOpen(true) },
   ];
 
     const shortcutKeys = [...sidebarNavItems, ...quickActions]

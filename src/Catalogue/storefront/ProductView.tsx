@@ -9,6 +9,8 @@ import { productState } from './productState';
 import { PriceBlock, QtyStepper, Tag, btnClass, toneClass } from './StoreUI';
 import { formatINR, getItemImages, getPriceRounding, roundToInterval } from './storefront.utils';
 import { ZoomPhoto } from './ZoomPhoto';
+import { OffersStrip } from '../../Catalogue/storefront/OfferStrip';
+import { getVisibleOffers } from '../../Catalogue/Orders/hooks/offers';
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -75,6 +77,7 @@ export const ProductView: React.FC<Props> = (p) => {
     useEffect(() => { setPhoto(0); setTierId('__base__'); setQty(minQty); setAddOnSel({}); setAddOnOpen(false); }, [item.id, minQty]);
 
     const s = productState(item, settings, 0);
+    const offers = useMemo(() => getVisibleOffers(settings?.offers, item.id), [settings?.offers, item.id]);
     // Round off setting from Catalogue Sales Settings (missing fields fall back to ON, nearest 1)
     const rounding = useMemo(
         () => getPriceRounding(settings),
@@ -296,6 +299,8 @@ export const ProductView: React.FC<Props> = (p) => {
                             </table>
                         </div>
                     )}
+
+                    {pricesVisible && offers.length > 0 && <OffersStrip offers={offers} />}
 
                     {/* Buy row: sticky at the bottom on phones */}
                     <div className={cx('inset-x-0 bottom-0 flex gap-3 border-t border-sf-line bg-white px-4 pb-5 pt-3 shadow-sf-float md:static md:z-auto md:grid md:border-0 md:bg-transparent md:p-0 md:shadow-none',

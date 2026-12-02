@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { doc, collection, serverTimestamp, runTransaction } from 'firebase/firestore';
 import { db } from '../../../lib/Firebase';
 import type { CartItem, Address } from '../checkOut.types';
-import { buildOrderLineItems, cartLineTotals, computeOrderLevelTotals, deriveTaxContext } from '../checkOut.calculations';
+import { applyOfferToCart, buildOrderLineItems, cartLineTotals, computeOrderLevelTotals, deriveTaxContext } from '../checkOut.calculations';
 import { evaluateOffer, isOfferLive, offerTitle, type StoreOffer } from '../../../Catalogue/Orders/hooks/offers';
 import { safeGet, safeRemove } from '../../../lib/safeStorage';
 import { getMaxOrderQty } from '../../storefront/productState';
@@ -19,7 +19,7 @@ interface UsePlaceOrderParams {
     specialInstruction: string;
     scheme: string;
     taxType: string;
-        applyExclusiveTax: boolean;
+    applyExclusiveTax: boolean;
     /** Offer the customer applied in the cart; re-checked inside the transaction */
     offer?: { id: string; title: string; discountType: 'flat' | 'percent'; discountValue: number; amount: number } | null;
     setShowAlert: (show: boolean) => void;
@@ -39,13 +39,14 @@ export const usePlaceOrder = ({
     specialInstruction,
     scheme,
     taxType,
-        applyExclusiveTax,
+    applyExclusiveTax,
     offer,
     setShowAlert,
 }: UsePlaceOrderParams) => {
     const [isPlacing, setIsPlacing] = useState(false);
     const [orderSuccess, setOrderSuccess] = useState(false);
-    const [placedOrderId, setPlacedOrderId] = useState<string | null>(null);
+        const [placedOrderId, setPlacedOrderId] = useState<string | null>(null);
+    const [placeError, setPlaceError] = useState<{ kind: 'offer' | 'limit' | 'generic'; title: string; message: string } | null>(null);
 
     const placeOrder = async () => {
         // Immediate lock to prevent double-clicks
@@ -60,7 +61,8 @@ export const usePlaceOrder = ({
             return;
         }
 
-        setIsPlacing(true);
+               setIsPlacing(true);
+        setPlaceError(null);
 
         try {
             const settingsRef = doc(db, "companies", effectiveCompanyId!, "settings", "catalogue-sales-settings");
@@ -104,7 +106,7 @@ export const usePlaceOrder = ({
                     }
                 }
 
-                               // Offer usage (per customer): reads must stay before the first write
+                // Offer usage (per customer): reads must stay before the first write
                 const usagePhone = (billing.phone || readLeadData().number || '').replace(/\D/g, '').slice(-10);
                 const usageRef = offer?.id && usagePhone
                     ? doc(db, 'companies', effectiveCompanyId!, 'offerUsage', `${offer.id}_${usagePhone}`)
@@ -136,20 +138,11 @@ export const usePlaceOrder = ({
                     const rate = rateById.get(String(c.id));
                     return rate === undefined ? c : { ...c, tax: rate };
                 });
-                const builtItems = buildOrderLineItems(taxedCart, liveTax.scheme, liveTax.taxType, liveTax.applyExclusiveTax);
-                // Orders / bill me naam ke saath amount dikhane ke liye add-on ka naam + price alag save karo.
-                // buildOrderLineItems cartItems ka hi map hai, isliye index se jodte hain (length match hone par hi).
-                const orderItems = builtItems.length === cartItems.length
-                    ? builtItems.map((oi: any, idx: number) => {
-                        const addOns = ((cartItems[idx] as any).addOns ?? []) as { name: string; price?: number }[];
-                        return addOns.length > 0
-                            ? { ...oi, addOnLines: addOns.map((a) => ({ name: a.name, price: Number(a.price) || 0 })) }
-                            : oi;
-                    })
-                    : builtItems;
-                                // Offer: fresh settings se dobara check (validity, total limit, per-customer limit, min order)
+                // Offer: fresh settings se dobara check (validity, total limit, per-customer limit, min order),
+                // phir discount seedha item prices mein (bill discount nahi)
                 let appliedOffer: { id: string; title: string; discountType: 'flat' | 'percent'; discountValue: number; amount: number } | null = null;
                 let offersAfterUse: StoreOffer[] | null = null;
+                let discountedCart = taxedCart;
                 if (offer?.id) {
                     const liveOffers = ((settingsSnap.exists() ? settingsSnap.data().offers : []) ?? []) as StoreOffer[];
                     const live = liveOffers.find((o) => o.id === offer.id);
@@ -160,11 +153,24 @@ export const usePlaceOrder = ({
                     if (live.perCustomerLimit > 0 && usedByCustomer >= live.perCustomerLimit) {
                         throw new Error('OFFER_INVALID::You have already used this offer the maximum number of times.');
                     }
-                    appliedOffer = { id: live.id, title: offerTitle(live), discountType: live.discountType, discountValue: live.discountValue, amount: ev.discount };
+                    const eligible = (id: string) => live.scope === 'cart' || (live.itemIds ?? []).includes(id);
+                    const applied = applyOfferToCart(taxedCart, ev.discount, liveTax.scheme, liveTax.taxType, eligible);
+                    discountedCart = applied.items;
+                                       appliedOffer = { id: live.id, title: offerTitle(live), discountType: live.discountType, discountValue: live.discountValue, amount: ev.discount };
                     offersAfterUse = liveOffers.map((o) => (o.id === live.id ? { ...o, usedCount: (o.usedCount ?? 0) + 1 } : o));
                 }
-                const offerAmount = appliedOffer?.amount ?? 0;
-                const orderTotals = computeOrderLevelTotals(orderItems, [], offerAmount);
+                const builtItems = buildOrderLineItems(discountedCart, liveTax.scheme, liveTax.taxType, liveTax.applyExclusiveTax);
+                // Orders / bill me naam ke saath amount dikhane ke liye add-on ka naam + price alag save karo.
+                // buildOrderLineItems cartItems ka hi map hai, isliye index se jodte hain (length match hone par hi).
+                const orderItems = builtItems.length === cartItems.length
+                    ? builtItems.map((oi: any, idx: number) => {
+                        const addOns = ((cartItems[idx] as any).addOns ?? []) as { name: string; price?: number }[];
+                        return addOns.length > 0
+                            ? { ...oi, addOnLines: addOns.map((a) => ({ name: a.name, price: Number(a.price) || 0 })) }
+                            : oi;
+                    })
+                    : builtItems;
+                const orderTotals = computeOrderLevelTotals(orderItems, [], 0);
 
                 // Upsert a standalone customer master record — same collection/path
                 // Sales writes to (companies/{id}/customers/{phone}), covered by a
@@ -208,7 +214,7 @@ export const usePlaceOrder = ({
                     roundOff: orderTotals.roundOff,
                     totalTax: Number(orderTotals.tax.toFixed(2)),
                     baseAmount: Number(orderTotals.itemsBase.toFixed(2)),
-                                        manualDiscount: offerAmount,
+                    manualDiscount: 0,
                     appliedOffer,
                     expenses: [],
                     gstScheme: liveTax.scheme,
@@ -224,7 +230,7 @@ export const usePlaceOrder = ({
 
                 // 3. WRITE: Register this number + move the counter past it
                 transaction.set(registryRef, { orderDocId: newOrderDoc.id, createdAt: serverTimestamp() });
-                                transaction.update(settingsRef, {
+                transaction.update(settingsRef, {
                     currentVoucherNumber: nextCounter,
                     ...(offersAfterUse ? { offers: offersAfterUse } : {}),
                     updatedAt: serverTimestamp()
@@ -292,21 +298,33 @@ export const usePlaceOrder = ({
 
             setCartItems([]);
 
-                } catch (e) {
+        } catch (e) {
             console.error("Critical Transaction Error:", e);
             const msg = e instanceof Error ? e.message : '';
-            if (msg.startsWith('ORDER_LIMIT::')) {
+                        if (msg.startsWith('ORDER_LIMIT::')) {
                 const [, name, limit] = msg.split('::');
-                alert(`You can order at most ${limit} of ${name}. Please reduce the quantity in your cart.`);
+                setPlaceError({
+                    kind: 'limit',
+                    title: 'Order limit reached',
+                    message: `You can order at most ${limit} of ${name}. Please reduce the quantity in your cart.`,
+                });
             } else if (msg.startsWith('OFFER_INVALID::')) {
-                alert(`${msg.split('::')[1]} Please remove the offer from your cart and try again.`);
+                setPlaceError({
+                    kind: 'offer',
+                    title: "This offer can't be used",
+                    message: msg.split('::')[1] || 'This offer does not apply to your order.',
+                });
             } else {
-                alert("Failed to place order. No numbers were skipped.");
+                setPlaceError({
+                    kind: 'generic',
+                    title: 'Could not place order',
+                    message: 'Something went wrong while placing your order. Please try again.',
+                });
             }
         } finally {
             setIsPlacing(false);
         }
     };
 
-    return { isPlacing, orderSuccess, placedOrderId, placeOrder };
+        return { isPlacing, orderSuccess, placedOrderId, placeOrder, placeError, clearPlaceError: () => setPlaceError(null) };
 };

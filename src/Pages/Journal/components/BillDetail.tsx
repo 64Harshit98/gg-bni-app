@@ -12,7 +12,7 @@ import {
   BADGE,
   BTN_PRIMARY,
   BTN_SECONDARY,
-    fmt,
+  fmt,
   fmt0,
   fmtCompact,
   fmtTotal,
@@ -37,13 +37,14 @@ const NUMBER_INDENT = 'xl:pl-[22px]';
 interface BillDetailProps {
   invoice: Invoice;
   showBilledBy: boolean;
-    pdfGenerating: string | null;
+  pdfGenerating: string | null;
   sharingPdfId: string | null;
   sendingPdf: boolean;
   onClose?: () => void;
   onSettle: (invoice: Invoice) => void;
   onPrint: (invoice: Invoice) => void;
-  onPrintQr: (invoice: Invoice) => void;
+  /** Ab use nahi hota (purchase par Print QR hata diya). Purane callers ke liye optional. */
+  onPrintQr?: (invoice: Invoice) => void;
   onTransport: (invoice: Invoice) => void;
   /** Opens the native (OS) share sheet for this bill; button hidden if the browser has no Web Share API. */
   onShare?: (invoice: Invoice) => void;
@@ -51,18 +52,18 @@ interface BillDetailProps {
   onEditPdc?: (invoice: Invoice, paymentIndex: number) => void;
   /** Sends through the connected WhatsApp provider; leave out when none is connected. */
   onRemind?: (invoice: Invoice) => void;
-    /** Leave out to hide the button (imported bills). */
+  /** Leave out to hide the button (imported bills). */
   onReturn?: (invoice: Invoice) => void;
   onEdit?: (invoice: Invoice) => void;
   /** Opens the label print page with this bill's items prefilled; purchase bills only. */
   onPrintLabels?: (invoice: Invoice) => void;
-    onDelete?: (invoice: Invoice) => void;
+  onDelete?: (invoice: Invoice) => void;
 }
 
 // Full bill (desktop side pane and mobile sheet): header and actions stay pinned,
 // the items and the breakdown scroll between them.
 export const BillDetail: React.FC<BillDetailProps> = ({
-    invoice,
+  invoice,
   showBilledBy,
   pdfGenerating,
   sharingPdfId,
@@ -70,7 +71,6 @@ export const BillDetail: React.FC<BillDetailProps> = ({
   onClose,
   onSettle,
   onPrint,
-  onPrintQr,
   onTransport,
   onShare,
   onEditPdc,
@@ -151,7 +151,7 @@ export const BillDetail: React.FC<BillDetailProps> = ({
                 {historyItem.modeOfReturn || 'Return'}
               </span>
             ))}
-                        {activeModes.map(([mode]) => (
+            {activeModes.map(([mode]) => (
               <span key={mode} className={`${BADGE} uppercase ${modeBadgeClass(mode)}`}>
                 {modeLabel(mode)}
               </span>
@@ -247,28 +247,14 @@ export const BillDetail: React.FC<BillDetailProps> = ({
           </button>
         )}
 
-        {/* Print (sale) / Print QR (purchase, item labels): primary, except on an unpaid bill where Settle takes the primary slot */}
-        {isSale && (
-          <button
-            onClick={(e) => { e.stopPropagation(); onPrint(invoice); }}
-            disabled={pdfGenerating === invoice.id}
-            className={invoice.status === 'Unpaid' ? `${BTN_SECONDARY} xl:px-3` : `${BTN_PRIMARY} w-full xl:w-auto xl:px-3`}
-          >
-            {pdfGenerating === invoice.id ? <Spinner /> : 'Print'}
-          </button>
-        )}
-        {!isSale && (
-          <ShowWrapper requiredPermission={Permissions.HiddenProFeatures}>
-            <ShowWrapper requiredPermission={Permissions.PrintQR}>
-              <button
-                onClick={(e) => { e.stopPropagation(); onPrintQr(invoice); }}
-                className={invoice.status === 'Unpaid' ? `${BTN_SECONDARY} xl:px-3` : `${BTN_PRIMARY} w-full xl:w-auto xl:px-3`}
-              >
-                Print QR
-              </button>
-            </ShowWrapper>
-          </ShowWrapper>
-        )}
+        {/* Print: sale aur purchase dono. Unpaid bill par Settle primary rehta hai */}
+        <button
+          onClick={(e) => { e.stopPropagation(); onPrint(invoice); }}
+          disabled={pdfGenerating === invoice.id}
+          className={invoice.status === 'Unpaid' ? `${BTN_SECONDARY} xl:px-3` : `${BTN_PRIMARY} w-full xl:w-auto xl:px-3`}
+        >
+          {pdfGenerating === invoice.id ? <Spinner /> : 'Print'}
+        </button>
 
         {hasTransportInfo && (
           <button
@@ -280,7 +266,7 @@ export const BillDetail: React.FC<BillDetailProps> = ({
         )}
 
         {onShare && typeof navigator !== 'undefined' && 'share' in navigator && (
-                    <button
+          <button
             onClick={(e) => { e.stopPropagation(); onShare(invoice); }}
             disabled={sharingPdfId === invoice.id}
             className={`${BTN_SECONDARY} xl:px-3`}
@@ -299,7 +285,7 @@ export const BillDetail: React.FC<BillDetailProps> = ({
           </button>
         )}
 
-               {onReturn && (
+        {onReturn && (
           <ShowWrapper requiredPermission={Permissions.HiddenProFeatures}>
             <button
               onClick={(e) => { e.stopPropagation(); onReturn(invoice); }}
@@ -310,15 +296,13 @@ export const BillDetail: React.FC<BillDetailProps> = ({
           </ShowWrapper>
         )}
 
-                {onEdit && (
-          <ShowWrapper requiredPermission={Permissions.HiddenProFeatures}>
-            <button
-              onClick={(e) => { e.stopPropagation(); onEdit(invoice); }}
-              className={`${BTN_SECONDARY} xl:px-3`}
-            >
-              Edit
-            </button>
-          </ShowWrapper>
+        {onEdit && (
+          <button
+            onClick={(e) => { e.stopPropagation(); onEdit(invoice); }}
+            className={`${BTN_SECONDARY} xl:px-3`}
+          >
+            Edit
+          </button>
         )}
 
         {!isSale && onPrintLabels && (invoice.items?.length || 0) > 0 && (
@@ -330,7 +314,7 @@ export const BillDetail: React.FC<BillDetailProps> = ({
           </button>
         )}
 
-                {invoice.status === 'Paid' && onDelete && (
+        {invoice.status === 'Paid' && onDelete && (
           <button
             onClick={(e) => { e.stopPropagation(); onDelete(invoice); }}
             aria-label="Delete bill"

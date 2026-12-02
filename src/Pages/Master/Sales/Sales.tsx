@@ -333,6 +333,8 @@ const Sales: React.FC = () => {
 
     // Quick-add / New item sheet (declared before useSalesCart: the scanner callback uses it)
     const [quickSheet, setQuickSheet] = useState<{ mode: 'create'; name: string } | { mode: 'edit'; lineId: string } | null>(null);
+    // Barcode that was scanned and not found: attached to the new item created from the sheet
+    const [pendingBarcode, setPendingBarcode] = useState('');
 
     const {
         items, setItems,
@@ -397,7 +399,10 @@ const Sales: React.FC = () => {
         setModal,
         companyId: currentUser?.companyId,
         // Scanned barcode not in catalogue → open the "New item" sheet instead of "Not found"
-        onUnknownBarcode: () => setQuickSheet({ mode: 'create', name: '' }),
+        onUnknownBarcode: (barcode: string) => {
+            setPendingBarcode(barcode);
+            setQuickSheet({ mode: 'create', name: '' });
+        },
     });
     // --- QUICK-ADD (item not in the catalogue yet; created when the bill is saved) ---
     // List view: typed in the search box, details filled in the cart row.
@@ -425,7 +430,8 @@ const Sales: React.FC = () => {
     const quickSheetLine: SalesItem | null | undefined = quickSheet?.mode === 'edit' ? items.find(i => i.id === quickSheet.lineId) : null;
     const handleQuickSheetSubmit = (d: QuickItemDetails) => {
         if (quickSheet?.mode === 'edit') applyNewItemDetails(quickSheet.lineId, d);
-        else handleQuickAddItem(d.name, d);
+        else handleQuickAddItem(d.name, d, pendingBarcode);
+        setPendingBarcode('');
         setQuickSheet(null);
     };
     const renderQuickItemSheet = () => (
@@ -442,11 +448,12 @@ const Sales: React.FC = () => {
                     quantity: Number(quickSheetLine.quantity) || 1,
                 }
                 : { name: quickSheet?.mode === 'create' ? quickSheet.name : '', tax: Number(salesSettings?.defaultTaxRate ?? 0) || 0, quantity: 1 }}
-            priceLabel="Selling price"
+                        priceLabel="Selling price"
             extraLabel="Purchase price"
+            note={quickSheet?.mode === 'create' && pendingBarcode ? `Barcode: ${pendingBarcode}` : undefined}
             isNameTaken={isCatalogueName}
             onSubmit={handleQuickSheetSubmit}
-            onClose={() => setQuickSheet(null)}
+            onClose={() => { setPendingBarcode(''); setQuickSheet(null); }}
         />
     );
     // Card view: "add as new item" tile, first in the grid while searching
@@ -454,7 +461,7 @@ const Sales: React.FC = () => {
         <button
             type="button"
             onClick={openGridQuickAdd}
-            className="flex flex-col items-center justify-center gap-1.5 min-h-[132px] p-3 rounded-sm border-2 border-dashed border-[#155dfc] bg-white text-[#155dfc] hover:bg-[#e6eeff] transition-colors text-center"
+            className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-sm border-2 border-dashed border-[#155dfc] bg-white text-[#155dfc] hover:bg-[#e6eeff] transition-colors text-center ${isCardImageView ? 'min-h-[132px]' : 'h-[100px]'}`}
         >
             <FiPlus size={22} />
             <span className="text-[13px] font-semibold leading-4 break-words [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">Add "{gridQuickAddName}"</span>
@@ -660,6 +667,18 @@ const Sales: React.FC = () => {
         const rest = sortedGridItems.filter(it => !inCart.has(it.id));
         return [...picked, ...rest];
     }, [sortedGridItems, items, selectedOnTop]);
+
+    // Lines sold below purchase price (warning only, does not block billing)
+    // Tier/pack lines skip: pack price vs per-unit purchasePrice compare nahi ho sakta
+    const belowCostLines = useMemo(
+        () => items.filter(l => {
+            if (l.isCustomAmount || l.tierId) return false;
+            const cost = Number(l.purchasePrice) || 0;
+            const price = parseFloat(String(l.customPrice ?? ''));
+            return cost > 0 && !isNaN(price) && cost - price > 0.01;
+        }),
+        [items]
+    );
 
     // Card view: a new category should always start from the top of the grid
     const gridScrollRef = useRef<HTMLDivElement>(null);
@@ -874,7 +893,7 @@ const Sales: React.FC = () => {
     const showQuickPrint = !isEditMode && !isCalculatorView;
     const startQuickPrint = () => {
         if (needsFullDrawer) { handleProceedToPayment(); return; }
-        if (validateBeforePayment()) setIsQuickPayOpen(true);
+        if (validateBeforePayment('print')) setIsQuickPayOpen(true);
     };
     const handleQuickPay = async (method: 'cash' | 'upi' | 'card') => {
         setIsQuickPayOpen(false);
@@ -2086,6 +2105,11 @@ const Sales: React.FC = () => {
                 {totalDiscount > 0 && (
                     <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-sm bg-[#e9faef] text-[#008236] text-[13px] font-medium">Customer saves ₹{fmtINR(totalDiscount)}</div>
                 )}
+                {belowCostLines.length > 0 && !showSampleCart && (
+                    <div className="px-3 py-2.5 rounded-sm bg-[#fff3dd] text-[#bb4d00] text-[13px] font-medium" role="status">
+                        Sold below purchase price: {belowCostLines.map(l => l.name).join(', ')}
+                    </div>
+                )}
             </div>
 
             {/* Pinned footer: grand total + pay button on one row */}
@@ -2216,7 +2240,7 @@ const Sales: React.FC = () => {
                             {renderCategoryRail()}
 
                             <TutorialStep step={4} {...tour} text="Tap an item to add it to the bill. Use + and − on the card to change the quantity." onNext={() => nextStep(5)} mobileArrowAlign="left">
-                                <div ref={gridScrollRef} data-tour="4" className="flex-1 min-w-0 overflow-y-auto grid grid-cols-2 md:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] auto-rows-max content-start gap-2 bg-[#eef2ff] px-2 pt-2.5 pb-20 md:px-3">
+                                <div ref={gridScrollRef} data-tour="4" className="flex-1 min-w-0 overflow-y-auto grid grid-cols-2 md:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] auto-rows-max content-start items-start gap-2 bg-[#eef2ff] px-2 pt-2.5 pb-20 md:px-3">
                                     {/* sample: first two plain items look selected during the tutorial */}
                                     {(() => { return null; })()}
                                     {renderGridQuickAddTile()}
@@ -2419,7 +2443,7 @@ const Sales: React.FC = () => {
 
                                         // ───────── COMPACT CARD (bina photo): bilkul original, koi change nahi ─────────
                                         return (
-                                            <div key={item.id} className="relative min-w-0">
+                                            <div key={item.id} className="relative min-w-0 h-[100px]">
                                                 <button
                                                     type="button"
                                                     aria-label={`Add one ${item.name}${isSelected ? `, ${quantity} in bill` : ''}`}

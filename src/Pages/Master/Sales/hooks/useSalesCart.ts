@@ -328,13 +328,17 @@ export const useSalesCart = ({
         discount2: 0,
     });
 
-    const handleQuickAddItem = (rawName: string, details?: Partial<QuickItemDetails>): string | null => {
+    const handleQuickAddItem = (
+        rawName: string,
+        details?: Partial<QuickItemDetails>,
+        barcode: string = ''
+    ): string | null => {
         const name = (details?.name ?? rawName ?? '').trim().replace(/\s+/g, ' ');
         if (!name) return null;
 
         // Same new name again → just one more of it
         const existing = items.find(i => isNewItemLine(i) && normalizeItemName(i.name) === normalizeItemName(name));
-        if (existing && !details) {
+        if (existing && !details && !barcode) {
             setItems(prev => prev.map(i => i.id === existing.id ? { ...i, quantity: (Number(i.quantity) || 0) + 1 } : i));
             setGridSearchQuery('');
             return existing.id;
@@ -357,7 +361,7 @@ export const useSalesCart = ({
             itemGroupId: '',
             stock: 0,
             amount: 0,
-            barcode: '',
+            barcode: barcode.trim(),
             restockQuantity: 0,
             unit: 'pcs',
             unitMultiplier: 1,

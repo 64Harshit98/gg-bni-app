@@ -43,7 +43,8 @@ interface BillDetailProps {
   onClose?: () => void;
   onSettle: (invoice: Invoice) => void;
   onPrint: (invoice: Invoice) => void;
-  onPrintQr: (invoice: Invoice) => void;
+  /** Ab use nahi hota (purchase par Print QR hata diya). Purane callers ke liye optional. */
+  onPrintQr?: (invoice: Invoice) => void;
   onTransport: (invoice: Invoice) => void;
   /** Opens the native (OS) share sheet for this bill; button hidden if the browser has no Web Share API. */
   onShare?: (invoice: Invoice) => void;
@@ -70,7 +71,6 @@ export const BillDetail: React.FC<BillDetailProps> = ({
   onClose,
   onSettle,
   onPrint,
-  onPrintQr,
   onTransport,
   onShare,
   onEditPdc,
@@ -247,28 +247,14 @@ export const BillDetail: React.FC<BillDetailProps> = ({
           </button>
         )}
 
-        {/* Print (sale) / Print QR (purchase, item labels): primary, except on an unpaid bill where Settle takes the primary slot */}
-        {isSale && (
-          <button
-            onClick={(e) => { e.stopPropagation(); onPrint(invoice); }}
-            disabled={pdfGenerating === invoice.id}
-            className={invoice.status === 'Unpaid' ? `${BTN_SECONDARY} xl:px-3` : `${BTN_PRIMARY} w-full xl:w-auto xl:px-3`}
-          >
-            {pdfGenerating === invoice.id ? <Spinner /> : 'Print'}
-          </button>
-        )}
-        {!isSale && (
-          <ShowWrapper requiredPermission={Permissions.HiddenProFeatures}>
-            <ShowWrapper requiredPermission={Permissions.PrintQR}>
-              <button
-                onClick={(e) => { e.stopPropagation(); onPrintQr(invoice); }}
-                className={invoice.status === 'Unpaid' ? `${BTN_SECONDARY} xl:px-3` : `${BTN_PRIMARY} w-full xl:w-auto xl:px-3`}
-              >
-                Print QR
-              </button>
-            </ShowWrapper>
-          </ShowWrapper>
-        )}
+        {/* Print: sale aur purchase dono. Unpaid bill par Settle primary rehta hai */}
+        <button
+          onClick={(e) => { e.stopPropagation(); onPrint(invoice); }}
+          disabled={pdfGenerating === invoice.id}
+          className={invoice.status === 'Unpaid' ? `${BTN_SECONDARY} xl:px-3` : `${BTN_PRIMARY} w-full xl:w-auto xl:px-3`}
+        >
+          {pdfGenerating === invoice.id ? <Spinner /> : 'Print'}
+        </button>
 
         {hasTransportInfo && (
           <button

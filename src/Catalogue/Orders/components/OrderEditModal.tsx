@@ -725,6 +725,7 @@ export const OrderEditModal: React.FC<OrderEditModalProps> = ({
                                     type="number"
                                     placeholder="0"
                                     value={editDiscountPercent || ''}
+                                    onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                     onChange={(e) => handleDiscountPercentInputChange(e.target.value)}
                                     className={`${FIELD} h-11 text-right pr-8 text-sm`}
                                 />
@@ -794,6 +795,7 @@ export const OrderEditModal: React.FC<OrderEditModalProps> = ({
                                         type="number"
                                         placeholder="0"
                                         value={expense.amount}
+                                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                         onChange={(e) => handleExpenseAmountChange(expense.id, e.target.value)}
                                         className={`${FIELD} h-11 text-right pl-7 text-sm`}
                                     />

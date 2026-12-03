@@ -511,6 +511,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
                                                                 min={isPoints ? 0 : undefined}
                                                                 placeholder="0"
                                                                 value={val}
+                                                                onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                                                 onChange={(e) => handleSplitChange(m.value, isPoints ? e.target.value.replace(/[^\d]/g, '') : e.target.value)}
                                                                 aria-describedby={isPoints ? 'points-hint' : undefined}
                                                                 className="w-full min-w-0 bg-transparent text-right text-sm font-semibold tabular-nums text-[#0f172b] outline-none placeholder:font-normal placeholder:text-[#5b6b86] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"

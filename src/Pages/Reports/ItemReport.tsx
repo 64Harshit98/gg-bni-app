@@ -1670,9 +1670,9 @@ const ItemReport: React.FC = () => {
 
           {cfLabel && cfType === 'number' && (
             <>
-              <input type="number" placeholder="Min" value={cfMin} onChange={(e) => setCfMin(e.target.value)}
+              <input type="number" placeholder="Min" value={cfMin} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setCfMin(e.target.value)}
                 className="h-[38px] w-28 rounded-sm border border-slate-300 bg-white px-2 text-sm" />
-              <input type="number" placeholder="Max" value={cfMax} onChange={(e) => setCfMax(e.target.value)}
+              <input type="number" placeholder="Max" value={cfMax} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setCfMax(e.target.value)}
                 className="h-[38px] w-28 rounded-sm border border-slate-300 bg-white px-2 text-sm" />
             </>
           )}

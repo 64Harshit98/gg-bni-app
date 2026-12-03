@@ -124,14 +124,16 @@ export const generateThermalReceipt = async (
 
         const { addOnPdfText } = splitAddOns(item);
         const baseName = nameWithBase(item, qty > 0 ? taxableAmt / qty : 0);
-        const lines = Math.max(1, Math.ceil(baseName.length / charsPerLine));
+        // real wrap width in chars is a bit smaller than the estimate for wide glyphs
+        const lines = Math.max(1, Math.ceil(baseName.length / (charsPerLine * 0.85)));
         const addOnLinesEst = addOnPdfText
             ? addOnPdfText.split('\n').reduce((s, l) => s + Math.max(1, Math.ceil((l.length + 2) / charsPerLine)), 0)
             : 0;
-        itemsAreaHeight += ((lines + addOnLinesEst) * 3) + 2;
-
         const nameImg = needsImageText(baseName) ? textToImage(baseName, nameWrapWidth, 7) : null;
-        if (nameImg) itemsAreaHeight += nameImg.heightMm;
+
+        // If the name is drawn as an image, its height replaces the text-line estimate
+        const nameBlockHeight = nameImg ? Math.max(3, nameImg.heightMm) : lines * 3;
+        itemsAreaHeight += nameBlockHeight + (addOnLinesEst * 2.8) + 3;
 
         return { name: baseName, nameImg, addOnText: addOnPdfText, qty, rate: displayPrice, hasMrp, amount: finalAmount };
     });
@@ -279,8 +281,10 @@ export const generateThermalReceipt = async (
 
         let rowY: number;
         if (item.nameImg) {
-            doc.addImage(item.nameImg.dataUrl, 'PNG', margin, currentY - 2.5, nameWrapWidth, item.nameImg.heightMm);
-            rowY = currentY - 2.5 + item.nameImg.heightMm;
+            const imgTop = currentY - 2.5;
+            doc.addImage(item.nameImg.dataUrl, 'PNG', margin, imgTop, nameWrapWidth, item.nameImg.heightMm);
+            // keep at least one text line of height, plus a small breathing gap
+            rowY = Math.max(currentY + 1, imgTop + item.nameImg.heightMm) + 1;
         } else {
             doc.text(nameLines, margin, currentY);
             rowY = currentY + (nameLines.length * 3);
@@ -290,10 +294,11 @@ export const generateThermalReceipt = async (
             doc.setFontSize(6);
             doc.text(addOnLines, margin + 1, rowY);
             doc.setFontSize(7);
-            rowY += addOnLines.length * 3;
+            rowY += addOnLines.length * 2.8 + 0.5;
         }
 
-        currentY = rowY + 1;
+        // uniform gap between item rows so two rows never clip together
+        currentY = rowY + 1.5;
     });
 
     currentY += 1;

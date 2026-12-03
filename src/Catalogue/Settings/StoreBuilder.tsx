@@ -61,6 +61,10 @@ const summary = (s: StoreSection, cats: ItemGroup[]): string => {
 
 const clean = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 
+// Preview frame never taller than the visible screen (13rem = top bar + toggle + label + spacing)
+const PREVIEW_FRAME_H = 'min(520px, calc(100vh - 13rem))';
+const PREVIEW_SCALE = { phone: 0.62, computer: 0.2 } as const;
+
 /** Owner page: build the shop's customer-facing Store page from sections (text and images only). */
 const StoreBuilder: React.FC = () => {
     const { currentUser } = useAuth();
@@ -462,10 +466,21 @@ const StoreBuilder: React.FC = () => {
                                     </button>
                                 ))}
                             </div>
-                            <div className="h-[520px] w-[242px] overflow-hidden rounded-[20px] border border-sf-line bg-sf-canvas shadow-sf-float">
-                                <div className={cx('pointer-events-none origin-top-left overflow-hidden', previewMode === 'phone' ? 'h-[840px] w-[390px] scale-[.62]' : 'h-[1560px] w-[1210px] scale-[.2]')}>{preview}</div>
+                            <div style={{ height: PREVIEW_FRAME_H }} className="w-[242px] overflow-hidden rounded-[20px] border border-sf-line bg-sf-canvas shadow-sf-float">
+                                <div
+                                    key={previewMode}
+                                    onClickCapture={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                                    style={{
+                                        height: `calc(${PREVIEW_FRAME_H} / ${PREVIEW_SCALE[previewMode]})`,
+                                        transform: `scale(${PREVIEW_SCALE[previewMode]})`,
+                                    }}
+                                    className={cx(
+                                        'origin-top-left overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&_a]:pointer-events-none [&_button]:pointer-events-none',
+                                        previewMode === 'phone' ? 'w-[390px]' : 'w-[1210px]'
+                                    )}
+                                >{preview}</div>
                             </div>
-                            <span className="text-xs text-slate-500">Live preview · unsaved changes included</span>
+                            <span className="text-xs text-slate-500">Live preview · scroll to see more · unsaved changes included</span>
                         </section>
                     </TutorialStep>
                 </div>

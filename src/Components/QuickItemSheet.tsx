@@ -16,7 +16,9 @@ interface QuickItemSheetProps {
   /** "Purchase price" (Sales) / "Sale price" (Purchase) */
   extraLabel: string;
   /** True when an item with this name already exists in the catalogue. */
-  isNameTaken?: (name: string) => boolean;
+    isNameTaken?: (name: string) => boolean;
+  /** Small line under the title, e.g. the scanned barcode */
+  note?: string;
   onSubmit: (details: QuickItemDetails) => void;
   onClose: () => void;
 }
@@ -34,6 +36,7 @@ export const QuickItemSheet = ({
   priceLabel,
   extraLabel,
   isNameTaken,
+  note,
   onSubmit,
   onClose,
 }: QuickItemSheetProps) => {
@@ -122,7 +125,8 @@ export const QuickItemSheet = ({
         <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-2">
           <div className="min-w-0">
             <h2 className="m-0 text-base font-semibold text-[#0f172b]">{mode === 'create' ? 'New item' : 'New item details'}</h2>
-            <p className="m-0 text-xs text-[#45556c]">Saved to your items when this bill is saved</p>
+                        <p className="m-0 text-xs text-[#45556c]">Saved to your items when this bill is saved</p>
+            {note && <p className="m-0 mt-0.5 text-xs font-medium text-[#155dfc]">{note}</p>}
           </div>
           <button type="button" onClick={onClose} aria-label="Close"
             className="inline-flex items-center justify-center w-9 h-9 rounded-sm text-[#45556c] hover:bg-[#f5f7ff] flex-shrink-0">

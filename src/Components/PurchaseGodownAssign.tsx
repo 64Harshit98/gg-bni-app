@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { SHOP_ID, SHOP_NAME, type Godown } from '../Pages/hooks/useStockTransfer';
-import { GodownModal } from './GodownModal'; 
-import { db } from '../lib/Firebase'; 
+import { GodownModal } from './GodownModal';
+import { db } from '../lib/Firebase';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 
 export interface AssignableItem {
@@ -220,6 +220,7 @@ export const PurchaseGodownAssignModal = ({ isOpen, items, godowns, companyId, o
                       <input
                         type="number"
                         value={row.quantity === 0 ? '' : row.quantity}
+                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
                         onChange={e => updateRowQuantity(item.id, row.rowId, e.target.value)}
                         placeholder="Qty"
                         className="w-20 border rounded-sm p-1.5 text-xs bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500"

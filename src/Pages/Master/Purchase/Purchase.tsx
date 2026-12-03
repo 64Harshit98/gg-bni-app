@@ -12,7 +12,8 @@ import { Spinner } from '../../../constants/Spinner';
 import {
   FiTrash2, FiEdit, FiCamera, FiX, FiSearch, FiMoreHorizontal,
   FiFileText, FiMaximize, FiAlertTriangle, FiCheckCircle, FiInfo, FiPackage, FiPlus,
-        FiChevronUp, FiChevronRight, FiMinus, FiSliders, FiTrendingUp,
+  FiChevronUp, FiChevronRight, FiMinus, FiSliders, FiTrendingUp,
+  FiCheck, FiShare2,
 } from 'react-icons/fi';
 import { ItemEditDrawer } from '../../../Components/ItemDrawer';
 import BackButton from '../../../Components/BackButton';
@@ -26,7 +27,7 @@ import { GenericBillFooter } from '../../../Components/Footer';
 import { CartLinesCompact } from '../../../Components/CartLinesCompact';
 import { QuickItemSheet } from '../../../Components/QuickItemSheet';
 import { looksLikeBarcode, normalizeItemName, type QuickItemDetails } from '../../../lib/quickAddItems';
-import { IconScanCircle } from '../../../constants/Icons';
+import { IconScanCircle, IconPrint } from '../../../constants/Icons';
 import { PurchaseGodownAssignModal } from '../../../Components/PurchaseGodownAssign';
 import type { PurchaseItem, PurchaseDocumentData, Purchase } from './purchase.types';
 import { calculatePurchaseTotals } from './purchase.calculations';
@@ -40,6 +41,7 @@ import {
   usePurchaseGodownAssignment,
   usePurchasePayment,
   usePurchaseSmartScan,
+  usePurchaseCommunication,
 } from './hooks';
 import { normalizeUnit } from './hooks/usePurchaseSmartScan';
 import { rememberScanAliases } from '../../../lib/scanAliases';
@@ -152,8 +154,8 @@ const PurchasePage: React.FC = () => {
   const [tierPickerItem, setTierPickerItem] = useState<Item | null>(null);
   const [isFooterExpanded, setIsFooterExpanded] = useState(false);
   const [isTabletBreakdownOpen, setIsTabletBreakdownOpen] = useState(false);
-    const [isMoreOpen, setIsMoreOpen] = useState(false);
-    const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [showPhotos, setShowPhotos] = useState<boolean | null>(null);
 
@@ -262,9 +264,14 @@ const PurchasePage: React.FC = () => {
     openGridQuickAdd();
   };
   const quickSheetLine: PurchaseItem | null | undefined = quickSheet?.mode === 'edit' ? items.find(i => i.id === quickSheet.lineId) : null;
-  const handleQuickSheetSubmit = (d: QuickItemDetails) => {
-    if (quickSheet?.mode === 'edit') applyNewItemDetails(quickSheet.lineId, d);
-    else handleQuickAddItem(d.name, d);
+    const handleQuickSheetSubmit = (d: QuickItemDetails) => {
+    if (quickSheet?.mode === 'edit') {
+      applyNewItemDetails(quickSheet.lineId, d);
+      setModal({ message: `"${d.name}" details saved. It will be added to inventory when you record this purchase.`, type: State.SUCCESS });
+      setTimeout(() => setModal(null), 2500);
+    } else {
+      handleQuickAddItem(d.name, d);
+    }
     setQuickSheet(null);
   };
   const renderQuickItemSheet = () => (
@@ -635,8 +642,10 @@ const PurchasePage: React.FC = () => {
           : 0;
       }
 
-      return {
+            return {
         ...ci,
+        isNewItem: false,
+        scanSuggestionId: undefined,
         // "(Not in DB)" flag always goes away, so hasUnlinkedItems becomes false
         name: linkNameChoice === 'inventory' ? picked.name : stripUnlinkedFlag(ci.name),
         productId: picked.id,
@@ -732,6 +741,12 @@ const PurchasePage: React.FC = () => {
   };
 
   const {
+    savedPurchaseData, setSavedPurchaseData,
+    printingPdf, sharingPdf,
+    handlePrintAction, handleSharePdf,
+  } = usePurchaseCommunication({ currentUser, purchaseSettings, setModal });
+
+  const {
     showPrintQrModal,
     handleProceedToPayment,
     handleSavePurchase,
@@ -765,6 +780,7 @@ const PurchasePage: React.FC = () => {
     godownAssignments,
     setGodownAssignments,
     rateAudit: rateAlertEnabled ? { supplierId: rateAlert.supplierId, forLine: rateAlert.auditFor } : undefined,
+    setSavedPurchaseData,
   });
   // ---------- Tutorial ----------
   const nextStep = useCallback((n: number) => {
@@ -1028,35 +1044,82 @@ const PurchasePage: React.FC = () => {
   );
 
   // Desktop (xl+) summary panel — card view also lists the cart lines (like Sales), list view already shows them on the left
-  const renderSummaryPanel = (showLines = false) => (
-    <aside className="hidden xl:flex xl:w-[360px] flex-shrink-0 flex-col gap-4 h-full p-5 overflow-y-auto bg-[#ffffff] border-l border-[#dfe6fb] z-10">
-      {renderSupplierCard()}
-      <div className="border-t border-[#dfe6fb]" />
-      <div className="flex items-center justify-between">
-        <h2 className="m-0 text-base font-semibold text-[#0f172b]">Purchase summary</h2>
-        <div className="flex items-center gap-2">
-          <span className={BADGE}>{totalQuantity} {totalQuantity === 1 ? 'item' : 'items'}</span>
-          {showLines && !isTutorialActive && items.length > 0 && (
-            <button type="button" onClick={handleClearCart} className={BTN_CLEAR}><FiTrash2 size={14} /> Clear</button>
+    const renderSummaryPanel = (showLines = false) => (
+    <aside className="hidden xl:flex xl:w-[360px] flex-shrink-0 flex-col h-full bg-[#ffffff] border-l border-[#dfe6fb] z-10 overflow-hidden">
+      {/* Scrollable area: supplier + summary + cart lines + totals breakdown */}
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-4 p-5">
+        {renderSupplierCard()}
+        <div className="border-t border-[#dfe6fb]" />
+        <div className="flex items-center justify-between">
+          <h2 className="m-0 text-base font-semibold text-[#0f172b]">Purchase summary</h2>
+          <div className="flex items-center gap-2">
+            <span className={BADGE}>{totalQuantity} {totalQuantity === 1 ? 'item' : 'items'}</span>
+            {showLines && !isTutorialActive && items.length > 0 && (
+              <button type="button" onClick={handleClearCart} className={BTN_CLEAR}><FiTrash2 size={14} /> Clear</button>
+            )}
+          </div>
+        </div>
+        {showLines && displayItems.length > 0 && (
+          <CartLinesCompact
+            items={displayItems}
+            getUnitPrice={(i) => Number(i.purchasePrice) || 0}
+            onQuantityChange={handleQuantityChange}
+            onDelete={handleDeleteItem}
+            getPriceFlag={(i) => decoratePurchaseLine(i).priceFlag}
+            onEditNewItem={(i) => setQuickSheet({ mode: 'edit', lineId: i.id })}
+          />
+        )}
+        {showLines && rateChangeBanner()}
+
+        {/* Totals breakdown — scrolls with the lines */}
+        <div className="border-t border-[#dfe6fb] pt-3 space-y-1.5 text-sm">
+          {Number(totalMrp) > 0 && (
+            <div className="flex justify-between gap-4">
+              <span className="text-[#5b6b86]">MRP value</span>
+              <span className="tabular-nums text-[#5b6b86]">₹{fmtINR(Number(totalMrp))}</span>
+            </div>
           )}
+          <div className="flex justify-between gap-4">
+            <span className="text-[#45556c]">Items cost (Qty {totalQuantity})</span>
+            <span className="font-medium tabular-nums text-[#0f172b]">₹{fmtINR(subtotal)}</span>
+          </div>
+          {displayTaxTotal && (
+            <div className="flex justify-between gap-4">
+              <span className="text-[#155dfc]">GST input credit</span>
+              <span className="font-medium tabular-nums text-[#155dfc]">+ ₹{fmtINR(taxAmount)}</span>
+            </div>
+          )}
+          {Number(roundingOffAmount) !== 0 && (
+            <div className="flex justify-between gap-4">
+              <span className="text-[#45556c]">Round off</span>
+              <span className="font-medium tabular-nums text-[#0f172b]">
+                {Number(roundingOffAmount) > 0 ? '+' : '−'} ₹{fmtINR(Math.abs(Number(roundingOffAmount)))}
+              </span>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-4 border-t border-[#dfe6fb] pt-3 mt-2">
+            <span className="text-sm font-medium text-[#45556c]">Grand total</span>
+            <span className="text-2xl font-bold tabular-nums text-[#0f172b]">₹{fmtINR(finalAmount)}</span>
+          </div>
+          <p className="m-0 pt-1 text-center text-xs text-[#5b6b86]">You choose how it's paid in the next step</p>
         </div>
       </div>
-      {showLines && displayItems.length > 0 && (
-        <CartLinesCompact
-          items={displayItems}
-          getUnitPrice={(i) => Number(i.purchasePrice) || 0}
-          onQuantityChange={handleQuantityChange}
-          onDelete={handleDeleteItem}
-          getPriceFlag={(i) => decoratePurchaseLine(i).priceFlag}
-          onEditNewItem={(i) => setQuickSheet({ mode: 'edit', lineId: i.id })}
-        />
-      )}
-      {showLines && rateChangeBanner()}
-      <TutorialStep step={4} {...tour} text="Check the total here, then record the purchase." onNext={finishTutorial} isLast position="top">
-        <div>
-          <GenericBillFooter {...footerProps} />
-        </div>
-      </TutorialStep>
+
+      {/* Sticky: only the Record purchase button */}
+      <div className="flex-shrink-0 px-5 pt-3 pb-5 bg-[#ffffff] border-t border-[#dfe6fb] [box-shadow:0_-4px_12px_rgba(21,48,140,0.06)]">
+        <TutorialStep step={4} {...tour} text="Check the total here, then record the purchase." onNext={finishTutorial} isLast position="top">
+          <div>
+            <button
+              type="button"
+              onClick={proceedToPayment}
+              disabled={disableAction}
+              className={`${BTN_PRIMARY} w-full !h-12 !text-[15px]`}
+            >
+              {actionLabel} · ₹{fmtINR(finalAmount)}
+            </button>
+          </div>
+        </TutorialStep>
+      </div>
     </aside>
   );
 
@@ -1134,8 +1197,8 @@ const PurchasePage: React.FC = () => {
             className={`${META_INPUT} w-[7.25rem] cursor-pointer`}
           />
         </label>
-                {renderPhotosToggle()}
-              </div>
+        {renderPhotosToggle()}
+      </div>
     </header>
   );
 
@@ -1243,7 +1306,7 @@ const PurchasePage: React.FC = () => {
           </button>
         )}
       </div>
-      <button type="button" onClick={() => setIsScannerOpen(true)} title="Scan barcode" aria-label="Scan barcode" className={SCAN_BTN_CLS}>
+      <button type="button" onClick={() => setShowScannerModal(true)} title="Scan item or upload bill" aria-label="Scan item or upload bill" className={SCAN_BTN_CLS}>
         <IconScanCircle width={20} height={20} />
         <span className="hidden md:inline">Scan</span>
       </button>
@@ -1277,7 +1340,7 @@ const PurchasePage: React.FC = () => {
               <FiX size={16} />
             </button>
           )}
-          <button type="button" aria-label="Scan barcode" onClick={() => setIsScannerOpen(true)}
+          <button type="button" aria-label="Scan item or upload bill" onClick={() => setShowScannerModal(true)}
             className="h-full w-12 flex-shrink-0 inline-flex items-center justify-center bg-[#155dfc] text-white hover:bg-[#1447e6] transition-colors">
             <IconScanCircle width={20} height={20} />
           </button>
@@ -1377,10 +1440,101 @@ const PurchasePage: React.FC = () => {
       document.body
     );
   };
+  // Save ke baad: Sales ke "Bill saved" jaisa popup (Print / Share / Done + barcode)
+  const renderSavedModal = () => {
+    if (!savedPurchaseData && !showPrintQrModal) return null;
+
+    const inv = savedPurchaseData?.invoiceData;
+    const pm = inv?.paymentMethods || {};
+    const paid = Object.entries(pm)
+      .filter(([k]) => k !== 'due')
+      .reduce((s, [, v]) => s + (Number(v) || 0), 0);
+    const due = Math.max(Number(pm.due) || 0, 0);
+    const total = Number(inv?.totalAmount) || 0;
+    const closeAll = () => { setSavedPurchaseData(null); handleCloseQrModal(); };
+
+    return (
+      <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-[#020618]/60 backdrop-blur-sm p-4">
+        <div className={`bg-[#ffffff] border border-[#dfe6fb] rounded-sm ${SHADOW_FLOAT} w-full max-w-sm max-h-[92dvh] overflow-y-auto flex flex-col`}>
+          {/* Header: status + bill number */}
+          <div className="flex items-center gap-3 px-5 pt-5 pb-4 shrink-0">
+            <div className="w-10 h-10 shrink-0 rounded-full bg-[#e9faef] text-[#008236] flex items-center justify-center">
+              <FiCheck size={20} strokeWidth={3} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h3 className="m-0 text-lg font-semibold leading-tight text-[#0f172b]">Purchase saved</h3>
+              {savedPurchaseData && (
+                <p className="m-0 text-sm text-[#5b6b86] truncate">Bill #{savedPurchaseData.number}</p>
+              )}
+            </div>
+            <button onClick={closeAll} aria-label="Close"
+              className="shrink-0 self-start p-1.5 -mr-1.5 rounded-sm text-[#5b6b86] hover:text-[#0f172b] hover:bg-[#f5f7ff] transition-colors">
+              <FiX size={20} />
+            </button>
+          </div>
+
+          {/* Amount summary (supplier ko dena hai, isliye QR nahi) */}
+          {savedPurchaseData && (
+            <div className="mx-5 shrink-0 rounded-sm border border-[#dfe6fb] bg-[#f5f7ff] p-4 flex flex-col items-center">
+              <p className="m-0 text-[11px] font-semibold uppercase tracking-wider text-[#5b6b86]">Purchase total</p>
+              <p className="m-0 mt-0.5 text-3xl font-bold leading-tight text-[#0f172b] tabular-nums">₹{fmtINR(total)}</p>
+              {inv?.partyName && (
+                <p className="m-0 mt-1 text-xs text-[#5b6b86] truncate max-w-full">{inv.partyName}</p>
+              )}
+              <div className="w-full mt-3 pt-3 border-t border-[#dfe6fb] space-y-1 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-[#45556c]">Paid</span>
+                  <span className="tabular-nums font-medium text-[#0f172b]">₹{fmtINR(paid)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#45556c]">Balance payable</span>
+                  <span className={`tabular-nums font-semibold ${due > 0 ? 'text-[#bb4d00]' : 'text-[#008236]'}`}>₹{fmtINR(due)}</span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Actions */}
+          <div className="px-5 pt-4 pb-5 flex flex-col gap-2.5 shrink-0">
+            {showPrintQrModal && (
+              <button type="button"
+                onClick={() => { setSavedPurchaseData(null); handleNavigateToQrPage(); }}
+                className="w-full h-11 rounded-sm bg-[#ffffff] border border-[#7a8aa3] text-[#0f172b] font-medium hover:bg-[#f5f7ff] transition-colors flex items-center justify-center gap-2">
+                <FiMaximize size={16} /> Print barcodes / QR
+              </button>
+            )}
+            <div className={`grid gap-2.5 ${savedPurchaseData ? 'grid-cols-3' : 'grid-cols-1'}`}>
+              {savedPurchaseData && (
+                <>
+                  <button type="button"
+                    onClick={() => handlePrintAction(savedPurchaseData.invoiceData)}
+                    disabled={printingPdf}
+                    className="h-11 rounded-sm bg-[#ffffff] border border-[#7a8aa3] text-[#0f172b] font-medium hover:bg-[#f5f7ff] transition-colors flex items-center justify-center gap-2 disabled:opacity-[.45]">
+                    {printingPdf ? <Spinner /> : <><IconPrint /> Print</>}
+                  </button>
+                  <button type="button"
+                    onClick={() => handleSharePdf(savedPurchaseData.invoiceData)}
+                    disabled={sharingPdf}
+                    className="h-11 rounded-sm bg-[#ffffff] border border-[#7a8aa3] text-[#0f172b] font-medium hover:bg-[#f5f7ff] transition-colors flex items-center justify-center gap-2 disabled:opacity-[.45]">
+                    {sharingPdf ? <Spinner /> : <><FiShare2 /> Share</>}
+                  </button>
+                </>
+              )}
+              <button type="button" onClick={closeAll}
+                className="h-11 rounded-sm bg-[#155dfc] text-white font-medium hover:bg-[#1447e6] transition-colors">
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
   // Drawers / pickers / add-item popup — identical in both views
-    const renderCommonOverlays = () => (
+  const renderCommonOverlays = () => (
     <>
-            {renderRateConfirm()}
+      {renderRateConfirm()}
+      {renderSavedModal()}
       <PaymentDrawer
         mode='purchase'
         payingOut
@@ -1626,10 +1780,249 @@ const PurchasePage: React.FC = () => {
     </>
   );
 
+  // Smart-scan UI (hidden file input, verify modal, scanning overlay, choose-action modal) — shared by list + card view
+  const renderScanOverlays = () => (
+    <>
+      <input
+        type="file"
+        accept="image/*,application/pdf"
+        ref={fileInputRef}
+        onChange={processFile}
+        className="hidden"
+      />
+
+      {/* SMART SCAN VERIFICATION MODAL */}
+      {scannedData && (
+        <div className={OVERLAY}>
+          <div className={`${DIALOG} sm:!max-w-md`}>
+            <h3 className="m-0 mb-4 flex items-center gap-3 text-lg font-semibold">
+              <span className="inline-grid place-items-center w-8 h-8 rounded-sm bg-[#e6eeff] text-[#155dfc]">
+                <FiFileText size={18} />
+              </span>
+              Verify extracted items
+            </h3>
+            <div className="space-y-4">
+
+              <div>
+                <label className={`block mb-1.5 ${OVERLINE}`}>Total amount found</label>
+                <input
+                  type="text"
+                  value={scannedData.amount}
+                  onChange={(e) => setScannedData({ ...scannedData, amount: e.target.value })}
+                  className={INPUT}
+                />
+              </div>
+
+              {/* --- ITEM LIST PREVIEW --- */}
+              {scannedData.items && scannedData.items.length > 0 ? (
+                <div className="pt-4 border-t border-[#dfe6fb]">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <label className={OVERLINE}>
+                      Items found ({scannedData.items.length})
+                    </label>
+                    <span className="text-[11px] text-[#45556c]">
+                      <b className="font-semibold text-[#008236]">{scanLinkedCount} linked</b>
+                      {' · '}
+                      <b className="font-semibold text-[#bb4d00]">{scannedData.items.length - scanLinkedCount} new</b>
+                    </span>
+                  </div>
+                  <div className="max-h-64 overflow-y-auto border border-[#dfe6fb] rounded-sm divide-y divide-[#dfe6fb]">
+                    {scannedData.items.map((item, idx) => {
+                      const res = scanResolutions[idx];
+                      return (
+                        <div key={item.id ?? idx} className="px-3 py-2 text-xs flex items-center gap-2 bg-[#f5f7ff]">
+                          <span className="flex-1 min-w-0">
+                            <span className="block font-medium text-[#0f172b] truncate" title={item.name}>{item.name}</span>
+                            {res?.linked ? (
+                              <span className="block text-[11px] text-[#008236] truncate" title={res.linked.name}>
+                                <FiCheckCircle size={11} className="inline -mt-px mr-1" aria-hidden />
+                                {res.linkedBy === 'learned' ? 'Linked (remembered)' : 'Linked'}: {res.linked.name}
+                              </span>
+                            ) : (
+                              <span className="block text-[11px] text-[#bb4d00] truncate">
+                                New item{res?.suggestion ? ` · looks like ${res.suggestion.name}` : ''}
+                              </span>
+                            )}
+                          </span>
+                          <span className="text-[#45556c] flex-shrink-0 text-right tabular-nums">
+                            {item.quantity} {item.unit}
+                          </span>
+                          <span className="text-[#155dfc] font-semibold flex-shrink-0 w-16 text-right tabular-nums">
+                            ₹{fmtINR(item.purchasePrice * (1 - (item.discountPercentage || 0) / 100))}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-1.5 mb-0 text-[11px] text-[#5b6b86]">
+                    New items come in as NEW rows. Rename them, or type in the name box to link an existing item.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2 p-2.5 rounded-sm text-[13px] leading-[19px] bg-[#fff3dd] text-[#bb4d00]">
+                  <FiAlertTriangle size={16} className="mt-0.5 flex-shrink-0" />
+                  <span>No items could be automatically extracted from this format.</span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-3 mt-6">
+              <button onClick={clearScannedData} className={BTN_SECONDARY}>Cancel</button>
+              <button onClick={handleApplySmartScan} className={BTN_PRIMARY}>Apply items to bill</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* FULL SCREEN LOADING OVERLAY */}
+      {isScanning && (
+        <div className="fixed inset-0 z-[60] flex flex-col items-center justify-center backdrop-blur-sm bg-[#ffffff]/80">
+          {/* Animated Spinner */}
+          <div className="w-12 h-12 border-4 border-[#dfe6fb] border-t-[#155dfc] rounded-full animate-spin mb-4"></div>
+
+          <h3 className="m-0 text-lg font-semibold text-[#0f172b] animate-pulse">
+            Analyzing document...
+          </h3>
+          <p className="text-sm text-[#45556c] mt-2 mb-0">
+            Extracting items, prices, and discounts
+          </p>
+
+          {/* Sellar AI Badge */}
+          <div className="mt-6 flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#e6eeff] border border-[#dfe6fb]">
+            {/* Glowing Dot */}
+            <div className="relative flex h-2 w-2">
+              <div className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#155dfc] opacity-75"></div>
+              <div className="relative inline-flex rounded-full h-2 w-2 bg-[#155dfc]"></div>
+            </div>
+
+            <span className="text-[10px] uppercase font-semibold tracking-wider text-[#155dfc]">
+              Sellar AI
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* CAMERA SELECTION MODAL */}
+      {showScannerModal && (
+        <div className={OVERLAY} onClick={() => setShowScannerModal(false)}>
+          <div className={DIALOG} onClick={(e) => e.stopPropagation()}>
+            <h3 className="m-0 mb-4 text-lg font-semibold text-center">
+              Choose action
+            </h3>
+
+            <div className="grid grid-cols-2 gap-3">
+              {/* OPTION 1: SCAN ITEM BARCODE */}
+              <button
+                onClick={() => {
+                  setShowScannerModal(false);
+                  setIsScannerOpen(true);
+                }}
+                className="flex flex-col items-center justify-center gap-3 p-5 rounded-sm border border-[#dfe6fb] bg-[#ffffff] hover:border-[#155dfc] hover:bg-[#e6eeff] transition-colors"
+              >
+                <span className="inline-grid place-items-center w-10 h-10 rounded-sm bg-[#e6eeff] text-[#155dfc]">
+                  <FiMaximize size={20} />
+                </span>
+                <span className="text-sm font-medium text-[#0f172b]">
+                  Scan item
+                </span>
+              </button>
+
+              {/* OPTION 2: UPLOAD SMART BILL */}
+              <button
+                onClick={() => {
+                  setShowScannerModal(false);
+                  fileInputRef.current?.click();
+                }}
+                className="flex flex-col items-center justify-center gap-3 p-5 rounded-sm border border-[#dfe6fb] bg-[#ffffff] hover:border-[#155dfc] hover:bg-[#e6eeff] transition-colors"
+              >
+                <span className="inline-grid place-items-center w-10 h-10 rounded-sm bg-[#e9faef] text-[#008236]">
+                  <FiFileText size={20} />
+                </span>
+                <span className="text-sm font-medium text-[#0f172b]">
+                  Upload bill
+                </span>
+              </button>
+            </div>
+
+            <div className="mt-5 flex justify-center">
+              <button
+                onClick={() => setShowScannerModal(false)}
+                className={`${BTN_GHOST} h-9 text-[13px]`}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+
+  // Card view: bill-scanned lines that aren't in inventory yet — pinned on top so they're easy to finish
+    const pendingBillLines = items.filter(i => i.isNewItem || i.name.includes('(Not in DB)'));
+  const renderPendingNewTiles = () => {
+    if (isTutorialActive || pendingBillLines.length === 0) return null;
+    return (
+      <>
+        <div className="col-span-full flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1 pt-1">
+          <FiAlertTriangle size={14} className="text-[#bb4d00]" aria-hidden />
+          <span className={OVERLINE}>Not in inventory · {pendingBillLines.length}</span>
+          <span className="text-[11px] text-[#5b6b86]">Link to an existing item, or edit — new items are added when the bill is saved</span>
+        </div>
+        {pendingBillLines.map(line => {
+          const suggested = line.scanSuggestionId
+            ? availableItems.find(a => a.id === line.scanSuggestionId)
+            : undefined;
+          const onLink = () => (suggested ? handleAttachNewItem(line.id, suggested) : handleOpenLinkModal(line));
+          const onEdit = () => (line.isNewItem
+            ? setQuickSheet({ mode: 'edit', lineId: line.id })
+            : setUnlinkedChoiceItem(line));
+          return (
+            <div
+              key={line.id}
+              className="flex flex-col gap-1.5 min-h-[100px] p-2 rounded-sm border-2 border-dashed border-[#bb4d00] bg-[#fff3dd] text-left"
+            >
+              <span className="text-[12px] leading-4 font-semibold text-[#0f172b] break-words [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
+                {stripUnlinkedFlag(line.name)}
+              </span>
+              {suggested && (
+                <span className="text-[11px] leading-[14px] text-[#45556c] truncate" title={suggested.name}>
+                  Looks like {suggested.name}
+                </span>
+              )}
+              <span className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#bb4d00]">
+                <span>NEW · Qty {line.quantity}</span>
+                <span className="tabular-nums">₹{(Number(line.purchasePrice) || 0).toLocaleString('en-IN')}</span>
+              </span>
+              <span className="flex gap-1.5 mt-auto">
+                <button
+                  type="button"
+                  onClick={onLink}
+                  className="flex-1 h-8 rounded-sm bg-[#155dfc] text-white text-xs font-semibold hover:bg-[#1447e6] transition-colors"
+                >
+                  Link
+                </button>
+                <button
+                  type="button"
+                  onClick={onEdit}
+                  className="flex-1 h-8 rounded-sm bg-white border border-[#bb4d00] text-[#bb4d00] text-xs font-semibold hover:opacity-80 transition-colors"
+                >
+                  Edit
+                </button>
+              </span>
+            </div>
+          );
+        })}
+        <div className="col-span-full border-t border-[#dfe6fb]" />
+      </>
+    );
+  };
+
   // --- CARD VIEW RENDER (GRID) ---
   if (isCardView) {
     return (
       <div className="flex flex-col h-full bg-[#eef2ff] w-full overflow-hidden pb-0">
+        {renderScanOverlays()}
         {renderModal()}
         {renderClearCartConfirm()}
 
@@ -1684,6 +2077,7 @@ const PurchasePage: React.FC = () => {
             </div>
             <TutorialStep step={3} {...tour} text="Tap an item to add it. Tap again to increase the quantity, or use − to reduce it." onNext={() => nextStep(4)} mobileArrowAlign="left">
               <div ref={gridScrollRef} className="flex-1 overflow-y-auto grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] md:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] auto-rows-max content-start gap-2 bg-[#eef2ff] px-2 pt-2.5 pb-6 md:px-3">
+                {renderPendingNewTiles()}
                 {renderGridQuickAddTile()}
                 {!isTutorialActive && sortedGridItems.length === 0 ? (
                   <div className="col-span-full text-center text-gray-500 mt-10 py-10 bg-white rounded-sm">
@@ -1911,88 +2305,7 @@ const PurchasePage: React.FC = () => {
   // --- LIST VIEW (Desktop Split / Tablet + Mobile Stack) ---
   return (
     <div className="flex flex-col h-full bg-[#eef2ff] w-full overflow-hidden">
-      {/* SMART SCAN VERIFICATION MODAL */}
-      {scannedData && (
-        <div className={OVERLAY}>
-          <div className={`${DIALOG} sm:!max-w-md`}>
-            <h3 className="m-0 mb-4 flex items-center gap-3 text-lg font-semibold">
-              <span className="inline-grid place-items-center w-8 h-8 rounded-sm bg-[#e6eeff] text-[#155dfc]">
-                <FiFileText size={18} />
-              </span>
-              Verify extracted items
-            </h3>
-            <div className="space-y-4">
-
-              <div>
-                <label className={`block mb-1.5 ${OVERLINE}`}>Total amount found</label>
-                <input
-                  type="text"
-                  value={scannedData.amount}
-                  onChange={(e) => setScannedData({ ...scannedData, amount: e.target.value })}
-                  className={INPUT}
-                />
-              </div>
-
-              {/* --- ITEM LIST PREVIEW --- */}
-              {scannedData.items && scannedData.items.length > 0 ? (
-                <div className="pt-4 border-t border-[#dfe6fb]">
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <label className={OVERLINE}>
-                      Items found ({scannedData.items.length})
-                    </label>
-                    <span className="text-[11px] text-[#45556c]">
-                      <b className="font-semibold text-[#008236]">{scanLinkedCount} linked</b>
-                      {' · '}
-                      <b className="font-semibold text-[#bb4d00]">{scannedData.items.length - scanLinkedCount} new</b>
-                    </span>
-                  </div>
-                  <div className="max-h-64 overflow-y-auto border border-[#dfe6fb] rounded-sm divide-y divide-[#dfe6fb]">
-                    {scannedData.items.map((item, idx) => {
-                      const res = scanResolutions[idx];
-                      return (
-                        <div key={item.id ?? idx} className="px-3 py-2 text-xs flex items-center gap-2 bg-[#f5f7ff]">
-                          <span className="flex-1 min-w-0">
-                            <span className="block font-medium text-[#0f172b] truncate" title={item.name}>{item.name}</span>
-                            {res?.linked ? (
-                              <span className="block text-[11px] text-[#008236] truncate" title={res.linked.name}>
-                                <FiCheckCircle size={11} className="inline -mt-px mr-1" aria-hidden />
-                                {res.linkedBy === 'learned' ? 'Linked (remembered)' : 'Linked'}: {res.linked.name}
-                              </span>
-                            ) : (
-                              <span className="block text-[11px] text-[#bb4d00] truncate">
-                                New item{res?.suggestion ? ` · looks like ${res.suggestion.name}` : ''}
-                              </span>
-                            )}
-                          </span>
-                          <span className="text-[#45556c] flex-shrink-0 text-right tabular-nums">
-                            {item.quantity} {item.unit}
-                          </span>
-                          <span className="text-[#155dfc] font-semibold flex-shrink-0 w-16 text-right tabular-nums">
-                            ₹{fmtINR(item.purchasePrice * (1 - (item.discountPercentage || 0) / 100))}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <p className="mt-1.5 mb-0 text-[11px] text-[#5b6b86]">
-                    New items come in as NEW rows. Rename them, or type in the name box to link an existing item.
-                  </p>
-                </div>
-              ) : (
-                <div className="flex items-start gap-2 p-2.5 rounded-sm text-[13px] leading-[19px] bg-[#fff3dd] text-[#bb4d00]">
-                  <FiAlertTriangle size={16} className="mt-0.5 flex-shrink-0" />
-                  <span>No items could be automatically extracted from this format.</span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end gap-3 mt-6">
-              <button onClick={clearScannedData} className={BTN_SECONDARY}>Cancel</button>
-              <button onClick={handleApplySmartScan} className={BTN_PRIMARY}>Apply items to bill</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {renderScanOverlays()}
       {renderModal()}
       {renderClearCartConfirm()}
       {/* Duplicate item popup */}
@@ -2023,87 +2336,6 @@ const PurchasePage: React.FC = () => {
         </div>
       )}
 
-      {/* FULL SCREEN LOADING OVERLAY */}
-      {isScanning && (
-        <div className="fixed inset-0 z-[60] flex flex-col items-center justify-center backdrop-blur-sm bg-[#ffffff]/80">
-          {/* Animated Spinner */}
-          <div className="w-12 h-12 border-4 border-[#dfe6fb] border-t-[#155dfc] rounded-full animate-spin mb-4"></div>
-
-          <h3 className="m-0 text-lg font-semibold text-[#0f172b] animate-pulse">
-            Analyzing document...
-          </h3>
-          <p className="text-sm text-[#45556c] mt-2 mb-0">
-            Extracting items, prices, and discounts
-          </p>
-
-          {/* Sellar AI Badge */}
-          <div className="mt-6 flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#e6eeff] border border-[#dfe6fb]">
-            {/* Glowing Dot */}
-            <div className="relative flex h-2 w-2">
-              <div className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#155dfc] opacity-75"></div>
-              <div className="relative inline-flex rounded-full h-2 w-2 bg-[#155dfc]"></div>
-            </div>
-
-            <span className="text-[10px] uppercase font-semibold tracking-wider text-[#155dfc]">
-              Sellar AI
-            </span>
-          </div>
-        </div>
-      )}
-      {/* CAMERA SELECTION MODAL */}
-      {showScannerModal && (
-        <div className={OVERLAY} onClick={() => setShowScannerModal(false)}>
-          <div className={DIALOG} onClick={(e) => e.stopPropagation()}>
-            <h3 className="m-0 mb-4 text-lg font-semibold text-center">
-              Choose action
-            </h3>
-
-            <div className="grid grid-cols-2 gap-3">
-              {/* OPTION 1: SCAN ITEM BARCODE */}
-              <button
-                onClick={() => {
-                  setShowScannerModal(false);
-                  setIsScannerOpen(true); // <-- Add this line to trigger the scanner
-                }}
-                className="flex flex-col items-center justify-center gap-3 p-5 rounded-sm border border-[#dfe6fb] bg-[#ffffff] hover:border-[#155dfc] hover:bg-[#e6eeff] transition-colors"
-              >
-                <span className="inline-grid place-items-center w-10 h-10 rounded-sm bg-[#e6eeff] text-[#155dfc]">
-                  <FiMaximize size={20} />
-                </span>
-                <span className="text-sm font-medium text-[#0f172b]">
-                  Scan item
-                </span>
-              </button>
-
-              {/* OPTION 2: UPLOAD SMART BILL */}
-              <button
-                onClick={() => {
-                  setShowScannerModal(false);
-                  // This triggers your existing Smart Scanner flow!
-                  fileInputRef.current?.click();
-                }}
-                className="flex flex-col items-center justify-center gap-3 p-5 rounded-sm border border-[#dfe6fb] bg-[#ffffff] hover:border-[#155dfc] hover:bg-[#e6eeff] transition-colors"
-              >
-                <span className="inline-grid place-items-center w-10 h-10 rounded-sm bg-[#e9faef] text-[#008236]">
-                  <FiFileText size={20} />
-                </span>
-                <span className="text-sm font-medium text-[#0f172b]">
-                  Upload bill
-                </span>
-              </button>
-            </div>
-
-            <div className="mt-5 flex justify-center">
-              <button
-                onClick={() => setShowScannerModal(false)}
-                className={`${BTN_GHOST} h-9 text-[13px]`}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
       <BarcodeScanner continuous isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} onScanSuccess={handleBarcodeScanned} />
 
       {renderHeader()}
@@ -2147,15 +2379,6 @@ const PurchasePage: React.FC = () => {
                   <FiPlus size={18} />
                   <span className="hidden md:inline">New item</span>
                 </button>
-
-                {/* Keep your hidden file input exactly where it is! */}
-                <input
-                  type="file"
-                  accept="image/*,application/pdf"
-                  ref={fileInputRef}
-                  onChange={processFile}
-                  className="hidden"
-                />
               </div>
             </div>
           </TutorialStep>
@@ -2278,6 +2501,7 @@ const PurchasePage: React.FC = () => {
           </div>
         </div>
       )}
+      {renderCommonOverlays()}
     </div>
   );
 };

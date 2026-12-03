@@ -1430,7 +1430,7 @@ const CataloguePartyLedger: React.FC = () => {
                             <div className="grid grid-cols-1 gap-3 md:grid-cols-[9rem_1fr]">
                                 <label className="block text-xs font-medium text-slate-600">
                                     Amount (₹) {obMode === 'opening' ? <span className="text-red-500">*</span> : <span className="font-normal text-slate-400">· optional</span>}
-                                    <input type="number" value={obForm.amount} onChange={(e) => setObForm((f) => ({ ...f, amount: e.target.value }))} placeholder="0" className={inputClass} />
+                                    <input type="number" value={obForm.amount} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setObForm((f) => ({ ...f, amount: e.target.value }))} placeholder="0" className={inputClass} />
                                 </label>
                                 <label className="block text-xs font-medium text-slate-600">
                                     Note <span className="font-normal text-slate-400">· optional</span>

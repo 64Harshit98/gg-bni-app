@@ -9,7 +9,7 @@ import { doc, getDoc, collection, query, where, getDocs, limit } from 'firebase/
 import { db, storage } from '../lib/Firebase';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import {
-    FiSave, FiX, FiPackage, FiCamera, FiUpload, FiTag, FiFileText, FiBox, FiGrid, FiAlertTriangle,
+    FiSave, FiX, FiPackage, FiCamera, FiUpload, FiTag, FiFileText, FiBox, FiGrid, FiAlertTriangle, FiChevronDown,
 } from 'react-icons/fi';
 import { Spinner } from '../constants/Spinner';
 import imageCompression from 'browser-image-compression';
@@ -167,22 +167,57 @@ const TONE_CLS: Record<Tone, string> = {
     magenta: 'bg-[#ffe8f8] text-[#c4009a]',
 };
 
+type CardKey = 'details' | 'pricing' | 'stock' | 'variants' | 'custom';
+// Only Details + Pricing start open. Everything else is one tap away.
+const DEFAULT_OPEN: Record<CardKey, boolean> = {
+    details: true, pricing: true, stock: false, variants: false, custom: false,
+};
+
 const SectionCard: React.FC<{
     icon: React.ReactNode;
     tone?: Tone;
     title: string;
     hint?: string;
     children: React.ReactNode;
-}> = ({ icon, tone = 'blue', title, hint, children }) => (
-    <section className="rounded-sm border border-(--dr-line) bg-white shadow-[0_1px_2px_rgba(21,48,140,0.05),0_2px_6px_rgba(21,48,140,0.06)] overflow-hidden">
-        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-(--dr-line)">
-            <span className={`grid h-8 w-8 place-items-center rounded-sm ${TONE_CLS[tone]}`}>{icon}</span>
+    /** pass onToggle to make the card collapsible */
+    open?: boolean;
+    onToggle?: () => void;
+    /** amber pill, shown only while collapsed (e.g. "Required") */
+    badge?: string;
+}> = ({ icon, tone = 'blue', title, hint, children, open = true, onToggle, badge }) => {
+    const head = (
+        <>
+            <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-sm ${TONE_CLS[tone]}`}>{icon}</span>
             <b className="text-[15px] font-semibold text-[#0f172b]">{title}</b>
-            {hint && <small className="ml-auto text-xs text-[#5b6b86]">{hint}</small>}
-        </div>
-        <div className="p-4">{children}</div>
-    </section>
-);
+            {!open && badge && (
+                <span className="inline-flex h-5 items-center rounded-full bg-[#fff3dd] px-2 text-[11px] font-semibold text-[#bb4d00]">{badge}</span>
+            )}
+            <span className="ml-auto flex min-w-0 items-center gap-2">
+                {hint && <small className="truncate text-xs text-[#5b6b86]">{hint}</small>}
+                {onToggle && (
+                    <FiChevronDown size={18} className={`shrink-0 text-[#5b6b86] transition-transform ${open ? 'rotate-180' : ''}`} />
+                )}
+            </span>
+        </>
+    );
+    return (
+        <section className="rounded-sm border border-(--dr-line) bg-white shadow-[0_1px_2px_rgba(21,48,140,0.05),0_2px_6px_rgba(21,48,140,0.06)] overflow-hidden">
+            {onToggle ? (
+                <button
+                    type="button"
+                    onClick={onToggle}
+                    aria-expanded={open}
+                    className={`flex w-full items-center gap-2.5 px-4 py-3 text-left hover:bg-(--dr-sunken) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(--dr-primary) ${open ? 'border-b border-(--dr-line)' : ''}`}
+                >
+                    {head}
+                </button>
+            ) : (
+                <div className="flex items-center gap-2.5 px-4 py-3 border-b border-(--dr-line)">{head}</div>
+            )}
+            {open && <div className="p-4">{children}</div>}
+        </section>
+    );
+};
 
 const FieldWrap: React.FC<{
     label: React.ReactNode;
@@ -296,8 +331,10 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
     const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
     const [showCategoryDropdown, setShowCategoryDropdown] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
-
     const [isFetching, setIsFetching] = useState(false);
+    const [openCards, setOpenCards] = useState<Record<CardKey, boolean>>(DEFAULT_OPEN);
+    const toggleCard = (k: CardKey) => setOpenCards(p => ({ ...p, [k]: !p[k] }));
+    const openCard = (k: CardKey) => setOpenCards(p => (p[k] ? p : { ...p, [k]: true }));
 
     // Desktop shows the stock-locations card in the left column; phones show it inside the Stock card.
     // Only one is mounted at a time so listeners aren't duplicated.
@@ -535,8 +572,8 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                 } finally {
                     setIsFetching(false);
                 }
-
             } else if (!isOpen) {
+                setOpenCards(DEFAULT_OPEN);
                 setLoadedItemId(null);
                 setFormData({});
                 setModal(null);
@@ -831,6 +868,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
 
         if ((itemSettings as any)?.requireRestockQuantity &&
             (formData.restockQuantity === undefined || String(formData.restockQuantity).trim() === '')) {
+            openCard('stock');
             setModal({ message: 'Restock Level is required.', type: State.ERROR });
             return;
         }
@@ -839,6 +877,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
         const activeTiers = enablePriceTiers ? priceTiers.map(fromPriceTierForm) : [];
         for (const tier of activeTiers) {
             if (!tier.label.trim()) {
+                openCard('variants');
                 setModal({ message: 'Every pricing option needs a label (e.g. "Box of 10").', type: State.ERROR });
                 return;
             }
@@ -1498,7 +1537,8 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                 <div className="grid gap-3 content-start min-w-0">
 
                                     {/* ---------- DETAILS ---------- */}
-                                    <SectionCard icon={<FiTag size={16} />} title="Details" hint="Name is required">
+                                    <SectionCard icon={<FiTag size={16} />} title="Details" hint="Name is required"
+                                        open={openCards.details} onToggle={() => toggleCard('details')}>
                                         <div className="grid grid-cols-2 gap-x-4 gap-y-3">
                                             <FieldWrap className="col-span-2" label={<>Item name <em className="not-italic text-[#d5000c]">*</em></>} htmlFor="edit-name">
                                                 <input
@@ -1640,6 +1680,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                             type="number"
                                                             name="packetSize"
                                                             value={formData.packetSize ?? ''}
+                                                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                                             onChange={handleChange}
                                                             placeholder="Qty per pkt"
                                                             className={`${INPUT_CLS} w-1/2`}
@@ -1673,7 +1714,8 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                     </SectionCard>
 
                                     {/* ---------- PRICING & TAX ---------- */}
-                                    <SectionCard icon={<FiFileText size={16} />} tone="green" title="Pricing & tax" hint={`For ${getUnitLabel()}`}>
+                                    <SectionCard icon={<FiFileText size={16} />} tone="green" title="Pricing & tax" hint={`For ${getUnitLabel()}`}
+                                        open={openCards.pricing} onToggle={() => toggleCard('pricing')}>
                                         <div className="grid grid-cols-2 md:grid-cols-3 gap-x-3 md:gap-x-4 gap-y-3">
                                             <FieldWrap label="MRP" htmlFor="edit-mrp" warn={mrpWarn}>
                                                 <div className="relative">
@@ -1839,7 +1881,15 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                     </SectionCard>
 
                                     {/* ---------- STOCK ---------- */}
-                                    <SectionCard icon={<FiBox size={16} />} tone="amber" title="Stock">
+                                    <SectionCard
+                                        icon={<FiBox size={16} />} tone="amber" title="Stock"
+                                        hint={`${uiStock} pcs`}
+                                        badge={stockWarn
+                                            ? '1 to check'
+                                            : (itemSettings as any)?.requireRestockQuantity && String(formData.restockQuantity ?? '').trim() === ''
+                                                ? 'Required' : undefined}
+                                        open={openCards.stock} onToggle={() => toggleCard('stock')}
+                                    >
                                         <div className="grid grid-cols-2 md:grid-cols-3 gap-x-4 gap-y-0">
                                             <FieldWrap label="In stock" htmlFor="edit-stock" warn={stockWarn}>
                                                 <div className="relative">
@@ -1884,6 +1934,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                         type="number"
                                                         name="moq"
                                                         value={formData.moq ?? ''}
+                                                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                                         onChange={handleChange}
                                                         className={`${INPUT_CLS} pr-10`}
                                                         disabled={isSaving}
@@ -1910,7 +1961,11 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                     </SectionCard>
 
                                     {/* ---------- VARIANTS & CATALOGUE ---------- */}
-                                    <SectionCard icon={<FiGrid size={16} />} tone="magenta" title="Variants & catalogue">
+                                    <SectionCard
+                                        icon={<FiGrid size={16} />} tone="magenta" title="Variants & catalogue"
+                                        hint={[variantIds.length ? `${variantIds.length} variants` : null, formData.isListed ? 'Listed' : 'Not listed'].filter(Boolean).join(' · ')}
+                                        open={openCards.variants} onToggle={() => toggleCard('variants')}
+                                    >
                                         <div className="grid gap-4">
                                             <div className="grid gap-1">
                                                 <span className={LABEL_CLS}>Variants</span>
@@ -2317,7 +2372,11 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
 
                                     {/* ---------- CUSTOM FIELDS ---------- */}
                                     {enableCustomFields && (
-                                        <SectionCard icon={<FiTag size={16} />} title="Custom fields" hint="e.g. IMEI, Warranty">
+                                        <SectionCard
+                                            icon={<FiTag size={16} />} title="Custom fields"
+                                            hint={customFields.length ? `${customFields.length} added` : 'e.g. IMEI, Warranty'}
+                                            open={openCards.custom} onToggle={() => toggleCard('custom')}
+                                        >
                                             <div className="grid gap-3">
                                                 {unusedPresets.length > 0 && (
                                                     <div className="flex flex-wrap gap-1.5">
@@ -2360,6 +2419,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                             <input
                                                                 type={f.type === 'date' ? 'date' : f.type === 'number' ? 'number' : 'text'}
                                                                 value={f.value}
+                                                                onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                                                 onChange={(e) => updateCustomField(f.id, 'value', e.target.value)}
                                                                 placeholder="e.g. 356938035643809" disabled={isSaving} className={SMALL_INPUT_CLS}
                                                             />

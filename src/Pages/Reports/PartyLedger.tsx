@@ -163,7 +163,7 @@ const PartyLedger: React.FC = () => {
         addOpeningBalance,
         addBulkOpeningBalances,
         deleteParty,
-                deleteAllParties,
+        deleteAllParties,
         updatePartyDetails,
         aliases,
     } = usePartyLedger();
@@ -756,7 +756,7 @@ const PartyLedger: React.FC = () => {
                     if (!sfDoc.exists()) throw new Error('Opening balance record not found.');
                     const data = sfDoc.data();
                     const currentDue = data.dueAmount ?? data.amount ?? 0;
-                                        if (amount > currentDue) throw new Error(`Amount (₹${amount}) exceeds due (₹${currentDue}).`);
+                    if (amount > currentDue) throw new Error(`Amount (₹${amount}) exceeds due (₹${currentDue}).`);
 
                     // Merged numbers: credit note whole group se kata hai. Reads pehle write se pehle hone chahiye, isliye yahin.
                     const obMethod = method.toLowerCase().replace(/\s+/g, '');
@@ -807,7 +807,7 @@ const PartyLedger: React.FC = () => {
                     const normalizedMethod = method.toLowerCase().replace(/\s+/g, '');
                     const isCreditNote = normalizedMethod === 'credit' || normalizedMethod === 'creditnote';
                     const isDebitNote = normalizedMethod === 'debit' || normalizedMethod === 'debitnote'; // NEW: debit note bhi cover karo
-                                        if ((isCreditNote || isDebitNote) && partyNum.length >= 3 && obBalanceType === 'due' && !obGroupCredit) {
+                    if ((isCreditNote || isDebitNote) && partyNum.length >= 3 && obBalanceType === 'due' && !obGroupCredit) {
                         const collectionName = partyType === 'Customer' ? 'customers' : 'suppliers';
                         const balanceField = partyType === 'Customer' ? 'creditBalance' : 'debitBalance';
                         const partyRef = firestoreDoc(db, 'companies', companyId, collectionName, partyNum);
@@ -886,7 +886,7 @@ const PartyLedger: React.FC = () => {
                             transaction.set(supplierRef, {
                                 debitBalance: fsIncrement(-amount),
                             }, { merge: true }); // set + merge, taaki doc na hone par bhi crash na ho
-                                                } else if (isCreditNote) {
+                        } else if (isCreditNote) {
                             if (groupPhones(aliases, partyNum).length > 1) {
                                 // Merged numbers: primary pehle, phir baaki numbers ke docs se
                                 await deductGroupCredit(transaction, companyId, aliases, partyNum, amount);
@@ -1058,7 +1058,7 @@ const PartyLedger: React.FC = () => {
     // Credit / debit notes the party already holds, offered in the payment modal.
     const loadAvailableCredit = async (partyNumber: string, isSupplier: boolean) => {
         const partyNum = (partyNumber || '').replace(/\D/g, '').slice(-10);
-                if (!partyNum || !companyId) return setAvailableCredit(0);
+        if (!partyNum || !companyId) return setAvailableCredit(0);
         try {
             if (!isSupplier) {
                 // Merged numbers: credit note of the whole group
@@ -1156,8 +1156,8 @@ const PartyLedger: React.FC = () => {
                 date: t.createdAt,
                 title: t.isOpeningBalance ? (advance ? 'Advance (you owe them)' : 'Opening balance') : t.invoiceNumber || `#${t.id.slice(0, 6).toUpperCase()}`,
                 sub: t.isOpeningBalance
-    ? (t.note ? `Note: ${t.note}` : '')
-    : `${purchase ? 'Purchase bill' : 'Sale'}${t.items?.length ? ` · ${t.items.length} items` : ''}`,
+                    ? (t.note ? `Note: ${t.note}` : '')
+                    : `${purchase ? 'Purchase bill' : 'Sale'}${t.items?.length ? ` · ${t.items.length} items` : ''}`,
                 mode: '',
                 effect: advance || purchase ? -t.totalAmount : t.totalAmount,
                 isPayment: false,
@@ -1242,7 +1242,7 @@ const PartyLedger: React.FC = () => {
                 ? Math.max(1, Math.round((appliedFilters.end - appliedFilters.start) / 86400000))
                 : 0;
             const partyHasPhone = !!selectedPartyLedger.partyNumber && selectedPartyLedger.partyNumber !== 'N/A';
-                        // Merged party: primary + linked numbers, comma se
+            // Merged party: primary + linked numbers, comma se
             const partyPhones = selectedPartyLedger.phones?.length ? selectedPartyLedger.phones : [selectedPartyLedger.partyNumber];
             const partyLine = [
                 selectedPartyLedger.partyName,
@@ -1754,7 +1754,7 @@ const PartyLedger: React.FC = () => {
                             <div className="grid grid-cols-1 gap-3 md:grid-cols-[9rem_1fr]">
                                 <label className="block text-xs font-medium text-slate-600">
                                     Amount (₹) {obMode === 'opening' ? <span className="text-red-500">*</span> : <span className="font-normal text-slate-400">· optional</span>}
-                                    <input type="number" value={obForm.amount} onChange={(e) => setObForm((f) => ({ ...f, amount: e.target.value }))} placeholder="0" className="mt-1 w-full rounded-sm border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                                    <input type="number" value={obForm.amount} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setObForm((f) => ({ ...f, amount: e.target.value }))} placeholder="0" className="mt-1 w-full rounded-sm border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
                                 </label>
                                 <label className="block text-xs font-medium text-slate-600">
                                     Note <span className="font-normal text-slate-400">· optional</span>
@@ -2067,7 +2067,7 @@ const PartyLedger: React.FC = () => {
                             <span className="hidden md:inline">{typeBadge(party.partyType)}</span>
                         </div>
                         <p className="truncate text-xs text-slate-500 md:hidden">
-                                                        {party.partyType}{party.partyNumber && party.partyNumber !== 'N/A' ? ` · ${(party.phones?.length ? party.phones : [party.partyNumber]).map((p) => formatPhone(p)).join(', ')}` : ''}
+                            {party.partyType}{party.partyNumber && party.partyNumber !== 'N/A' ? ` · ${(party.phones?.length ? party.phones : [party.partyNumber]).map((p) => formatPhone(p)).join(', ')}` : ''}
                         </p>
                     </div>
                     <div className="hidden items-center gap-2 md:flex">

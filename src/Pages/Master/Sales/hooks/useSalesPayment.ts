@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import {
     collection,
     doc,
@@ -58,7 +58,7 @@ const advanceInvoiceCounterPastDuplicates = async (companyId: string): Promise<s
         ]);
 
         const prefix = settingsDoc.exists() ? (settingsDoc.data().voucherPrefix || 'INV') : 'INV';
-                let candidate = nextNumberFromCounter(counterDoc.exists() ? counterDoc.data() : null);
+        let candidate = nextNumberFromCounter(counterDoc.exists() ? counterDoc.data() : null);
 
         const MAX_ATTEMPTS = 500;
         for (let i = 0; i < MAX_ATTEMPTS; i++) {
@@ -68,7 +68,7 @@ const advanceInvoiceCounterPastDuplicates = async (companyId: string): Promise<s
             candidate++;
         }
 
-                transaction.set(counterRef, { currentNumber: candidate, financialYear: getFinancialYear() }, { merge: true });
+        transaction.set(counterRef, { currentNumber: candidate, financialYear: getFinancialYear() }, { merge: true });
         return `${prefix}-${candidate}`;
     });
 };
@@ -146,9 +146,11 @@ export const useSalesPayment = ({
     tierVerification = null,
 }: UseSalesPaymentParams) => {
     const [isSaving, setIsSaving] = useState(false);
+    // Remembers which below-cost warning was already shown, so it appears only once per cart state
+    const belowCostWarnedRef = useRef<string>('');
 
     /** The checks that run before any payment (drawer or quick Print). Shows the error and returns false. */
-    const validateBeforePayment = (): boolean => {
+        const validateBeforePayment = (source: 'pay' | 'print' = 'pay'): boolean => {
         if (items.length === 0) {
             setModal({ message: 'Please add at least one item.', type: State.INFO });
             return false;
@@ -187,6 +189,46 @@ export const useSalesPayment = ({
                 type: State.ERROR
             });
             return false;
+        }
+        // ---------------------------------
+
+        // --- WARNING (non-blocking): SALES PRICE < PURCHASE PRICE ---
+        // Shown once per cart state. After OK, pressing Pay again goes through.
+        // Tier/pack lines skipped (pack price can't be compared with per-unit purchase price)
+        const belowCostItems: string[] = [];
+        items.filter(i => !i.isCustomAmount && !i.tierId).forEach(item => {
+            const cost = Number(item.purchasePrice) || 0;
+            if (cost <= 0) return;
+
+            let unitPrice: number;
+            if (item.customPrice !== undefined && item.customPrice !== null && item.customPrice !== '') {
+                unitPrice = parseFloat(String(item.customPrice));
+            } else {
+                unitPrice = discountBaseOf(item, !!salesSettings?.discountOnSalePrice)
+                    * (1 - (Number(item.discount) || 0) / 100)
+                    * (1 - (Number(item.discount2) || 0) / 100);
+            }
+            if (isNaN(unitPrice)) return;
+
+            // 0.01 tolerance for float rounding
+            if (cost - unitPrice > 0.01) {
+                belowCostItems.push(`${item.name} (Sale: ₹${unitPrice}, Purchase: ₹${cost})`);
+            }
+        });
+
+        if (belowCostItems.length === 0) {
+            belowCostWarnedRef.current = '';
+        } else {
+                        // source is part of the key: Print and Pay each get their own warning
+            const signature = `${source}::${belowCostItems.join('|')}`;
+            if (belowCostWarnedRef.current !== signature) {
+                belowCostWarnedRef.current = signature;
+                setModal({
+                    message: 'Sales price is lower than purchase price.',
+                    type: State.ERROR, // use State.WARNING if your enum has it
+                });
+                return false;
+            }
         }
         // ---------------------------------
 
@@ -244,7 +286,7 @@ export const useSalesPayment = ({
     };
 
     const handleSavePayment = async (completionData: PaymentCompletionData) => {
-                if (isSaving) return; // Exit if already saving
+        if (isSaving) return; // Exit if already saving
         if (!currentUser?.companyId) return;
         setIsSaving(true);
 
@@ -331,16 +373,16 @@ export const useSalesPayment = ({
                 const addOnText = addOns?.length ? ` + ${addOns.map((a: { name: string }) => a.name).join(', ')}` : '';
                 // Remember which inventory items the add-ons took, so editing this bill can put their stock back
                 const addOnStock = addOnStockOf(item);
-// Bill/Journal me naam ke saath amount dikhane ke liye
-const addOnLines = addOns?.length
-    ? addOns.map((a: { name: string; price?: number }) => ({ name: a.name, price: Number(a.price) || 0 }))
-    : undefined;
-return {
-    ...rest,
-    name: `${baseName}${addOnText}`,
-    ...(addOnStock.length > 0 ? { addOnStock } : {}),
-    ...(addOnLines ? { addOnLines } : {}),
-} as SalesItem;
+                // Bill/Journal me naam ke saath amount dikhane ke liye
+                const addOnLines = addOns?.length
+                    ? addOns.map((a: { name: string; price?: number }) => ({ name: a.name, price: Number(a.price) || 0 }))
+                    : undefined;
+                return {
+                    ...rest,
+                    name: `${baseName}${addOnText}`,
+                    ...(addOnStock.length > 0 ? { addOnStock } : {}),
+                    ...(addOnLines ? { addOnLines } : {}),
+                } as SalesItem;
             });
 
             return calculateFinalizedSaleItems(itemsWithTierNames, {
@@ -372,17 +414,17 @@ return {
         // calculateFinalizedSaleItems nayi object banata hai, to addOnStock yahin wapas jodo (same order, isliye index se)
         const finalizedItems = finalizedItemsRaw.length === items.length
             ? finalizedItemsRaw.map((fi, idx) => {
-    const src: any = items[idx];
-    const linked = addOnStockOf(src);
-    const lines = src.addOns?.length
-        ? src.addOns.map((a: any) => ({ name: a.name, price: Number(a.price) || 0 }))
-        : src.addOnLines;
-    return {
-        ...fi,
-        ...(linked.length > 0 && !(fi as any).addOnStock ? { addOnStock: linked } : {}),
-        ...(lines?.length && !(fi as any).addOnLines ? { addOnLines: lines } : {}),
-    };
-})
+                const src: any = items[idx];
+                const linked = addOnStockOf(src);
+                const lines = src.addOns?.length
+                    ? src.addOns.map((a: any) => ({ name: a.name, price: Number(a.price) || 0 }))
+                    : src.addOnLines;
+                return {
+                    ...fi,
+                    ...(linked.length > 0 && !(fi as any).addOnStock ? { addOnStock: linked } : {}),
+                    ...(lines?.length && !(fi as any).addOnLines ? { addOnLines: lines } : {}),
+                };
+            })
             : finalizedItemsRaw;
 
         // Quick-added items: their temp ids are swapped for real barcodes inside the
@@ -394,7 +436,7 @@ return {
             const reservation = await reserveNewItemIdsInTxn(transaction, db, resolvedCompanyId, tempNewItemIds);
             itemsForDb = remapNewItemIds(finalizedItems, reservation.idMap);
             const docs = newItemDocs(items, reservation.idMap, itemDocFromSalesLine);
-            createdItems = docs.map(d => ({ ...d.data, id: d.barcode, barcode: d.barcode, stock: 0, unit: 'pcs', unitMultiplier: 1, moq: 1, restockQuantity: 0, amount: 0, itemGroupId: '', isDeleted: false } as unknown as Item));
+                        createdItems = docs.map(d => ({ ...d.data, id: d.barcode, barcode: d.data.barcode || d.barcode, stock: 0, unit: 'pcs', unitMultiplier: 1, moq: 1, restockQuantity: 0, amount: 0, itemGroupId: '', isDeleted: false } as unknown as Item));
             return {
                 stockItems: remapNewItemIds(items, reservation.idMap),
                 // Call after every transaction read: creates the items (stock 0) before the stock update runs
@@ -495,8 +537,8 @@ return {
                     transaction.get(settingsRef)
                 ]);
 
-                                const prefix = settingsDoc.exists() ? (settingsDoc.data().voucherPrefix || 'INV') : 'INV';
-                                const nextNumber = nextNumberFromCounter(counterDoc.exists() ? counterDoc.data() : null);
+                const prefix = settingsDoc.exists() ? (settingsDoc.data().voucherPrefix || 'INV') : 'INV';
+                const nextNumber = nextNumberFromCounter(counterDoc.exists() ? counterDoc.data() : null);
 
                 // Typed by the user -> use exactly that, fail if taken.
                 // Not typed -> never trust the screen: take the next FREE number
@@ -541,7 +583,7 @@ return {
                 transaction.set(newSaleRef, sanitizeForFirestore(saleData));
                 transaction.set(registryRef, { saleId: newSaleRef.id, createdAt: serverTimestamp() });
 
-                                                if (counterNext !== null) {
+                if (counterNext !== null) {
                     transaction.set(counterRef, { currentNumber: counterNext, financialYear: getFinancialYear() }, { merge: true });
                 }
                 return { id: newSaleRef.id, number: finalInvNo };
@@ -756,6 +798,7 @@ return {
                     sessionStorage.removeItem('sales_tax_mode_draft');
                     sessionStorage.removeItem('sales_salesman_draft');
                     setItems([]);
+                    belowCostWarnedRef.current = '';
                     setStagedCalcInput('');
                     setCalcInput('');
                     const nextNum = await peekNextInvoiceNumber(currentUser.companyId);
@@ -774,7 +817,7 @@ return {
                 const takenNumber = e.message.split(':')[1];
 
                 // Move the counter past the duplicate(s) so the next save works.
-                                try {
+                try {
                     const nextNum = await advanceInvoiceCounterPastDuplicates(resolvedCompanyId);
                     isInvoiceNumberManuallyEdited.current = false;
                     setInvoiceNumber(nextNum);

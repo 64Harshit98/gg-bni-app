@@ -148,6 +148,7 @@ const AI_ICONS = {
   check: (<path d="M5 12.5l4.5 4.5L19 7" />),
   x: (<path d="M6 6l12 12M18 6 6 18" />),
   plus: (<path d="M12 5v14M5 12h14" />),
+  chevron: (<path d="m6 9 6 6 6-6" />),
 };
 
 const AiIcon: React.FC<{ name: keyof typeof AI_ICONS; sm?: boolean }> = ({ name, sm }) => (
@@ -222,6 +223,12 @@ const ADD_ITEM_CSS = `
 .ai-fs-h{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border)}
 .ai-fs-h b{font-size:15px;font-weight:600}
 .ai-fs-h small{margin-left:auto;font-size:12px;color:var(--ink-subtle);text-align:right}
+.ai-fs-h--closed{border-bottom-color:transparent}
+.ai-fs-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:0;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.ai-fs-toggle:focus-visible{outline:2px solid var(--primary);outline-offset:4px;border-radius:4px}
+.ai-chev .ai-ico{transition:transform .15s}
+.ai-chev[aria-expanded="true"] .ai-ico{transform:rotate(180deg)}
+.ai-pill{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;background:var(--warning-soft);color:var(--warning);font-size:11px;font-weight:600;white-space:nowrap}
 .ai-fs-b{padding:14px 16px;display:grid;gap:12px 16px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
 @media(min-width:768px){.ai-c3{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .ai-full{grid-column:1/-1}
@@ -234,7 +241,7 @@ const ADD_ITEM_CSS = `
 /* SearchableSelect button must never be wider than its column */
 .ai-basic button,.ai-basic [role="combobox"]{max-width:100%;min-width:0}
 .ai-basic button span,.ai-basic [role="combobox"] span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ai-pair{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.ai-pair{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);align-items:start}
 @media(min-width:1024px){.ai-pair{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}}
 .ai-fl{display:grid;gap:4px;min-width:0;align-content:start}
 .ai-lab{font-size:12px;font-weight:500;color:var(--ink-muted)}
@@ -431,6 +438,13 @@ const imageStash: { file: File | null; extra: File[] } = { file: null, extra: []
 const TOTAL_STEPS = 8;
 const TUTORIAL_KEY = 'addItemTutorialDone';
 
+type CardKey = 'basic' | 'pricing' | 'tiers' | 'slabs' | 'addons' | 'tax' | 'stock' | 'organise' | 'custom';
+// Only Basic details + Pricing start open
+const DEFAULT_OPEN: Record<CardKey, boolean> = {
+  basic: true, pricing: true,
+  tiers: false, slabs: false, addons: false, tax: false, stock: false, organise: false, custom: false,
+};
+
 const ItemAdd: React.FC<ItemAddProps> = ({
   theme = 'blue',
   routes = { itemAdd: '/item-add', itemGroup: '/item-group' },
@@ -580,6 +594,9 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     setAddOnPick(prev => ({ ...prev, [g.id]: g.options.map(o => o.id) }));
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [openCards, setOpenCards] = useState<Record<CardKey, boolean>>(DEFAULT_OPEN);
+  const toggleCard = (k: CardKey) => setOpenCards(p => ({ ...p, [k]: !p[k] }));
+  const openCard = (k: CardKey) => setOpenCards(p => (p[k] ? p : { ...p, [k]: true }));
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
   const [importMode, setImportMode] = useState<'create_update' | 'update_only'>('create_update');
@@ -1096,6 +1113,13 @@ const ItemAdd: React.FC<ItemAddProps> = ({
       setModal({ message: 'App not ready.', type: State.ERROR }); return;
     }
     setError(null); setSuccess(null); setModal(null);
+
+    // Open any collapsed card that still has a required field empty, so the error is visible
+    const st: any = itemSettings;
+    if ((st.requireTax && !itemTax.trim()) || (st.requireHsnCode && !hsnCode.trim())) openCard('tax');
+    if ((st.requireStock && !itemAmount.trim()) || (st.requireRestockQuantity && !restockQuantity.trim()) || (st.requireMoq && !moq.trim())) openCard('stock');
+    if (st.requireCategory && selectedCategories.length === 0) openCard('organise');
+
     if (!itemName.trim()) {
       setModal({ message: 'Item Name is required.', type: State.ERROR }); return;
     }
@@ -1117,14 +1141,17 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     // Validate price tiers
     for (const tier of activeTiers) {
       if (!tier.label.trim()) {
+        openCard('tiers');
         setModal({ message: 'Every pricing option needs a label (e.g. "Box of 10").', type: State.ERROR });
         return;
       }
       if (!tier.quantity || tier.quantity <= 0) {
+        openCard('tiers');
         setModal({ message: `Pricing option "${tier.label}" needs a valid quantity.`, type: State.ERROR });
         return;
       }
       if (tier.mrp === 0 && tier.salesPrice === 0) {
+        openCard('tiers');
         setModal({ message: `Pricing option "${tier.label}" needs either MRP or Sales Price.`, type: State.ERROR });
         return;
       }
@@ -1133,16 +1160,19 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     // Check duplicate tier barcodes don't collide with each other or main barcode
     const allTierBarcodes = activeTiers.map(t => t.barcode?.trim()).filter(Boolean);
     if (new Set(allTierBarcodes).size !== allTierBarcodes.length) {
+      openCard('tiers');
       setModal({ message: 'Two pricing options cannot share the same barcode.', type: State.ERROR });
       return;
     }
     if (allTierBarcodes.includes(itemBarcode.trim())) {
+      openCard('tiers');
       setModal({ message: 'A pricing option barcode cannot be the same as the item barcode.', type: State.ERROR });
       return;
     }
     for (const tier of activeTiers) {
       const tierBarcodeError = tier.barcode ? validateSkuFormat(tier.barcode) : null;
       if (tierBarcodeError) {
+        openCard('tiers');
         setModal({ message: `Pricing option "${tier.label}": ${tierBarcodeError}`, type: State.ERROR });
         return;
       }
@@ -1151,16 +1181,19 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     // Quantity slabs (volume pricing) — only when enabled in settings
     const activeSlabs = (itemSettings as any).enableQuantitySlabs ? quantitySlabs : [];
     if (activeSlabs.length > 0 && activeTiers.length > 0) {
+      openCard('slabs'); openCard('tiers');
       setModal({ message: 'Use either Pricing Options or Quantity Pricing, not both.', type: State.ERROR });
       return;
     }
     const slabError = validateQuantitySlabs(activeSlabs, mrpValue);
     if (slabError) {
+      openCard('slabs');
       setModal({ message: slabError, type: State.ERROR });
       return;
     }
     const customError = enableCustomFields ? validateCustomFields(customFields) : null;
     if (customError) {
+      openCard('custom');
       setModal({ message: customError, type: State.ERROR });
       return;
     }
@@ -1997,6 +2030,16 @@ const ItemAdd: React.FC<ItemAddProps> = ({
   // ---- display-only values for the live preview + margin tile (read from existing state, never written) ----
   // ---- Tutorial sample data (display only, never written to state or draft) ----
   const isTut = activeStep > 0;
+  const forceBasic = isTut && activeStep >= 1 && activeStep <= 3;
+  const forcePricing = activeStep === 4;
+  const forceTaxStock = activeStep === 5;
+  const forceOrganise = activeStep === 6;
+
+  // header badges for required fields that are still empty (only show while collapsed)
+  const s: any = itemSettings;
+  const taxRequiredMissing = (s?.requireTax && !itemTax.trim()) || (s?.requireHsnCode && !hsnCode.trim());
+  const stockRequiredMissing = (s?.requireStock && !itemAmount.trim()) || (s?.requireRestockQuantity && !restockQuantity.trim()) || (s?.requireMoq && !moq.trim());
+  const categoryRequiredMissing = s?.requireCategory && selectedCategories.length === 0;
   const SAMPLE_ITEM = {
     name: 'Amul Butter 500g',
     barcode: '1001',
@@ -2068,13 +2111,34 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     return o?.div ? <div className={cls}>{inner}</div> : <label className={cls}>{inner}</label>;
   };
 
-  const cardHead = (icon: keyof typeof AI_ICONS, tint: '' | 'green' | 'amber', title: string, right?: React.ReactNode) => (
-    <div className="ai-fs-h">
-      <span className={`ai-tint${tint ? ` ai-tint--${tint}` : ''}`}><AiIcon name={icon} /></span>
-      <b>{title}</b>
-      {right}
-    </div>
-  );
+  // tutorial / validation can force a card open
+  const isCardOpen = (k: CardKey, force = false) => force || openCards[k];
+
+  const cardHead = (
+    icon: keyof typeof AI_ICONS, tint: '' | 'green' | 'amber', title: string,
+    right?: React.ReactNode, k?: CardKey, opts?: { force?: boolean; badge?: string }
+  ) => {
+    const open = k ? isCardOpen(k, opts?.force) : true;
+    const tintEl = <span className={`ai-tint${tint ? ` ai-tint--${tint}` : ''}`}><AiIcon name={icon} /></span>;
+    return (
+      <div className={`ai-fs-h${open ? '' : ' ai-fs-h--closed'}`}>
+        {k ? (
+          <button type="button" className="ai-fs-toggle" aria-expanded={open} onClick={() => toggleCard(k)}>
+            {tintEl}
+            <b>{title}</b>
+            {!open && opts?.badge && <span className="ai-pill">{opts.badge}</span>}
+          </button>
+        ) : (<>{tintEl}<b>{title}</b></>)}
+        {right}
+        {k && (
+          <button type="button" className="ai-iconbtn ai-chev" aria-expanded={open}
+            aria-label={`${open ? 'Collapse' : 'Expand'} ${title}`} onClick={() => toggleCard(k)}>
+            <AiIcon name="chevron" />
+          </button>
+        )}
+      </div>
+    );
+  };
 
   const discToggle = (mode: DiscountMode, setMode: (m: DiscountMode) => void) => (
     <span className="ai-mode" role="group" aria-label="Discount type">
@@ -2354,135 +2418,137 @@ const ItemAdd: React.FC<ItemAddProps> = ({
 
           {/* ---------- Basic details ---------- */}
           <div className="ai-card">
-            {cardHead('tag', 'amber', 'Basic details', <small>Name and price are required</small>)}
-            <div className="ai-fs-b ai-basic">
-              <TutorialStep
-                step={1}
-                currentStep={activeStep}
-                text="Enter the item name and add a photo. You can also paste an image link instead of a photo."
-                onNext={() => nextStep(2)}
-                onSkip={skipTutorial}
-                mobileArrowAlign="left"
-              >
-                <div ref={photoRef} className="ai-img ai-full">
-                  <div className="ai-drop" role="button" tabIndex={0} onClick={() => imageInputRef.current?.click()}
-                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); imageInputRef.current?.click(); } }}>
-                    {isImageCompressing ? (
-                      <><Spinner /><span>Compressing…</span></>
-                    ) : imagePreview ? (
-                      <img src={imagePreview} alt="Preview" className="ai-drop__img" />
-                    ) : (
-                      <><AiIcon name="image" />Add photo</>
-                    )}
-                  </div>
-                  <input type="file" accept="image/*" ref={imageInputRef} onChange={handleImageChange} style={{ display: 'none' }} />
-
-                  <div className="ai-stack">
-                    {fl('Item name',
-                      <div className="ai-field">
-                        <input type="text" value={dName} onChange={(e) => setItemName(e.target.value)} placeholder="e.g. Amul butter 500 g" />
-                      </div>,
-                      { req: true })}
-                    {fl('Or paste image URL',
-                      <div className={`ai-field${imageFile ? ' ai-field--dis' : ''}`}>
-                        <AiIcon name="link" sm />
-                        <input type="text" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} disabled={!!imageFile} placeholder="https://example.com/image.jpg" />
-                      </div>,
-                      { req: !!itemSettings?.requireImage })}
-                    {imageFile && (
-                      <button className="ai-linkbtn" onClick={() => { imageStash.file = null; setImageFile(null); setImagePreview(null); if (imageInputRef.current) imageInputRef.current.value = ''; }}>
-                        Remove selected image
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </TutorialStep>
-
-              <div className="ai-full">
-                <span className="ai-lab">Additional photos <span style={{ color: 'var(--ink-subtle)', fontWeight: 400 }}>(for catalogue slider)</span></span>
-                <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="ai-btn ai-btn--secondary ai-btn--sm"
-                    onClick={() => additionalImagesInputRef.current?.click()}
-                    disabled={isImageCompressing}
-                  >
-                    <AiIcon name="upload" sm />Add photos
-                  </button>
-                  <span className="ai-hint">
-                    {additionalImageFiles.length > 0
-                      ? `${additionalImageFiles.length} photo${additionalImageFiles.length > 1 ? 's' : ''} selected`
-                      : 'No photos added'}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    ref={additionalImagesInputRef}
-                    onChange={(e) => { handleAdditionalImagesChange(e); e.target.value = ''; }}
-                    style={{ display: 'none' }}
-                  />
-                </div>
-                {additionalImagePreviews.length > 0 && (
-                  <div className="ai-thumbs">
-                    {additionalImagePreviews.map((src, idx) => (
-                      <div key={idx} className="ai-thumb">
-                        <img src={src} alt="" />
-                        <button type="button" onClick={() => removeAdditionalImage(idx)} aria-label="Remove photo"><AiIcon name="x" /></button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <TutorialStep
-                step={2}
-                currentStep={activeStep}
-                text="Scan the barcode or type it yourself. If you leave it blank, one is generated automatically."
-                onNext={() => nextStep(3)}
-                onSkip={skipTutorial}
-                mobileArrowAlign="left"
-              >
-                <div ref={barcodeRef} style={{ minWidth: 0 }}>
-                  {fl('Barcode',
-                    <div className="ai-field" style={{ paddingRight: 4 }}>
-                      <input type="text" value={dBarcode} onChange={(e) => setItemBarcode(e.target.value)} placeholder="Scan or type" />
-                      <button type="button" onClick={() => setIsScannerOpen(true)} className="ai-btn ai-btn--ghost ai-btn--icon ai-btn--sm" aria-label="Scan barcode">
-                        <IconScanCircle width={18} height={18} />
-                      </button>
-                    </div>,
-                    { req: !!itemSettings?.requireBarcode, hint: 'Letters, numbers, - and _ only. No spaces or / .' })}
-                </div>
-              </TutorialStep>
-
-              <TutorialStep
-                step={3}
-                currentStep={activeStep}
-                text="Choose how this item is sold: pieces, box, dozen or a custom packet. MRP and sales price below are per this unit."
-                onNext={() => nextStep(4)}
-                onSkip={skipTutorial}
-                mobileArrowAlign="left"
-              >
-                <div ref={unitRef} style={{ minWidth: 0 }}>
-                  {fl('Unit',
-                    <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'minmax(0,1fr)', minWidth: 0 }}>
-                      <SearchableSelect
-                        theme={theme}
-                        options={UNIT_OPTIONS}
-                        value={dUnit}
-                        onChange={(v) => { setItemUnit(v); if (v !== 'pkt') setPacketSize(''); }}
-                        placeholder="Select unit"
-                      />
-                      {!isTut && itemUnit === 'pkt' && (
-                        <div className="ai-field">
-                          <input type="number" value={packetSize} onChange={(e) => setPacketSize(e.target.value)} placeholder="Qty per pkt" min="1" />
-                        </div>
+            {cardHead('tag', 'amber', 'Basic details', <small>Name and price are required</small>, 'basic', { force: forceBasic })}
+            {isCardOpen('basic', forceBasic) && (
+              <div className="ai-fs-b ai-basic">
+                <TutorialStep
+                  step={1}
+                  currentStep={activeStep}
+                  text="Enter the item name and add a photo. You can also paste an image link instead of a photo."
+                  onNext={() => nextStep(2)}
+                  onSkip={skipTutorial}
+                  mobileArrowAlign="left"
+                >
+                  <div ref={photoRef} className="ai-img ai-full">
+                    <div className="ai-drop" role="button" tabIndex={0} onClick={() => imageInputRef.current?.click()}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); imageInputRef.current?.click(); } }}>
+                      {isImageCompressing ? (
+                        <><Spinner /><span>Compressing…</span></>
+                      ) : imagePreview ? (
+                        <img src={imagePreview} alt="Preview" className="ai-drop__img" />
+                      ) : (
+                        <><AiIcon name="image" />Add photo</>
                       )}
-                    </div>,
-                    { req: !!(itemSettings as any)?.requireUnit, div: true })}
+                    </div>
+                    <input type="file" accept="image/*" ref={imageInputRef} onChange={handleImageChange} style={{ display: 'none' }} />
+
+                    <div className="ai-stack">
+                      {fl('Item name',
+                        <div className="ai-field">
+                          <input type="text" value={dName} onChange={(e) => setItemName(e.target.value)} placeholder="e.g. Amul butter 500 g" />
+                        </div>,
+                        { req: true })}
+                      {fl('Or paste image URL',
+                        <div className={`ai-field${imageFile ? ' ai-field--dis' : ''}`}>
+                          <AiIcon name="link" sm />
+                          <input type="text" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} disabled={!!imageFile} placeholder="https://example.com/image.jpg" />
+                        </div>,
+                        { req: !!itemSettings?.requireImage })}
+                      {imageFile && (
+                        <button className="ai-linkbtn" onClick={() => { imageStash.file = null; setImageFile(null); setImagePreview(null); if (imageInputRef.current) imageInputRef.current.value = ''; }}>
+                          Remove selected image
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </TutorialStep>
+
+                <div className="ai-full">
+                  <span className="ai-lab">Additional photos <span style={{ color: 'var(--ink-subtle)', fontWeight: 400 }}>(for catalogue slider)</span></span>
+                  <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="ai-btn ai-btn--secondary ai-btn--sm"
+                      onClick={() => additionalImagesInputRef.current?.click()}
+                      disabled={isImageCompressing}
+                    >
+                      <AiIcon name="upload" sm />Add photos
+                    </button>
+                    <span className="ai-hint">
+                      {additionalImageFiles.length > 0
+                        ? `${additionalImageFiles.length} photo${additionalImageFiles.length > 1 ? 's' : ''} selected`
+                        : 'No photos added'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      ref={additionalImagesInputRef}
+                      onChange={(e) => { handleAdditionalImagesChange(e); e.target.value = ''; }}
+                      style={{ display: 'none' }}
+                    />
+                  </div>
+                  {additionalImagePreviews.length > 0 && (
+                    <div className="ai-thumbs">
+                      {additionalImagePreviews.map((src, idx) => (
+                        <div key={idx} className="ai-thumb">
+                          <img src={src} alt="" />
+                          <button type="button" onClick={() => removeAdditionalImage(idx)} aria-label="Remove photo"><AiIcon name="x" /></button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </TutorialStep>
-            </div>
+
+                <TutorialStep
+                  step={2}
+                  currentStep={activeStep}
+                  text="Scan the barcode or type it yourself. If you leave it blank, one is generated automatically."
+                  onNext={() => nextStep(3)}
+                  onSkip={skipTutorial}
+                  mobileArrowAlign="left"
+                >
+                  <div ref={barcodeRef} style={{ minWidth: 0 }}>
+                    {fl('Barcode',
+                      <div className="ai-field" style={{ paddingRight: 4 }}>
+                        <input type="text" value={dBarcode} onChange={(e) => setItemBarcode(e.target.value)} placeholder="Scan or type" />
+                        <button type="button" onClick={() => setIsScannerOpen(true)} className="ai-btn ai-btn--ghost ai-btn--icon ai-btn--sm" aria-label="Scan barcode">
+                          <IconScanCircle width={18} height={18} />
+                        </button>
+                      </div>,
+                      { req: !!itemSettings?.requireBarcode, hint: 'Letters, numbers, - and _ only. No spaces or / .' })}
+                  </div>
+                </TutorialStep>
+
+                <TutorialStep
+                  step={3}
+                  currentStep={activeStep}
+                  text="Choose how this item is sold: pieces, box, dozen or a custom packet. MRP and sales price below are per this unit."
+                  onNext={() => nextStep(4)}
+                  onSkip={skipTutorial}
+                  mobileArrowAlign="left"
+                >
+                  <div ref={unitRef} style={{ minWidth: 0 }}>
+                    {fl('Unit',
+                      <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'minmax(0,1fr)', minWidth: 0 }}>
+                        <SearchableSelect
+                          theme={theme}
+                          options={UNIT_OPTIONS}
+                          value={dUnit}
+                          onChange={(v) => { setItemUnit(v); if (v !== 'pkt') setPacketSize(''); }}
+                          placeholder="Select unit"
+                        />
+                        {!isTut && itemUnit === 'pkt' && (
+                          <div className="ai-field">
+                            <input type="number" value={packetSize} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setPacketSize(e.target.value)} placeholder="Qty per pkt" min="1" />
+                          </div>
+                        )}
+                      </div>,
+                      { req: !!(itemSettings as any)?.requireUnit, div: true })}
+                  </div>
+                </TutorialStep>
+              </div>
+            )}
           </div>
 
           {/* ---------- Pricing ---------- */}
@@ -2494,170 +2560,178 @@ const ItemAdd: React.FC<ItemAddProps> = ({
             onSkip={skipTutorial}
           >
             <div ref={pricingRef} className="ai-card">
-              {cardHead('doc', '', 'Pricing', <small>Enter MRP or sales price — at least one</small>)}
-              <div className="ai-fs-b ai-c3">
-                {fl(`MRP (${getUnitLabel()})`,
-                  <div className="ai-field"><i>₹</i>
-                    <input type="number" value={dMrp} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemMRP(e.target.value)} placeholder="0.00" />
-                  </div>,
-                  { hint: 'Printed on the pack' })}
-                {fl(`Sales price (${getUnitLabel()})`,
-                  <div className="ai-field"><i>₹</i>
-                    <input type="number" value={dSales} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemSalesPrice(e.target.value)} placeholder="0.00" />
-                  </div>,
-                  { req: true, hint: 'What the customer pays' })}
-                {fl('Purchase price',
-                  <div className="ai-field"><i>₹</i>
-                    <input type="number" value={dPurchase} onChange={(e) => setItemPurchasePrice(e.target.value)} placeholder="0.00" />
-                  </div>,
-                  { req: !!itemSettings?.requirePurchasePrice, hint: 'What you pay the supplier' })}
-                {fl('Sale discount',
-                  <div className="ai-field" style={{ paddingRight: 6 }}>
-                    {itemDiscountMode === 'amount' && <i>₹</i>}
-                    <input type="number" min="0" value={dDiscount} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemDiscount(e.target.value)} placeholder="0" />
-                    {discToggle(itemDiscountMode, setItemDiscountMode)}
-                  </div>,
-                  { req: !!itemSettings?.requireSaleDiscount, hint: itemDiscountMode === 'amount' ? pctHint(saleDiscPct, pvSale || pvMrp) : undefined })}
-                {fl('Purchase discount',
-                  <div className="ai-field" style={{ paddingRight: 6 }}>
-                    {purchaseDiscountMode === 'amount' && <i>₹</i>}
-                    <input type="number" min="0" value={dPurDiscount} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setPurchaseDiscount(e.target.value)} placeholder="0" />
-                    {discToggle(purchaseDiscountMode, setPurchaseDiscountMode)}
-                  </div>,
-                  { req: !!itemSettings?.requirePurchaseDiscount, hint: purchaseDiscountMode === 'amount' ? pctHint(purDiscPct, pvCost || pvMrp) : undefined })}
-                {fl('Your margin',
-                  <div className={`ai-field ai-margin${pvMargin === null ? ' ai-margin--empty' : pvMargin < 0 ? ' ai-margin--neg' : ''}`}>
-                    {pvMargin === null ? (
-                      <span>{pvMarginHint}</span>
-                    ) : (
-                      <>
-                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{inr(pvMargin)}</span>
-                        <i>{pvMarginPct}% on sales price</i>
-                      </>
-                    )}
-                  </div>,
-                  { div: true, hint: 'Sales price − purchase price' })}
-              </div>
+              {cardHead('doc', '', 'Pricing', <small>Enter MRP or sales price</small>, 'pricing', { force: forcePricing })}
+              {isCardOpen('pricing', forcePricing) && (
+                <div className="ai-fs-b ai-c3">
+                  {fl(`MRP (${getUnitLabel()})`,
+                    <div className="ai-field"><i>₹</i>
+                      <input type="number" value={dMrp} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemMRP(e.target.value)} placeholder="0.00" />
+                    </div>,
+                    { hint: 'Printed on the pack' })}
+                  {fl(`Sales price (${getUnitLabel()})`,
+                    <div className="ai-field"><i>₹</i>
+                      <input type="number" value={dSales} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemSalesPrice(e.target.value)} placeholder="0.00" />
+                    </div>,
+                    { req: true, hint: 'What the customer pays' })}
+                  {fl('Purchase price',
+                    <div className="ai-field"><i>₹</i>
+                      <input type="number" value={dPurchase} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemPurchasePrice(e.target.value)} placeholder="0.00" />
+                    </div>,
+                    { req: !!itemSettings?.requirePurchasePrice, hint: 'What you pay the supplier' })}
+                  {fl('Sale discount',
+                    <div className="ai-field" style={{ paddingRight: 6 }}>
+                      {itemDiscountMode === 'amount' && <i>₹</i>}
+                      <input type="number" min="0" value={dDiscount} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemDiscount(e.target.value)} placeholder="0" />
+                      {discToggle(itemDiscountMode, setItemDiscountMode)}
+                    </div>,
+                    { req: !!itemSettings?.requireSaleDiscount, hint: itemDiscountMode === 'amount' ? pctHint(saleDiscPct, pvSale || pvMrp) : undefined })}
+                  {fl('Purchase discount',
+                    <div className="ai-field" style={{ paddingRight: 6 }}>
+                      {purchaseDiscountMode === 'amount' && <i>₹</i>}
+                      <input type="number" min="0" value={dPurDiscount} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setPurchaseDiscount(e.target.value)} placeholder="0" />
+                      {discToggle(purchaseDiscountMode, setPurchaseDiscountMode)}
+                    </div>,
+                    { req: !!itemSettings?.requirePurchaseDiscount, hint: purchaseDiscountMode === 'amount' ? pctHint(purDiscPct, pvCost || pvMrp) : undefined })}
+                  {fl('Your margin',
+                    <div className={`ai-field ai-margin${pvMargin === null ? ' ai-margin--empty' : pvMargin < 0 ? ' ai-margin--neg' : ''}`}>
+                      {pvMargin === null ? (
+                        <span>{pvMarginHint}</span>
+                      ) : (
+                        <>
+                          <span style={{ fontVariantNumeric: 'tabular-nums' }}>{inr(pvMargin)}</span>
+                          <i>{pvMarginPct}% on sales price</i>
+                        </>
+                      )}
+                    </div>,
+                    { div: true, hint: 'Sales price − purchase price' })}
+                </div>
+              )}
             </div>
           </TutorialStep>
 
           {/* ---------- Pricing options (tiers) ---------- */}
           {itemSettings?.enablePriceTiers && (
             <div className="ai-card">
-              {cardHead('box', '', 'Pricing options',
+              {cardHead('box', '', `Pricing options${priceTiers.length ? ` (${priceTiers.length})` : ''}`,
                 <button
                   type="button"
-                  onClick={addPriceTier}
+                  onClick={() => { openCard('tiers'); addPriceTier(); }}
                   disabled={quantitySlabs.length > 0}
                   title={quantitySlabs.length > 0 ? 'Remove Quantity Pricing slabs to use Pricing Options' : ''}
                   className="ai-btn ai-btn--ghost ai-btn--sm"
                   style={{ marginLeft: 'auto', color: 'var(--primary-text)' }}
                 >
                   <AiIcon name="plus" sm />Add option
-                </button>
+                </button>,
+                'tiers'
               )}
-              <div className="ai-fs-b" style={{ gridTemplateColumns: 'minmax(0,1fr)' }}>
-                <span className="ai-hint">e.g. Box of 10, Combo</span>
-                {priceTiers.length === 0 ? (
-                  <p className="ai-empty" style={{ margin: 0 }}>No extra pricing added. The item will only sell at the single price set above.</p>
-                ) : (
-                  priceTiers.map((tier) => (
-                    <div key={tier.id} className="ai-sub">
-                      <button type="button" onClick={() => removePriceTier(tier.id)} className="ai-iconbtn ai-x" aria-label="Remove option"><AiIcon name="x" sm /></button>
+              {isCardOpen('tiers') && (
+                <div className="ai-fs-b" style={{ gridTemplateColumns: 'minmax(0,1fr)' }}>
+                  <span className="ai-hint">e.g. Box of 10, Combo</span>
+                  {priceTiers.length === 0 ? (
+                    <p className="ai-empty" style={{ margin: 0 }}>No extra pricing added. The item will only sell at the single price set above.</p>
+                  ) : (
+                    priceTiers.map((tier) => (
+                      <div key={tier.id} className="ai-sub">
+                        <button type="button" onClick={() => removePriceTier(tier.id)} className="ai-iconbtn ai-x" aria-label="Remove option"><AiIcon name="x" sm /></button>
 
-                      <div className="ai-g2" style={{ paddingRight: 28 }}>
-                        {fl('Label',
-                          <div className="ai-field ai-field--sm">
-                            <input type="text" value={tier.label} onChange={(e) => updatePriceTier(tier.id, 'label', e.target.value)} placeholder="e.g. Box of 10" />
-                          </div>)}
-                        {fl(`Quantity (in ${getUnitLabel()})`,
-                          <div className="ai-field ai-field--sm">
-                            <input type="number" value={tier.quantity} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => updatePriceTier(tier.id, 'quantity', e.target.value)} placeholder="e.g. 10" />
-                          </div>)}
-                      </div>
+                        <div className="ai-g2" style={{ paddingRight: 28 }}>
+                          {fl('Label',
+                            <div className="ai-field ai-field--sm">
+                              <input type="text" value={tier.label} onChange={(e) => updatePriceTier(tier.id, 'label', e.target.value)} placeholder="e.g. Box of 10" />
+                            </div>)}
+                          {fl(`Quantity (in ${getUnitLabel()})`,
+                            <div className="ai-field ai-field--sm">
+                              <input type="number" value={tier.quantity} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => updatePriceTier(tier.id, 'quantity', e.target.value)} placeholder="e.g. 10" />
+                            </div>)}
+                        </div>
 
-                      <div className="ai-g3">
-                        {fl('MRP',
-                          <div className="ai-field ai-field--sm"><i>₹</i>
-                            <input type="number" value={tier.mrp} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => updatePriceTier(tier.id, 'mrp', e.target.value)} placeholder="0.00" />
-                          </div>)}
-                        {fl('Sales price',
-                          <div className="ai-field ai-field--sm"><i>₹</i>
-                            <input type="number" value={tier.salesPrice} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => updatePriceTier(tier.id, 'salesPrice', e.target.value)} placeholder="0.00" />
-                          </div>)}
-                        {fl('Purchase price',
-                          <div className="ai-field ai-field--sm"><i>₹</i>
-                            <input type="number" value={tier.purchasePrice} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => updatePriceTier(tier.id, 'purchasePrice', e.target.value)} placeholder="0.00" />
-                          </div>)}
-                        {fl('Barcode (optional)',
-                          <div className="ai-field ai-field--sm">
-                            <input type="text" value={tier.barcode} onChange={(e) => updatePriceTier(tier.id, 'barcode', e.target.value)} placeholder="Scan or type" />
-                          </div>)}
+                        <div className="ai-g3">
+                          {fl('MRP',
+                            <div className="ai-field ai-field--sm"><i>₹</i>
+                              <input type="number" value={tier.mrp} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => updatePriceTier(tier.id, 'mrp', e.target.value)} placeholder="0.00" />
+                            </div>)}
+                          {fl('Sales price',
+                            <div className="ai-field ai-field--sm"><i>₹</i>
+                              <input type="number" value={tier.salesPrice} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => updatePriceTier(tier.id, 'salesPrice', e.target.value)} placeholder="0.00" />
+                            </div>)}
+                          {fl('Purchase price',
+                            <div className="ai-field ai-field--sm"><i>₹</i>
+                              <input type="number" value={tier.purchasePrice} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => updatePriceTier(tier.id, 'purchasePrice', e.target.value)} placeholder="0.00" />
+                            </div>)}
+                          {fl('Barcode (optional)',
+                            <div className="ai-field ai-field--sm">
+                              <input type="text" value={tier.barcode} onChange={(e) => updatePriceTier(tier.id, 'barcode', e.target.value)} placeholder="Scan or type" />
+                            </div>)}
+                        </div>
                       </div>
-                    </div>
-                  ))
-                )}
-              </div>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
           )}
 
           {/* ---------- Quantity pricing (slabs) ---------- */}
           {(itemSettings as any)?.enableQuantitySlabs && (
             <div className="ai-card">
-              {cardHead('box', '', 'Quantity pricing',
+              {cardHead('box', '', `Quantity pricing${quantitySlabs.length ? ` (${quantitySlabs.length})` : ''}`,
                 <button
                   type="button"
-                  onClick={addQuantitySlab}
+                  onClick={() => { openCard('slabs'); addQuantitySlab(); }}
                   disabled={priceTiers.length > 0}
                   title={priceTiers.length > 0 ? 'Remove Pricing Options to use Quantity Pricing' : ''}
                   className="ai-btn ai-btn--ghost ai-btn--sm"
                   style={{ marginLeft: 'auto', color: 'var(--primary-text)' }}
                 >
                   <AiIcon name="plus" sm />Add slab
-                </button>
+                </button>,
+                'slabs'
               )}
-              <div className="ai-fs-b" style={{ gridTemplateColumns: 'minmax(0,1fr)' }}>
-                <span className="ai-hint">e.g. 1–10 @ ₹100, 11–20 @ ₹95</span>
-                {priceTiers.length > 0 && (
-                  <p className="ai-note" style={{ margin: 0 }}>Pricing options are in use. Remove them to add quantity pricing.</p>
-                )}
-                {quantitySlabs.length === 0 ? (
-                  <p className="ai-empty" style={{ margin: 0 }}>No quantity slabs added. The item will always sell at the single price set above.</p>
-                ) : (
-                  <div style={{ display: 'grid', gap: 8 }}>
-                    <div className="ai-slab ai-slabhdr">
-                      <span className="ai-slabhead">From qty</span>
-                      <span className="ai-slabhead">To qty (blank = and above)</span>
-                      <span className="ai-slabhead">Price / unit</span>
-                      <span />
-                    </div>
-                    {quantitySlabs.map((slab) => (
-                      <div key={slab.id} className="ai-slab">
-                        <label className="ai-fl">
-                          <span className="ai-slabhead ai-slab__lab">From qty</span>
-                          <div className="ai-field ai-field--sm">
-                            <input type="number" min="1" value={slab.minQty || ''} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => updateQuantitySlab(slab.id, 'minQty', e.target.value)} placeholder="1" />
-                          </div>
-                        </label>
-                        <label className="ai-fl">
-                          <span className="ai-slabhead ai-slab__lab">To qty</span>
-                          <div className="ai-field ai-field--sm">
-                            <input type="number" min="1" value={slab.maxQty ?? ''} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => updateQuantitySlab(slab.id, 'maxQty', e.target.value)} placeholder="And above" />
-                          </div>
-                        </label>
-                        <label className="ai-fl ai-slab__price">
-                          <span className="ai-slabhead ai-slab__lab">Price / unit</span>
-                          <div className="ai-field ai-field--sm"><i>₹</i>
-                            <input type="number" value={slab.salesPrice || ''} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => updateQuantitySlab(slab.id, 'salesPrice', e.target.value)} placeholder="0.00" />
-                          </div>
-                        </label>
-                        <button type="button" onClick={() => removeQuantitySlab(slab.id)} className="ai-iconbtn ai-slab__x" aria-label="Remove slab"><AiIcon name="x" sm /></button>
+              {isCardOpen('slabs') && (
+                <div className="ai-fs-b" style={{ gridTemplateColumns: 'minmax(0,1fr)' }}>
+                  <span className="ai-hint">e.g. 1–10 @ ₹100, 11–20 @ ₹95</span>
+                  {priceTiers.length > 0 && (
+                    <p className="ai-note" style={{ margin: 0 }}>Pricing options are in use. Remove them to add quantity pricing.</p>
+                  )}
+                  {quantitySlabs.length === 0 ? (
+                    <p className="ai-empty" style={{ margin: 0 }}>No quantity slabs added. The item will always sell at the single price set above.</p>
+                  ) : (
+                    <div style={{ display: 'grid', gap: 8 }}>
+                      <div className="ai-slab ai-slabhdr">
+                        <span className="ai-slabhead">From qty</span>
+                        <span className="ai-slabhead">To qty (blank = and above)</span>
+                        <span className="ai-slabhead">Price / unit</span>
+                        <span />
                       </div>
-                    ))}
-                    <p className="ai-hint" style={{ margin: 0 }}>The slab price applies to the whole quantity. Quantities outside all slabs use the base sales price.</p>
-                  </div>
-                )}
-              </div>
+                      {quantitySlabs.map((slab) => (
+                        <div key={slab.id} className="ai-slab">
+                          <label className="ai-fl">
+                            <span className="ai-slabhead ai-slab__lab">From qty</span>
+                            <div className="ai-field ai-field--sm">
+                              <input type="number" min="1" value={slab.minQty || ''} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => updateQuantitySlab(slab.id, 'minQty', e.target.value)} placeholder="1" />
+                            </div>
+                          </label>
+                          <label className="ai-fl">
+                            <span className="ai-slabhead ai-slab__lab">To qty</span>
+                            <div className="ai-field ai-field--sm">
+                              <input type="number" min="1" value={slab.maxQty ?? ''} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => updateQuantitySlab(slab.id, 'maxQty', e.target.value)} placeholder="And above" />
+                            </div>
+                          </label>
+                          <label className="ai-fl ai-slab__price">
+                            <span className="ai-slabhead ai-slab__lab">Price / unit</span>
+                            <div className="ai-field ai-field--sm"><i>₹</i>
+                              <input type="number" value={slab.salesPrice || ''} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => updateQuantitySlab(slab.id, 'salesPrice', e.target.value)} placeholder="0.00" />
+                            </div>
+                          </label>
+                          <button type="button" onClick={() => removeQuantitySlab(slab.id)} className="ai-iconbtn ai-slab__x" aria-label="Remove slab"><AiIcon name="x" sm /></button>
+                        </div>
+                      ))}
+                      <p className="ai-hint" style={{ margin: 0 }}>The slab price applies to the whole quantity. Quantities outside all slabs use the base sales price.</p>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -2665,150 +2739,163 @@ const ItemAdd: React.FC<ItemAddProps> = ({
           {addOnsActive && (
             <section className="rounded-sm border border-[#dfe6fb] bg-white p-3 shadow-[0_1px_2px_rgba(21,48,140,0.05),0_2px_6px_rgba(21,48,140,0.06)]">
               <div className="flex items-center gap-2.5">
-                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-sm bg-[#e6eeff] text-base font-semibold text-[#155dfc]">+</span>
-                <div className="min-w-0">
-                  <b className="block text-[15px] font-semibold leading-5 text-[#0f172b]">Add-ons</b>
-                  <small className="block text-[11px] leading-4 text-[#5b6b86]">Pick groups created in Item groups, then choose which options this item shows</small>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => navigate(routes.itemGroup)}
-                  className={`ml-auto shrink-0 text-xs font-semibold hover:underline ${activeTheme.text}`}
-                >
+                <button type="button" onClick={() => toggleCard('addons')} aria-expanded={openCards.addons}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-sm bg-[#e6eeff] text-base font-semibold text-[#155dfc]">+</span>
+                  <div className="min-w-0">
+                    <b className="flex items-center gap-2 text-[15px] font-semibold leading-5 text-[#0f172b]">
+                      Add-ons
+                      {!openCards.addons && addOnGroupIds.length > 0 && (
+                        <span className="rounded-full bg-[#e6eeff] px-2 text-[11px] font-semibold leading-5 text-[#155dfc]">{addOnGroupIds.length} selected</span>
+                      )}
+                    </b>
+                    <small className="block text-[11px] leading-4 text-[#5b6b86]">Pick groups created in Item groups, then choose which options this item shows</small>
+                  </div>
+                </button>
+                <button type="button" onClick={() => navigate(routes.itemGroup)}
+                  className={`shrink-0 text-xs font-semibold hover:underline ${activeTheme.text}`}>
                   Manage add-ons
+                </button>
+                <button type="button" className="ai-iconbtn ai-chev" aria-expanded={openCards.addons}
+                  aria-label={`${openCards.addons ? 'Collapse' : 'Expand'} Add-ons`} onClick={() => toggleCard('addons')}>
+                  <AiIcon name="chevron" />
                 </button>
               </div>
 
-              <div className="mt-2.5">
-                {addOnTemplates.length === 0 ? (
-                  <p className="m-0 text-xs text-[#5b6b86]">No add-on groups yet. Create them in Item groups → Add-ons.</p>
-                ) : (
-                  <SearchableSelect
-                    theme={theme}
-                    buttonClassName="!h-9"
-                    options={addOnTemplates
-                      .filter(t => !addOnGroupIds.includes(t.id))
-                      .map(t => ({ value: t.id, label: t.name }))}
-                    value=""
-                    onChange={(id) => {
-                      if (id) {
-                        setAddOnGroupIds(prev => (prev.includes(id) ? prev : [...prev, id]));
-                        setAddOnOpenId(id); // open its checklist right away
-                      }
-                    }}
-                    placeholder="Add an add-on group…"
-                    searchPlaceholder="Search add-on group..."
-                  />
-                )}
-              </div>
-
-              {addOnGroupIds.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {addOnGroupIds.map((gid) => {
-                    const g = addOnTemplates.find(t => t.id === gid);
-                    const picked = g ? (addOnPick[gid] ?? g.options.map(o => o.id)) : [];
-                    const partial = !!g && picked.length < g.options.length;
-                    const open = addOnOpenId === gid;
-                    return (
-                      <div
-                        key={gid}
-                        className={`inline-flex h-7 items-center rounded-full border pl-2.5 pr-1 text-xs ${open ? 'border-[#155dfc] bg-[#e6eeff]' : 'border-[#dfe6fb] bg-[#f5f7ff]'}`}
-                      >
-                        <button
-                          type="button"
-                          disabled={!g}
-                          onClick={() => setAddOnOpenId(open ? null : gid)}
-                          aria-expanded={open}
-                          className="inline-flex items-center gap-1.5"
-                        >
-                          <span className="max-w-[140px] truncate font-semibold text-[#0f172b]">
-                            {g ? g.name : addOnsLoaded ? 'Removed group' : '…'}
-                          </span>
-                          {g && (
-                            <span className={`text-[11px] ${partial ? 'font-semibold text-[#155dfc]' : 'text-[#5b6b86]'}`}>
-                              {picked.length}/{g.options.length}
-                            </span>
-                          )}
-                          {g && (
-                            <svg
-                              viewBox="0 0 24 24"
-                              aria-hidden="true"
-                              className={`h-3 w-3 fill-none stroke-[#5b6b86] transition-transform ${open ? 'rotate-90' : ''}`}
-                              strokeWidth={2.5}
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            >
-                              <path d="M9 6l6 6-6 6" />
-                            </svg>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Remove add-on group"
-                          onClick={() => setAddOnGroupIds(prev => prev.filter(id => id !== gid))}
-                          className="ml-1 grid h-5 w-5 place-items-center rounded-full text-[#5b6b86] hover:bg-white hover:text-[#d5000c]"
-                        >
-                          <AiIcon name="x" sm />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {(() => {
-                const g = addOnOpenId && addOnGroupIds.includes(addOnOpenId)
-                  ? addOnTemplates.find(t => t.id === addOnOpenId)
-                  : undefined;
-                if (!g) return null;
-                const gid = g.id;
-                const picked = addOnPick[gid] ?? g.options.map(o => o.id);
-                const partial = picked.length < g.options.length;
-                return (
-                  <div className="mt-2 grid gap-1.5 rounded-sm bg-[#f5f7ff] p-2.5">
-                    {g.multiple && (
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#45556c]">
-                        <span>Max choices</span>
-                        <input
-                          type="number"
-                          min="1"
-                          value={addOnLimit[gid] || ''}
-                          placeholder={Number(g.maxSelect) > 0 ? `${g.maxSelect}` : '∞'}
-                          onWheel={(e) => (e.target as HTMLInputElement).blur()}
-                          onChange={(e) => setAddOnLimit(prev => ({ ...prev, [gid]: parseInt(e.target.value, 10) || 0 }))}
-                          className="h-7 w-14 rounded-sm border border-[#7a8aa3] bg-white px-2 text-xs text-[#0f172b] outline-none focus:border-[#155dfc] focus:ring-2 focus:ring-[#155dfc]/40"
-                        />
-                        <span className="text-[11px] text-[#5b6b86]">Blank = group limit · 1 = choose one</span>
-                      </div>
-                    )}
-
-                    <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
-                      {g.options.map((o) => (
-                        <label key={o.id} className="flex min-w-0 cursor-pointer items-center gap-2 text-xs text-[#0f172b]">
-                          <input
-                            type="checkbox"
-                            checked={picked.includes(o.id)}
-                            onChange={() => toggleAddOnOption(g, o.id)}
-                            className={`h-3.5 w-3.5 shrink-0 ${theme === 'orange' ? 'accent-[#F97316]' : 'accent-[#155dfc]'}`}
-                          />
-                          <span className="min-w-0 flex-1 truncate" title={o.name}>{o.name}{o.itemId ? ' (item)' : ''}</span>
-                          <small className="shrink-0 text-[11px] text-[#5b6b86]">{Number(o.price) > 0 ? `+₹${o.price}` : 'Free'}</small>
-                        </label>
-                      ))}
-                    </div>
-
-                    {partial && (
-                      <button
-                        type="button"
-                        onClick={() => selectAllAddOnOptions(g)}
-                        className={`w-fit text-xs font-semibold hover:underline ${activeTheme.text}`}
-                      >
-                        Select all
-                      </button>
+              {openCards.addons && (
+                <>
+                  <div className="mt-2.5">
+                    {addOnTemplates.length === 0 ? (
+                      <p className="m-0 text-xs text-[#5b6b86]">No add-on groups yet. Create them in Item groups → Add-ons.</p>
+                    ) : (
+                      <SearchableSelect
+                        theme={theme}
+                        buttonClassName="!h-9"
+                        options={addOnTemplates
+                          .filter(t => !addOnGroupIds.includes(t.id))
+                          .map(t => ({ value: t.id, label: t.name }))}
+                        value=""
+                        onChange={(id) => {
+                          if (id) {
+                            setAddOnGroupIds(prev => (prev.includes(id) ? prev : [...prev, id]));
+                            setAddOnOpenId(id); // open its checklist right away
+                          }
+                        }}
+                        placeholder="Add an add-on group…"
+                        searchPlaceholder="Search add-on group..."
+                      />
                     )}
                   </div>
-                );
-              })()}
+
+                  {addOnGroupIds.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {addOnGroupIds.map((gid) => {
+                        const g = addOnTemplates.find(t => t.id === gid);
+                        const picked = g ? (addOnPick[gid] ?? g.options.map(o => o.id)) : [];
+                        const partial = !!g && picked.length < g.options.length;
+                        const open = addOnOpenId === gid;
+                        return (
+                          <div
+                            key={gid}
+                            className={`inline-flex h-7 items-center rounded-full border pl-2.5 pr-1 text-xs ${open ? 'border-[#155dfc] bg-[#e6eeff]' : 'border-[#dfe6fb] bg-[#f5f7ff]'}`}
+                          >
+                            <button
+                              type="button"
+                              disabled={!g}
+                              onClick={() => setAddOnOpenId(open ? null : gid)}
+                              aria-expanded={open}
+                              className="inline-flex items-center gap-1.5"
+                            >
+                              <span className="max-w-[140px] truncate font-semibold text-[#0f172b]">
+                                {g ? g.name : addOnsLoaded ? 'Removed group' : '…'}
+                              </span>
+                              {g && (
+                                <span className={`text-[11px] ${partial ? 'font-semibold text-[#155dfc]' : 'text-[#5b6b86]'}`}>
+                                  {picked.length}/{g.options.length}
+                                </span>
+                              )}
+                              {g && (
+                                <svg
+                                  viewBox="0 0 24 24"
+                                  aria-hidden="true"
+                                  className={`h-3 w-3 fill-none stroke-[#5b6b86] transition-transform ${open ? 'rotate-90' : ''}`}
+                                  strokeWidth={2.5}
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                >
+                                  <path d="M9 6l6 6-6 6" />
+                                </svg>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Remove add-on group"
+                              onClick={() => setAddOnGroupIds(prev => prev.filter(id => id !== gid))}
+                              className="ml-1 grid h-5 w-5 place-items-center rounded-full text-[#5b6b86] hover:bg-white hover:text-[#d5000c]"
+                            >
+                              <AiIcon name="x" sm />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {(() => {
+                    const g = addOnOpenId && addOnGroupIds.includes(addOnOpenId)
+                      ? addOnTemplates.find(t => t.id === addOnOpenId)
+                      : undefined;
+                    if (!g) return null;
+                    const gid = g.id;
+                    const picked = addOnPick[gid] ?? g.options.map(o => o.id);
+                    const partial = picked.length < g.options.length;
+                    return (
+                      <div className="mt-2 grid gap-1.5 rounded-sm bg-[#f5f7ff] p-2.5">
+                        {g.multiple && (
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#45556c]">
+                            <span>Max choices</span>
+                            <input
+                              type="number"
+                              min="1"
+                              value={addOnLimit[gid] || ''}
+                              placeholder={Number(g.maxSelect) > 0 ? `${g.maxSelect}` : '∞'}
+                              onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                              onChange={(e) => setAddOnLimit(prev => ({ ...prev, [gid]: parseInt(e.target.value, 10) || 0 }))}
+                              className="h-7 w-14 rounded-sm border border-[#7a8aa3] bg-white px-2 text-xs text-[#0f172b] outline-none focus:border-[#155dfc] focus:ring-2 focus:ring-[#155dfc]/40"
+                            />
+                            <span className="text-[11px] text-[#5b6b86]">Blank = group limit · 1 = choose one</span>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+                          {g.options.map((o) => (
+                            <label key={o.id} className="flex min-w-0 cursor-pointer items-center gap-2 text-xs text-[#0f172b]">
+                              <input
+                                type="checkbox"
+                                checked={picked.includes(o.id)}
+                                onChange={() => toggleAddOnOption(g, o.id)}
+                                className={`h-3.5 w-3.5 shrink-0 ${theme === 'orange' ? 'accent-[#F97316]' : 'accent-[#155dfc]'}`}
+                              />
+                              <span className="min-w-0 flex-1 truncate" title={o.name}>{o.name}{o.itemId ? ' (item)' : ''}</span>
+                              <small className="shrink-0 text-[11px] text-[#5b6b86]">{Number(o.price) > 0 ? `+₹${o.price}` : 'Free'}</small>
+                            </label>
+                          ))}
+                        </div>
+
+                        {partial && (
+                          <button
+                            type="button"
+                            onClick={() => selectAllAddOnOptions(g)}
+                            className={`w-fit text-xs font-semibold hover:underline ${activeTheme.text}`}
+                          >
+                            Select all
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
             </section>
           )}
 
@@ -2822,41 +2909,49 @@ const ItemAdd: React.FC<ItemAddProps> = ({
           >
             <div ref={taxStockRef} className="ai-pair">
               <div className="ai-card">
-                {cardHead('doc', '', 'Tax')}
-                <div className="ai-fs-b">
-                  {fl('Tax',
-                    <div className="ai-field">
-                      <input type="number" value={dTax} onChange={(e) => setItemTax(e.target.value)} placeholder="0" />
-                      <i>%</i>
-                    </div>,
-                    { req: !!itemSettings?.requireTax })}
-                  {fl('HSN code',
-                    <div className="ai-field">
-                      <input type="text" value={dHsn} onChange={(e) => setHsnCode(e.target.value)} placeholder="e.g. 123456" />
-                    </div>,
-                    { req: !!itemSettings?.requireHsnCode, hint: 'Needed for GST bills' })}
-                </div>
+                {cardHead('doc', '', 'Tax',
+                  (dTax || dHsn) ? <small>{[dTax ? `${dTax}%` : null, dHsn ? `HSN ${dHsn}` : null].filter(Boolean).join(' · ')}</small> : undefined,
+                  'tax', { force: forceTaxStock, badge: taxRequiredMissing ? 'Required' : undefined })}
+                {isCardOpen('tax', forceTaxStock) && (
+                  <div className="ai-fs-b">
+                    {fl('Tax',
+                      <div className="ai-field">
+                        <input type="number" value={dTax} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemTax(e.target.value)} placeholder="0" />
+                        <i>%</i>
+                      </div>,
+                      { req: !!itemSettings?.requireTax })}
+                    {fl('HSN code',
+                      <div className="ai-field">
+                        <input type="text" value={dHsn} onChange={(e) => setHsnCode(e.target.value)} placeholder="e.g. 123456" />
+                      </div>,
+                      { req: !!itemSettings?.requireHsnCode, hint: 'Needed for GST bills' })}
+                  </div>
+                )}
               </div>
 
               <div className="ai-card">
-                {cardHead('box', 'green', 'Stock')}
-                <div className="ai-fs-b">
-                  {fl('Stock',
-                    <div className="ai-field">
-                      <input type="number" value={dStock} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemAmount(e.target.value)} placeholder="0" />
-                    </div>,
-                    { req: !!itemSettings?.requireStock, hint: 'Opening stock' })}
-                  {fl('Restock level',
-                    <div className="ai-field">
-                      <input type="number" onWheel={(e) => (e.target as HTMLInputElement).blur()} value={dRestock} onChange={(e) => setRestockQuantity(e.target.value)} placeholder="0" />
-                    </div>,
-                    { req: !!itemSettings?.requireRestockQuantity, hint: 'Warn me when stock drops to this' })}
-                  {fl('MOQ',
-                    <div className="ai-field">
-                      <input type="number" value={dMoq} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setMoq(e.target.value)} placeholder="1" />
-                    </div>,
-                    { req: !!itemSettings?.requireMoq, hint: 'Minimum order quantity' })}
-                </div>
+                {cardHead('box', 'green', 'Stock',
+                  dStock ? <small>{pvStock} {dUnit}</small> : undefined,
+                  'stock', { force: forceTaxStock, badge: stockRequiredMissing ? 'Required' : undefined })}
+                {isCardOpen('stock', forceTaxStock) && (
+                  <div className="ai-fs-b">
+                    {fl('Stock',
+                      <div className="ai-field">
+                        <input type="number" value={dStock} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemAmount(e.target.value)} placeholder="0" />
+                      </div>,
+                      { req: !!itemSettings?.requireStock, hint: 'Opening stock' })}
+                    {fl('Restock level',
+                      <div className="ai-field">
+                        <input type="number" onWheel={(e) => (e.target as HTMLInputElement).blur()} value={dRestock} onChange={(e) => setRestockQuantity(e.target.value)} placeholder="0" />
+                      </div>,
+                      { req: !!itemSettings?.requireRestockQuantity, hint: 'Warn me when stock drops to this' })}
+                    {fl('MOQ',
+                      <div className="ai-field">
+                        <input type="number" value={dMoq} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setMoq(e.target.value)} placeholder="1" />
+                      </div>,
+                      { req: !!itemSettings?.requireMoq, hint: 'Minimum order quantity' })}
+                  </div>
+                )}
               </div>
             </div>
           </TutorialStep>
@@ -2870,169 +2965,177 @@ const ItemAdd: React.FC<ItemAddProps> = ({
             onSkip={skipTutorial}
           >
             <div ref={organiseRef} className="ai-card">
-              {cardHead('grid', '', 'Organise')}
-              <div className="ai-fs-b" style={{ gridTemplateColumns: 'minmax(0,1fr)' }}>
+              {cardHead('grid', '', 'Organise',
+                pvGroup ? <small>{pvGroup}</small> : undefined,
+                'organise', { force: forceOrganise, badge: categoryRequiredMissing ? 'Required' : undefined })}
+              {isCardOpen('organise', forceOrganise) && (
+                <div className="ai-fs-b" style={{ gridTemplateColumns: 'minmax(0,1fr)' }}>
 
-                {fl('Category',
-                  <>
-                    <SearchableSelect
-                      theme={theme}
-                      options={[
-                        ...(isTut ? [{ value: '__sample', label: SAMPLE_ITEM.category }] : []),
-                        { value: 'ADD_NEW_GROUP', label: '+ Add new group' },
-                        ...itemGroups.map(g => ({ value: g.id!, label: g.name })),
-                      ]}
-                      value={dCategory}
-                      onChange={(val) => {
-                        if (val === 'ADD_NEW_GROUP') { navigate(routes.itemGroup); return; }
-                        setSelectedCategories(prev => {
-                          const rest = prev.slice(1); // keep extra categories
-                          return val ? [val, ...rest] : rest;
-                        });
-                      }}
-                      placeholder="Select category"
-                      searchPlaceholder="Search category..."
-                      clearable
-                    />
+                  {fl('Category',
+                    <>
+                      <SearchableSelect
+                        theme={theme}
+                        options={[
+                          ...(isTut ? [{ value: '__sample', label: SAMPLE_ITEM.category }] : []),
+                          { value: 'ADD_NEW_GROUP', label: '+ Add new group' },
+                          ...itemGroups.map(g => ({ value: g.id!, label: g.name })),
+                        ]}
+                        value={dCategory}
+                        onChange={(val) => {
+                          if (val === 'ADD_NEW_GROUP') { navigate(routes.itemGroup); return; }
+                          setSelectedCategories(prev => {
+                            const rest = prev.slice(1); // keep extra categories
+                            return val ? [val, ...rest] : rest;
+                          });
+                        }}
+                        placeholder="Select category"
+                        searchPlaceholder="Search category..."
+                        clearable
+                      />
 
-                    {selectedCategories.length > 1 && (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-                        {selectedCategories.slice(1).map((catId) => {
-                          const group = itemGroups.find(g => g.id === catId);
-                          if (!group) return null;
-                          return (
-                            <span key={catId} className="ai-tag">
-                              {group.name}
-                              <button type="button" onClick={() => setSelectedCategories(prev => prev.filter(id => id !== catId))} aria-label={`Remove ${group.name}`}>
-                                <AiIcon name="x" />
-                              </button>
-                            </span>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {!showCategoryDropdown ? (
-                      <button type="button" onClick={() => setShowCategoryDropdown(true)} className="ai-linkbtn ai-linkbtn--primary" style={{ marginTop: 4 }}>
-                        + Add more category
-                      </button>
-                    ) : (
-                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
-                        <div style={{ flex: 1 }}>
-                          <SearchableSelect
-                            theme={theme}
-                            options={[
-                              { value: 'ADD_NEW_GROUP', label: '+ Add new group' },
-                              ...itemGroups
-                                .filter(g => !selectedCategories.includes(g.id!))
-                                .map(g => ({ value: g.id!, label: g.name })),
-                            ]}
-                            value=""
-                            onChange={(val) => {
-                              if (!val) return;
-                              if (val === 'ADD_NEW_GROUP') { navigate(routes.itemGroup); return; }
-                              if (!selectedCategories.includes(val)) {
-                                setSelectedCategories(prev => [...prev, val]);
-                              }
-                              setShowCategoryDropdown(false);
-                            }}
-                            placeholder="Add more"
-                            searchPlaceholder="Search category..."
-                          />
+                      {selectedCategories.length > 1 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                          {selectedCategories.slice(1).map((catId) => {
+                            const group = itemGroups.find(g => g.id === catId);
+                            if (!group) return null;
+                            return (
+                              <span key={catId} className="ai-tag">
+                                {group.name}
+                                <button type="button" onClick={() => setSelectedCategories(prev => prev.filter(id => id !== catId))} aria-label={`Remove ${group.name}`}>
+                                  <AiIcon name="x" />
+                                </button>
+                              </span>
+                            );
+                          })}
                         </div>
-                        <button type="button" onClick={() => setShowCategoryDropdown(false)} className="ai-btn ai-btn--ghost ai-btn--sm">Cancel</button>
-                      </div>
-                    )}
-                  </>,
-                  { div: true, req: !!(itemSettings as any)?.requireCategory, hint: 'An item can be in several groups' })}
+                      )}
 
-                {fl('Variants',
-                  <VariantPicker
-                    allItems={allItems}
-                    selectedIds={itemVariants}
-                    currentItemBarcode={itemBarcode}
-                    onChange={setItemVariants}
-                    activeTheme={activeTheme}
-                  />,
-                  { div: true })}
+                      {!showCategoryDropdown ? (
+                        <button type="button" onClick={() => setShowCategoryDropdown(true)} className="ai-linkbtn ai-linkbtn--primary" style={{ marginTop: 4 }}>
+                          + Add more category
+                        </button>
+                      ) : (
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
+                          <div style={{ flex: 1 }}>
+                            <SearchableSelect
+                              theme={theme}
+                              options={[
+                                { value: 'ADD_NEW_GROUP', label: '+ Add new group' },
+                                ...itemGroups
+                                  .filter(g => !selectedCategories.includes(g.id!))
+                                  .map(g => ({ value: g.id!, label: g.name })),
+                              ]}
+                              value=""
+                              onChange={(val) => {
+                                if (!val) return;
+                                if (val === 'ADD_NEW_GROUP') { navigate(routes.itemGroup); return; }
+                                if (!selectedCategories.includes(val)) {
+                                  setSelectedCategories(prev => [...prev, val]);
+                                }
+                                setShowCategoryDropdown(false);
+                              }}
+                              placeholder="Add more"
+                              searchPlaceholder="Search category..."
+                            />
+                          </div>
+                          <button type="button" onClick={() => setShowCategoryDropdown(false)} className="ai-btn ai-btn--ghost ai-btn--sm">Cancel</button>
+                        </div>
+                      )}
+                    </>,
+                    { div: true, req: !!(itemSettings as any)?.requireCategory, hint: 'An item can be in several groups' })}
 
-                {fl('Description',
-                  <div className="ai-field ai-field--area">
-                    <textarea
-                      value={dDesc}
-                      onChange={(e) => setItemDescription(e.target.value)}
-                      rows={3}
-                      placeholder="e.g. Fresh Amul butter, 500g pack, ideal for baking and spreads."
-                    />
-                  </div>)}
-              </div>
+                  {fl('Variants',
+                    <VariantPicker
+                      allItems={allItems}
+                      selectedIds={itemVariants}
+                      currentItemBarcode={itemBarcode}
+                      onChange={setItemVariants}
+                      activeTheme={activeTheme}
+                    />,
+                    { div: true })}
+
+                  {fl('Description',
+                    <div className="ai-field ai-field--area">
+                      <textarea
+                        value={dDesc}
+                        onChange={(e) => setItemDescription(e.target.value)}
+                        rows={3}
+                        placeholder="e.g. Fresh Amul butter, 500g pack, ideal for baking and spreads."
+                      />
+                    </div>)}
+                </div>
+              )}
             </div>
           </TutorialStep>
 
           {/* ---------- Custom fields ---------- */}
           {enableCustomFields && (
             <div className="ai-card">
-              {cardHead('tag', '', 'Custom fields',
-                <button type="button" onClick={addCustomField}
+              {cardHead('tag', '', `Custom fields${customFields.length ? ` (${customFields.length})` : ''}`,
+                <button type="button" onClick={() => { openCard('custom'); addCustomField(); }}
                   className="ai-btn ai-btn--ghost ai-btn--sm"
                   style={{ marginLeft: 'auto', color: 'var(--primary-text)' }}>
                   <AiIcon name="plus" sm />Your own field
-                </button>
+                </button>,
+                'custom'
               )}
-              <div className="ai-fs-b" style={{ gridTemplateColumns: 'minmax(0,1fr)' }}>
-                <span className="ai-hint">Tap a ready-made field, or use "Your own field" to type any name.</span>
+              {isCardOpen('custom') && (
+                <div className="ai-fs-b" style={{ gridTemplateColumns: 'minmax(0,1fr)' }}>
+                  <span className="ai-hint">Tap a ready-made field, or use "Your own field" to type any name.</span>
 
-                {unusedPresets.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    {unusedPresets.map(l => (
-                      <button key={l} type="button" onClick={() => addPresetField(l)}
-                        className="ai-btn ai-btn--secondary ai-btn--sm">
-                        <AiIcon name="plus" sm />{l}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <datalist id="ai-cf-labels">
-                  {customLabelSuggestions.map(l => <option key={l} value={l} />)}
-                </datalist>
-
-                {customFields.length === 0 ? (
-                  <p className="ai-empty" style={{ margin: 0 }}>No custom fields added.</p>
-                ) : (
-                  customFields.map((f) => (
-                    <div key={f.id} className="ai-sub">
-                      <button type="button" onClick={() => removeCustomField(f.id)} className="ai-iconbtn ai-x" aria-label="Remove field">
-                        <AiIcon name="x" sm />
-                      </button>
-                      <div className="ai-g2" style={{ paddingRight: 28, gridTemplateColumns: 'minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,.8fr)' }}>
-                        {fl('Field name',
-                          <div className="ai-field ai-field--sm">
-                            <input type="text" list="ai-cf-labels" value={f.label}
-                              onChange={(e) => updateCustomField(f.id, 'label', e.target.value)}
-                              placeholder="e.g. IMEI Number" />
-                          </div>)}
-                        {fl('Value',
-                          <div className="ai-field ai-field--sm">
-                            <input
-                              type={f.type === 'date' ? 'date' : f.type === 'number' ? 'number' : 'text'}
-                              value={f.value}
-                              onChange={(e) => updateCustomField(f.id, 'value', e.target.value)}
-                              placeholder="e.g. 356938035643809" />
-                          </div>)}
-                        {fl('Type',
-                          <div className="ai-field ai-field--sm">
-                            <select value={f.type ?? 'text'} onChange={(e) => updateCustomField(f.id, 'type', e.target.value)}>
-                              <option value="text">Text</option>
-                              <option value="number">Number</option>
-                              <option value="date">Date</option>
-                            </select>
-                          </div>, { div: true })}
-                      </div>
+                  {unusedPresets.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {unusedPresets.map(l => (
+                        <button key={l} type="button" onClick={() => addPresetField(l)}
+                          className="ai-btn ai-btn--secondary ai-btn--sm">
+                          <AiIcon name="plus" sm />{l}
+                        </button>
+                      ))}
                     </div>
-                  ))
-                )}
-              </div>
+                  )}
+
+                  <datalist id="ai-cf-labels">
+                    {customLabelSuggestions.map(l => <option key={l} value={l} />)}
+                  </datalist>
+
+                  {customFields.length === 0 ? (
+                    <p className="ai-empty" style={{ margin: 0 }}>No custom fields added.</p>
+                  ) : (
+                    customFields.map((f) => (
+                      <div key={f.id} className="ai-sub">
+                        <button type="button" onClick={() => removeCustomField(f.id)} className="ai-iconbtn ai-x" aria-label="Remove field">
+                          <AiIcon name="x" sm />
+                        </button>
+                        <div className="ai-g2" style={{ paddingRight: 28, gridTemplateColumns: 'minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,.8fr)' }}>
+                          {fl('Field name',
+                            <div className="ai-field ai-field--sm">
+                              <input type="text" list="ai-cf-labels" value={f.label}
+                                onChange={(e) => updateCustomField(f.id, 'label', e.target.value)}
+                                placeholder="e.g. IMEI Number" />
+                            </div>)}
+                          {fl('Value',
+                            <div className="ai-field ai-field--sm">
+                              <input
+                                type={f.type === 'date' ? 'date' : f.type === 'number' ? 'number' : 'text'}
+                                value={f.value}
+                                onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                onChange={(e) => updateCustomField(f.id, 'value', e.target.value)}
+                                placeholder="e.g. 356938035643809" />
+                            </div>)}
+                          {fl('Type',
+                            <div className="ai-field ai-field--sm">
+                              <select value={f.type ?? 'text'} onChange={(e) => updateCustomField(f.id, 'type', e.target.value)}>
+                                <option value="text">Text</option>
+                                <option value="number">Number</option>
+                                <option value="date">Date</option>
+                              </select>
+                            </div>, { div: true })}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

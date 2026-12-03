@@ -28,11 +28,14 @@ import {
   Hash,
   FileText,
   Search,
-    ArrowDownUp,
+  ArrowDownUp,
   BadgePercent,
+  Ticket,
+  Plus,
+  Trash2,
 } from 'lucide-react';
-//import { type StoreOffer, offerTitle } from '../../Catalogue/Orders/hooks/offers';
-//import { getItemsByCompany } from '../../lib/ItemsFirebase';
+import { type StoreOffer, offerTitle } from '../../Catalogue/Orders/hooks/offers';
+import { getItemsByCompany } from '../../lib/ItemsFirebase'; // path/signature check kar lena
 
 export interface CatalogueSalesSettings {
   companyId: string
@@ -66,7 +69,7 @@ export interface CatalogueSalesSettings {
   maxOrderQtyAll?: number;                         // sab items par limit
   maxOrderQtyByCategory?: Record<string, number>;  // groupId -> max qty
   maxOrderQtyByItem?: Record<string, number>;      // itemId  -> max qty
-  //offers?: StoreOffer[];                           // product page offers (display only for now)
+  offers?: StoreOffer[];                           // product page offers (display only for now)
 }
 
 export const getDefaultCatalogueSalesSettings = (companyId: string): CatalogueSalesSettings => ({
@@ -97,7 +100,7 @@ export const getDefaultCatalogueSalesSettings = (companyId: string): CatalogueSa
   hideOutOfStock: false,
   enableTransportDetails: false,
   enableCustomerPricing: false,
-  //offers: [],
+  offers: [],
 });
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -289,7 +292,7 @@ const SegBtn: React.FC<{ active: boolean; large?: boolean; onClick: () => void; 
 
 const NAV_SECTIONS: { id: string; label: string; icon: React.ReactNode }[] = [
   { id: 'pricing', label: 'Pricing & tax', icon: <Percent size={16} strokeWidth={1.75} /> },
-  //{ id: 'offers', label: 'Offers', icon: <Ticket size={16} strokeWidth={1.75} /> },
+  { id: 'offers', label: 'Offers', icon: <Ticket size={16} strokeWidth={1.75} /> },
   { id: 'inventory', label: 'Inventory & stock', icon: <PackageX size={16} strokeWidth={1.75} /> },
   { id: 'access', label: 'Customer access', icon: <ShieldCheck size={16} strokeWidth={1.75} /> },
   { id: 'order', label: 'Order & delivery', icon: <ClipboardList size={16} strokeWidth={1.75} /> },
@@ -297,6 +300,13 @@ const NAV_SECTIONS: { id: string; label: string; icon: React.ReactNode }[] = [
 ];
 
 const ico = (Icon: React.ComponentType<{ size?: number; strokeWidth?: number }>) => <Icon size={16} strokeWidth={1.75} />;
+
+const OfferField: React.FC<{ label: string; className?: string; children: React.ReactNode }> = ({ label, className, children }) => (
+  <div className={className}>
+    <label className={FIELD_LABEL}>{label}</label>
+    {children}
+  </div>
+);
 
 // Display-only helper for the rounding example line.
 const formatRupees = (n: number) =>
@@ -325,7 +335,30 @@ const CatalogueSalesSettings: React.FC = () => {
   const [query, setQuery] = useState<string>('');
   const [noMatch, setNoMatch] = useState<boolean>(false);
   const formRef = useRef<HTMLFormElement>(null);
-   const [searchOpen, setSearchOpen] = useState<boolean>(false); // phone only: search row open/closed
+  const [searchOpen, setSearchOpen] = useState<boolean>(false); // phone only: search row open/closed
+
+  // Offers: items for the "selected products" picker
+  const [allItems, setAllItems] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    if (!currentUser?.companyId) return;
+    getItemsByCompany(currentUser.companyId)
+      .then((list) => setAllItems(list.map((i) => ({ id: String(i.id), name: i.name }))))
+      .catch((e) => console.error('Failed to load items for offers:', e));
+  }, [currentUser?.companyId]);
+
+  const addOffer = () =>
+    setSettings((prev) => prev && ({
+      ...prev,
+      offers: [...(prev.offers ?? []), {
+        id: `offer_${Date.now()}`, title: '', description: '', discountType: 'flat', discountValue: 0,
+        minOrderValue: 0, minQty: 0, scope: 'cart', itemIds: [], startDate: '', endDate: '',
+        perCustomerLimit: 0, totalLimit: 0, usedCount: 0, active: true,
+      } as StoreOffer],
+    }));
+  const updateOffer = (id: string, patch: Partial<StoreOffer>) =>
+    setSettings((prev) => prev && ({ ...prev, offers: (prev.offers ?? []).map((o) => (o.id === id ? { ...o, ...patch } : o)) }));
+  const removeOffer = (id: string) =>
+    setSettings((prev) => prev && ({ ...prev, offers: (prev.offers ?? []).filter((o) => o.id !== id) }));
 
   useEffect(() => {
     if (!currentUser?.companyId) {
@@ -375,7 +408,17 @@ const CatalogueSalesSettings: React.FC = () => {
     e.preventDefault();
 
     if (!currentUser?.companyId || !settings) {
-           setModal({ message: 'Error: Missing data.', type: State.ERROR });
+      setModal({ message: 'Error: Missing data.', type: State.ERROR });
+      return;
+    }
+
+    const badOffer = (settings.offers ?? []).find((o) =>
+      !(o.discountValue > 0) ||
+      (o.discountType === 'percent' && o.discountValue > 100) ||
+      (o.startDate && o.endDate && o.startDate > o.endDate) ||
+      (o.scope === 'items' && o.itemIds.length === 0));
+    if (badOffer) {
+      setModal({ message: `Offer "${offerTitle(badOffer)}" is incomplete. Check discount value, dates and selected products.`, type: State.ERROR });
       return;
     }
 
@@ -389,9 +432,15 @@ const CatalogueSalesSettings: React.FC = () => {
       const { enableOrderLimits, maxOrderQtyAll, maxOrderQtyByCategory, maxOrderQtyByItem, currentVoucherNumber, ...rest } = settings;
       // Counter sirf tab likho jab user ne khud "Next Voucher Number" badla ho.
       // Warna is page ki purani copy checkout ke counter ko peeche kar deti hai.
-           const counterEdited = currentVoucherNumber !== loadedVoucherNumber.current;
+      const counterEdited = currentVoucherNumber !== loadedVoucherNumber.current;
+      // usedCount checkout badhata hai: is page ki purani copy usse overwrite na kare
+      const freshSnap = await getDoc(docRef);
+      const liveUsed = new Map<string, number>(
+        ((freshSnap.data()?.offers ?? []) as StoreOffer[]).map((o) => [o.id, o.usedCount ?? 0])
+      );
       await setDoc(docRef, {
         ...rest,
+        offers: (rest.offers ?? []).map((o) => ({ ...o, usedCount: liveUsed.get(o.id) ?? 0 })),
         ...(counterEdited ? { currentVoucherNumber } : {}),
         companyId,
         settingType: 'catalogueSales',
@@ -815,6 +864,117 @@ const CatalogueSalesSettings: React.FC = () => {
                 </Opt>
               </Section>
 
+              {/* Offers (shown on product pages) */}
+              <Section
+                id="offers"
+                title="Offers"
+                subtitle="Shown on product pages"
+                icon={<Ticket size={18} strokeWidth={1.75} />}
+                action={<button type="button" onClick={addOffer} className={BTN_SECONDARY}><Plus size={16} />Add offer</button>}
+              >
+                {(settings.offers ?? []).length === 0 && (
+                  <Opt label="No offers yet" description="Add an offer like “Flat ₹75 off on orders above ₹15000”." />
+                )}
+                {(settings.offers ?? []).map((o) => (
+                  <Opt
+                    key={o.id}
+                    id={`offer-active-${o.id}`}
+                    label={offerTitle(o)}
+                    description={o.active ? 'Active' : 'Hidden from customers'}
+                    icon={ico(Ticket)}
+                    checked={o.active}
+                    onChange={(c) => updateOffer(o.id, { active: c })}
+                  >
+                    <div className="grid gap-3 pt-2 md:grid-cols-2">
+                      <OfferField label="Title (optional)">
+                        <div className={FIELD}><input className={FIELD_INPUT} value={o.title} placeholder="FLAT ₹75 OFF"
+                          onChange={(e) => updateOffer(o.id, { title: e.target.value })} /></div>
+                      </OfferField>
+                      <OfferField label="Description (optional)">
+                        <div className={FIELD}><input className={FIELD_INPUT} value={o.description} placeholder="Order above ₹15000 and get ₹75 off"
+                          onChange={(e) => updateOffer(o.id, { description: e.target.value })} /></div>
+                      </OfferField>
+
+                      <div className="grid grid-cols-2 gap-3 md:col-span-2">
+                        <OfferField label="Discount type">
+                          <SegGroup>
+                            <SegBtn active={o.discountType === 'flat'} onClick={() => updateOffer(o.id, { discountType: 'flat' })}>Flat ₹</SegBtn>
+                            <SegBtn active={o.discountType === 'percent'} onClick={() => updateOffer(o.id, { discountType: 'percent' })}>Percent %</SegBtn>
+                          </SegGroup>
+                        </OfferField>
+                        <OfferField label={o.discountType === 'percent' ? 'Discount (%)' : 'Discount (₹)'}>
+                          <div className={FIELD}><input type="number" min="0" className={FIELD_INPUT} value={o.discountValue || ''}
+                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                            onChange={(e) => updateOffer(o.id, { discountValue: Math.max(0, Number(e.target.value) || 0) })} /></div>
+                        </OfferField>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 md:col-span-2">
+                        <OfferField label="Min. order value (₹)">
+                          <div className={FIELD}><input type="number" min="0" className={FIELD_INPUT} value={o.minOrderValue || ''} placeholder="0"
+                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                            onChange={(e) => updateOffer(o.id, { minOrderValue: Math.max(0, Number(e.target.value) || 0) })} /></div>
+                        </OfferField>
+                        <OfferField label="Min. quantity">
+                          <div className={FIELD}><input type="number" min="0" className={FIELD_INPUT} value={o.minQty || ''} placeholder="0"
+                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                            onChange={(e) => updateOffer(o.id, { minQty: Math.max(0, Number(e.target.value) || 0) })} /></div>
+                        </OfferField>
+                      </div>
+
+                      <OfferField label="Applies on" className="md:col-span-2">
+                        <SegGroup>
+                          <SegBtn active={o.scope === 'cart'} onClick={() => updateOffer(o.id, { scope: 'cart' })}>Whole cart</SegBtn>
+                          <SegBtn active={o.scope === 'items'} onClick={() => updateOffer(o.id, { scope: 'items' })}>Selected products</SegBtn>
+                        </SegGroup>
+                      </OfferField>
+                      {o.scope === 'items' && (
+                        <div className="max-h-44 overflow-y-auto rounded-sm border border-[#f6e3d0] p-2 md:col-span-2">
+                          {allItems.length === 0 && <p className="text-xs text-[#5b6b86]">No items found.</p>}
+                          {allItems.map((it) => (
+                            <label key={it.id} className="flex cursor-pointer items-center gap-2 px-1 py-1 text-[13px]">
+                              <input type="checkbox" checked={o.itemIds.includes(it.id)}
+                                onChange={(e) => updateOffer(o.id, {
+                                  itemIds: e.target.checked ? [...o.itemIds, it.id] : o.itemIds.filter((x) => x !== it.id),
+                                })} />
+                              <span className="truncate">{it.name}</span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-3 md:col-span-2">
+                        <OfferField label="Valid from">
+                          <div className={FIELD}><input type="date" className={FIELD_INPUT} value={o.startDate}
+                            onChange={(e) => updateOffer(o.id, { startDate: e.target.value })} /></div>
+                        </OfferField>
+                        <OfferField label="Valid till">
+                          <div className={FIELD}><input type="date" className={FIELD_INPUT} value={o.endDate} min={o.startDate || undefined}
+                            onChange={(e) => updateOffer(o.id, { endDate: e.target.value })} /></div>
+                        </OfferField>
+                      </div>
+
+                      <OfferField label="Uses per customer (0 = unlimited)">
+                        <div className={FIELD}><input type="number" min="0" className={FIELD_INPUT} value={o.perCustomerLimit || ''} placeholder="0"
+                          onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                          onChange={(e) => updateOffer(o.id, { perCustomerLimit: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} /></div>
+                      </OfferField>
+                      <OfferField label="Total uses (0 = unlimited)">
+                        <div className={FIELD}><input type="number" min="0" className={FIELD_INPUT} value={o.totalLimit || ''} placeholder="0"
+                          onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                          onChange={(e) => updateOffer(o.id, { totalLimit: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} /></div>
+                      </OfferField>
+
+                      <div className="md:col-span-2">
+                        <button type="button" onClick={() => removeOffer(o.id)} className={`${BTN_SECONDARY} text-red-700`}>
+                          <Trash2 size={16} />Delete offer
+                        </button>
+                      </div>
+                    </div>
+                  </Opt>
+                ))}
+              </Section>
+
               {/* Inventory / Customer access / Order & delivery / Voucher numbering.
                   2×2 grid on wide screens: each row stretches both cards to the same
                   height, so there is no empty gap under the shorter column. */}
@@ -894,6 +1054,7 @@ const CatalogueSalesSettings: React.FC = () => {
                         aria-label="Minimum Order Value"
                         className={FIELD_INPUT}
                         value={settings.minimumOrderValue === 0 ? '' : settings.minimumOrderValue}
+                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
                         onChange={(e) => handleChange('minimumOrderValue', e.target.value)}
                         placeholder="0 (no minimum)"
                       />
@@ -946,6 +1107,7 @@ const CatalogueSalesSettings: React.FC = () => {
                             id="current-number"
                             className={FIELD_INPUT}
                             value={settings.currentVoucherNumber ?? 1}
+                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
                             onChange={(e) => handleChange('currentVoucherNumber', e.target.value)}
                             min="1"
                             step="1"

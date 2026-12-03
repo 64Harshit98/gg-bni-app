@@ -1,6 +1,7 @@
 import type { CartItem, CatalogueSalesSettings } from './checkOut.types';
 import { addOnStockOf } from '../../constants/models';
 import type { OfferLine } from '../../Catalogue/Orders/hooks/offers';
+import type { OfferLine } from '../../Catalogue/Orders/hooks/offers';
 
 /** Identifies one checkout line (item + pack + add-ons). Same format as the storefront cart's line key. */
 export const lineKeyOf = (i: { id: string | number; lineKey?: string }) => i.lineKey ?? String(i.id);
@@ -140,7 +141,7 @@ export const computeCartTotals = (
         return acc + itemTotalAmount;
     }, 0);
 
-    const totalPay = Math.round(subtotal);
+        const totalPay = Math.round(subtotal);
 
     return { baseSubtotal, totalTaxAmount, subtotal, totalPay };
 };
@@ -150,8 +151,47 @@ export const cartLineTotals = (cartItems: CartItem[], scheme: string, taxType: s
     cartItems.map((item) => {
         const base = item.salesPrice * item.quantity;
         const total = scheme === 'regular' && taxType === 'exclusive' ? base + base * ((item.tax || 0) / 100) : base;
-        return { itemId: String(item.id), qty: item.quantity, total };
+                return { itemId: String(item.id), qty: item.quantity, total };
     });
+
+/**
+ * Applies an offer's discount straight into the item prices (not as a bill discount).
+ * The discount is shared across eligible lines by their amount; GST is then worked out on
+ * the new prices, so the payable total drops by the offer amount in every tax mode.
+ * `saved` is what the customer actually saves after rounding the unit prices to paise.
+ */
+export const applyOfferToCart = <T extends CartItem>(
+    cartItems: T[],
+    discount: number,
+    scheme: string,
+    taxType: string,
+    isEligible: (itemId: string) => boolean
+): { items: T[]; saved: number } => {
+    if (!(discount > 0)) return { items: cartItems, saved: 0 };
+    const exclusive = scheme === 'regular' && taxType === 'exclusive';
+    const lines = cartLineTotals(cartItems, scheme, taxType);
+    const poolTotal = lines.reduce((s, l) => s + (isEligible(l.itemId) ? l.total : 0), 0);
+    if (poolTotal <= 0) return { items: cartItems, saved: 0 };
+
+    let saved = 0;
+    const items = cartItems.map((c, i) => {
+        const qty = Number(c.quantity) || 0;
+        if (qty <= 0 || !isEligible(lines[i].itemId)) return c;
+
+        const unit = Number(c.salesPrice) || 0;
+        const rate = exclusive ? 1 + (Number(c.tax) || 0) / 100 : 1;   // exclusive: price is before GST
+        const share = (discount * lines[i].total) / poolTotal;         // this line's part, GST included
+        const addOnSum = (((c as { addOns?: { price?: number }[] }).addOns) ?? [])
+            .reduce((s, a) => s + (Number(a.price) || 0), 0);
+        const maxCut = Math.max(0, (unit - addOnSum) * qty);           // add-on prices stay untouched
+        const cut = Math.min(share / rate, maxCut);
+
+        const newUnit = Math.round(((unit * qty - cut) / qty) * 100) / 100;
+        saved += (unit - newUnit) * qty * rate;
+        return { ...c, salesPrice: newUnit, offerOriginalPrice: unit } as T;
+    });
+    return { items, saved: Math.round(saved * 100) / 100 };
+};
 
 // Moved verbatim from the `isMovValid` closure (previously ~L392-395).
 export const isMinimumOrderValueMet = (

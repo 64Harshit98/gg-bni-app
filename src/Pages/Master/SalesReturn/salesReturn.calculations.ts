@@ -170,7 +170,7 @@ export const calculateReturnTotals = (
     }
   }
 
-  const totalReturnValue = returnGross + returnExclusiveTax;
+    const totalReturnValue = returnGross + returnExclusiveTax - discountDeducted;
   const totalExchangeVal = exchangeGross + exchangeExclusiveTax;
   // The true return/exchange difference — a Credit Note is a book adjustment,
   // not a cash outflow, so it must never be capped to what was actually paid

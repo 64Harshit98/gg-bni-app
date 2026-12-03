@@ -784,8 +784,8 @@ const SalesSettingsPage: React.FC = () => {
                             aria-pressed={activeSection === s.id}
                             onClick={() => goToSection(s.id)}
                             className={`inline-flex h-[30px] flex-none cursor-pointer items-center whitespace-nowrap border px-3 text-xs font-medium rounded-sm ${FOCUS_RING} ${activeSection === s.id
-                                    ? 'border-[#0f172b] bg-[#0f172b] text-white'
-                                    : 'border-[#7a8aa3] bg-white text-[#45556c]'
+                                ? 'border-[#0f172b] bg-[#0f172b] text-white'
+                                : 'border-[#7a8aa3] bg-white text-[#45556c]'
                                 }`}
                         >
                             {s.label}
@@ -806,8 +806,8 @@ const SalesSettingsPage: React.FC = () => {
                                     aria-current={activeSection === s.id}
                                     onClick={() => goToSection(s.id)}
                                     className={`flex w-full cursor-pointer items-center gap-2.5 border-0 px-3 py-2 text-left text-[13px] font-medium rounded-sm ${activeSection === s.id
-                                            ? 'bg-[#e6eeff] text-[#155dfc]'
-                                            : 'bg-transparent text-[#45556c] hover:bg-white hover:text-[#0f172b]'
+                                        ? 'bg-[#e6eeff] text-[#155dfc]'
+                                        : 'bg-transparent text-[#45556c] hover:bg-white hover:text-[#0f172b]'
                                         }`}
                                 >
                                     {s.icon}
@@ -1184,6 +1184,7 @@ const SalesSettingsPage: React.FC = () => {
                                                     min={0}
                                                     className={FIELD_INPUT}
                                                     value={settings.maxBillDiscountValue || ''}
+                                                    onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                                     onChange={(e) => handleChange('maxBillDiscountValue', e.target.value)}
                                                     placeholder="No limit"
                                                 />
@@ -1399,6 +1400,7 @@ const SalesSettingsPage: React.FC = () => {
                                                     id="current-number"
                                                     className={FIELD_INPUT}
                                                     value={settings.currentVoucherNumber ?? 1}
+                                                    onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                                     onChange={(e) => handleChange('currentVoucherNumber', e.target.value)}
                                                     min="1"
                                                     step="1"

@@ -142,9 +142,8 @@ const LoyaltyAdjustModal: React.FC<LoyaltyAdjustModalProps> = ({
                             type="button"
                             aria-pressed={mode === m}
                             onClick={() => setMode(m)}
-                            className={`inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-sm text-sm font-medium ${FOCUS_RING} ${
-                                mode === m ? 'bg-[#0f172b] text-white' : 'text-[#45556c]'
-                            }`}
+                            className={`inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-sm text-sm font-medium ${FOCUS_RING} ${mode === m ? 'bg-[#0f172b] text-white' : 'text-[#45556c]'
+                                }`}
                         >
                             {m === 'add' ? <Plus size={15} /> : <Minus size={15} />}
                             {m === 'add' ? 'Add points' : 'Remove points'}
@@ -163,6 +162,7 @@ const LoyaltyAdjustModal: React.FC<LoyaltyAdjustModalProps> = ({
                             step={1}
                             autoFocus
                             value={points}
+                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
                             onChange={(e) => setPoints(e.target.value)}
                             className="min-w-0 flex-1 border-0 bg-transparent text-sm tabular-nums outline-none"
                             placeholder="0"

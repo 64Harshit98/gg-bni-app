@@ -2034,10 +2034,10 @@ const Sales: React.FC = () => {
                         className={`bg-white border border-[#dfe6fb] rounded-t-sm md:rounded-sm p-5 pb-[max(20px,env(safe-area-inset-bottom))] w-full md:max-w-sm md:mx-4 ${SHADOW_FLOAT}`}
                         onClick={e => e.stopPropagation()}>
                         <div className="text-center">
-                            <span className="block text-xs text-[#45556c]">Print bill · paid in full</span>
+                            <span className="block text-xs text-[#45556c]">Amount to pay · bill will be printed</span>
                             <b className="block text-[26px] leading-8 font-semibold tabular-nums text-[#0f172b]">₹{fmtINR(Math.round(Math.max(0, amountToPayNow)))}</b>
                         </div>
-                        <p className="mt-3 mb-2 text-xs font-medium text-[#45556c]">Paid by</p>
+                        <p className="mt-3 mb-2 text-xs font-medium text-[#45556c]">Pay with</p>
                         <div className="grid grid-cols-3 gap-2">
                             {([['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card']] as const).map(([id, label]) => (
                                 <button key={id} type="button" onClick={() => handleQuickPay(id)} disabled={isSavingBill}
@@ -2047,12 +2047,15 @@ const Sales: React.FC = () => {
                             ))}
                         </div>
                         <button type="button" onClick={() => { setIsQuickPayOpen(false); handleProceedToPayment(); }}
-                            className="mt-3 w-full h-10 rounded-sm border border-[#7a8aa3] bg-white text-sm font-medium text-[#0f172b] hover:bg-[#f5f7ff]">
-                            Customer, due or discount… open full payment
-                        </button>
-                        <button type="button" onClick={() => setIsQuickPayOpen(false)} className="mt-1 w-full h-9 text-xs font-medium text-[#5b6b86] hover:text-[#0f172b]">
-                            Cancel
-                        </button>
+    className="mt-3 w-full h-10 rounded-sm border border-[#7a8aa3] bg-white text-sm font-medium text-[#0f172b] hover:bg-[#f5f7ff]">
+    More payment options
+</button>
+                       <p className="mt-1.5 mb-0 text-center text-xs text-[#5b6b86]">
+    Add customer, split payment, due or discount
+</p>
+<button type="button" onClick={() => setIsQuickPayOpen(false)} className="mt-1 w-full h-9 text-xs font-medium text-[#5b6b86] hover:text-[#0f172b]">
+    Cancel
+</button>
                     </div>
                 </div>
             )}

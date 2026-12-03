@@ -904,6 +904,7 @@ const CatalogueSalesSettings: React.FC = () => {
                         </OfferField>
                         <OfferField label={o.discountType === 'percent' ? 'Discount (%)' : 'Discount (₹)'}>
                           <div className={FIELD}><input type="number" min="0" className={FIELD_INPUT} value={o.discountValue || ''}
+                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
                             onChange={(e) => updateOffer(o.id, { discountValue: Math.max(0, Number(e.target.value) || 0) })} /></div>
                         </OfferField>
                       </div>
@@ -911,10 +912,12 @@ const CatalogueSalesSettings: React.FC = () => {
                       <div className="grid grid-cols-2 gap-3 md:col-span-2">
                         <OfferField label="Min. order value (₹)">
                           <div className={FIELD}><input type="number" min="0" className={FIELD_INPUT} value={o.minOrderValue || ''} placeholder="0"
+                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
                             onChange={(e) => updateOffer(o.id, { minOrderValue: Math.max(0, Number(e.target.value) || 0) })} /></div>
                         </OfferField>
                         <OfferField label="Min. quantity">
                           <div className={FIELD}><input type="number" min="0" className={FIELD_INPUT} value={o.minQty || ''} placeholder="0"
+                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
                             onChange={(e) => updateOffer(o.id, { minQty: Math.max(0, Number(e.target.value) || 0) })} /></div>
                         </OfferField>
                       </div>
@@ -953,10 +956,12 @@ const CatalogueSalesSettings: React.FC = () => {
 
                       <OfferField label="Uses per customer (0 = unlimited)">
                         <div className={FIELD}><input type="number" min="0" className={FIELD_INPUT} value={o.perCustomerLimit || ''} placeholder="0"
+                          onWheel={(e) => (e.target as HTMLInputElement).blur()}
                           onChange={(e) => updateOffer(o.id, { perCustomerLimit: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} /></div>
                       </OfferField>
                       <OfferField label="Total uses (0 = unlimited)">
                         <div className={FIELD}><input type="number" min="0" className={FIELD_INPUT} value={o.totalLimit || ''} placeholder="0"
+                          onWheel={(e) => (e.target as HTMLInputElement).blur()}
                           onChange={(e) => updateOffer(o.id, { totalLimit: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} /></div>
                       </OfferField>
 
@@ -1049,6 +1054,7 @@ const CatalogueSalesSettings: React.FC = () => {
                         aria-label="Minimum Order Value"
                         className={FIELD_INPUT}
                         value={settings.minimumOrderValue === 0 ? '' : settings.minimumOrderValue}
+                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
                         onChange={(e) => handleChange('minimumOrderValue', e.target.value)}
                         placeholder="0 (no minimum)"
                       />
@@ -1101,6 +1107,7 @@ const CatalogueSalesSettings: React.FC = () => {
                             id="current-number"
                             className={FIELD_INPUT}
                             value={settings.currentVoucherNumber ?? 1}
+                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
                             onChange={(e) => handleChange('currentVoucherNumber', e.target.value)}
                             min="1"
                             step="1"

@@ -166,7 +166,9 @@ export const useSavePurchaseReturn = ({
                 batch.update(itemDocRef, { stock: firebaseIncrement(newItem.quantity), updatedAt: serverTimestamp() });
             }
 
-            const newItemsList = Array.from(originalItemsMap.values());
+            const newItemsList = Array.from(originalItemsMap.values()).map(item =>
+                Object.fromEntries(Object.entries(item).filter(([, v]) => v !== undefined))
+            ) as unknown as typeof selectedPurchase.items;
             const newGrossTotal = newItemsList.reduce((sum, item) => sum + (item.quantity * (item.purchasePrice || 0)), 0);
             const currentTransactionBillDiscount = Number(completionData?.discount || 0);
             const originalManualDiscount = Number(selectedPurchase.manualDiscount) || 0;

@@ -11,13 +11,9 @@ import {
     deleteDoc,
     serverTimestamp,
     increment as firebaseIncrement,
-    collection,
-    query,
-    where,
-    getDocs,
-    limit,
     runTransaction
 } from 'firebase/firestore';
+import { searchParties } from '../lib/partySearch';
 import { useAuth } from '../context/auth-context';
 import { CUSTOMER_REMARKS_COLLECTION, getPartyDocId } from '../constants/customerSource';
 import { useOptionalLoyaltySettings } from '../context/SettingsContext';
@@ -518,6 +514,8 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
     const [showSuggestions, setShowSuggestions] = useState(false);
     const [activeSearchField, setActiveSearchField] = useState<'name' | 'number'>('number');
     const searchTimeout = useRef<NodeJS.Timeout | null>(null);
+// Purani (late aayi) search ka result naye result ko overwrite na kare
+const searchRequestId = useRef(0);
 
     // Refs now point to the field wrapper (so the suggestions dropdown aligns with the full field)
     const numberInputRef = useRef<HTMLDivElement>(null);
@@ -936,61 +934,50 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
     }, [showSuggestions]);
 
     const searchParty = async (term: string, field: 'name' | 'number') => {
-        if (!term || term.length < 2 || !currentUser?.companyId) {
-            setSuggestions([]); setShowSuggestions(false); return;
-        }
+    const requestId = ++searchRequestId.current;
 
-        const companyId = currentUser.companyId;
-        const partyRef = collection(db, 'companies', companyId, collectionName);
-        const termLower = term.toLowerCase();
-        const termCap = termLower.charAt(0).toUpperCase() + termLower.slice(1);
+    if (!term || term.length < 2 || !currentUser?.companyId) {
+        setSuggestions([]); setShowSuggestions(false); return;
+    }
 
-        try {
-            const queries = [];
-            queries.push(
-                getDocs(query(partyRef, where(field, '>=', termLower), where(field, '<=', termLower + '\uf8ff'), limit(5)))
-            );
+    try {
+        // Popup wala hi shared search: customers / suppliers dono ke liye
+        const hits = await searchParties(
+            currentUser.companyId,
+            collectionName as 'customers' | 'suppliers',
+            term,
+            field
+        );
 
-            if (field === 'name' && termCap !== termLower) {
-                queries.push(
-                    getDocs(query(partyRef, where(field, '>=', termCap), where(field, '<=', termCap + '\uf8ff'), limit(5)))
-                );
-            }
-            const snapshots = await Promise.all(queries);
-            const resultsMap = new Map<string, PartySuggestion>();
+        // Naya search shuru ho chuka hai to purana result ignore
+        if (requestId !== searchRequestId.current) return;
 
-            snapshots.forEach(snap => {
-                snap.forEach(doc => {
-                    if (!resultsMap.has(doc.id)) {
-                        const data = doc.data();
-                        resultsMap.set(doc.id, {
-                            name: data.name || '',
-                            number: data.number || doc.id,
-                            address: data.address,
-                            state: data.state || data.placeOfSupply,
-                            shippingState: data.shippingState,
-                            pinCode: data.pinCode,
-                            shippingPinCode: data.shippingPinCode,
-                            gstNumber: data.gstNumber,
-                            creditBalance: data.creditBalance,
-                            debitBalance: data.debitBalance,
-                            shippingName: data.shippingName,
-                            shippingNumber: data.shippingNumber,
-                            shippingAddress: data.shippingAddress,
-                            shippingGST: data.shippingGST,
-                        });
-                    }
-                });
-            });
+        const results: PartySuggestion[] = hits.map(h => {
+            const data: any = h.data || {};
+            return {
+                name: h.name || data.name || '',
+                number: h.number || data.number || '',
+                address: data.address,
+                state: data.state || data.placeOfSupply,
+                shippingState: data.shippingState,
+                pinCode: data.pinCode,
+                shippingPinCode: data.shippingPinCode,
+                gstNumber: data.gstNumber,
+                creditBalance: data.creditBalance,
+                debitBalance: data.debitBalance,
+                shippingName: data.shippingName,
+                shippingNumber: data.shippingNumber,
+                shippingAddress: data.shippingAddress,
+                shippingGST: data.shippingGST,
+            };
+        });
 
-            const results = Array.from(resultsMap.values());
-            setSuggestions(results);
-            setShowSuggestions(results.length > 0);
-
-        } catch (err) {
-            console.error(err);
-        }
-    };
+        setSuggestions(results);
+        setShowSuggestions(results.length > 0);
+    } catch (err) {
+        console.error('Party search failed', err);
+    }
+};
 
     const handleInputChange = (value: string, type: 'name' | 'number') => {
         if (type === 'name') {

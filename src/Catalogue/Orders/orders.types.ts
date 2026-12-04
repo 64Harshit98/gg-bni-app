@@ -73,8 +73,16 @@ export interface Order {
     paymentMethods?: { [key: string]: number };
     note?: string;
     specialInstruction?: string;
-    manualDiscount?: number;
+        manualDiscount?: number;
     discount?: number;
+    /** Storefront offer the customer applied at checkout (its amount is also saved in manualDiscount). */
+    appliedOffer?: {
+        id: string;
+        title: string;
+        discountType: 'flat' | 'percent';
+        discountValue: number;
+        amount: number;
+    } | null;
     expenses?: { id: number; name: string; amount: number }[];
     returnHistory?: {
         id: string;

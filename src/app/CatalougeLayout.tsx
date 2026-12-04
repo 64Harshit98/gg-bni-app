@@ -34,12 +34,13 @@ import { OrderLimitsHost } from '../Catalogue/Settings/OrderLimitsHost';
 import { useKeyboardShortcuts } from '../Pages/Master/Purchase/hooks/useKeyboardShortcuts';
 
 // Matched by CatItems label; adjust to your real labels
+// Alt + letter. Letter label ka pehla akshar rakho taaki yaad rahe.
 const NAV_KEYS: Record<string, string> = {
-    Home: 'g h',
-    Dashboard: 'g d',
-    Orders: 'g o',
-    Account: 'g a',
-    Accounts: 'g a',
+    Home: 'alt h',
+    Dashboard: 'alt d',
+    Orders: 'alt o',
+    Account: 'alt a',
+    Accounts: 'alt a',
 };
 
 const CatalogueLayout = () => {
@@ -277,12 +278,12 @@ const CatalogueLayout = () => {
 
     // Sidebar quick actions
     const quickActions: QuickAction[] = [
-        { key: 'catalog', shortcut: 'g c', to: `${ROUTES.CHOME}/${ROUTES.ORDER}`, icon: <Store className="size-4" />, label: 'Edit Catalog', permission: Cata_Permissions.ViewShop },
-        { key: 'storepage', shortcut: 'g s', to: `${ROUTES.CHOME}/${ROUTES.CATA_STORE_PAGE}`, icon: <LayoutTemplate className="size-4" />, label: 'Store page', permission: Cata_Permissions.ManageStorePage },
-        { key: 'item', shortcut: 'a i', to: `${ROUTES.CHOME}/${ROUTES.ADD_PRODUCT}`, icon: <PackagePlus className="size-4" />, label: 'Add Item', permission: Cata_Permissions.ManageItems },
-        { key: 'requests', shortcut: 'g q', to: `${ROUTES.CHOME}/${ROUTES.CATA_REQUEST}`, icon: <Inbox className="size-4" />, label: 'Requests', permission: Cata_Permissions.ViewCatalogueRequests },
-{ key: 'expense', shortcut: 'a e', icon: <Wallet className="size-4" />, label: 'Add Expense', permission: Cata_Permissions.ViewExpenseReport, onClick: () => setIsExpenseModalOpen(true) },
-        { key: 'user', shortcut: 'a u', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Cata_Permissions.ManageUserSettings, onClick: () => setIsAddUserModalOpen(true) },
+        { key: 'catalog', shortcut: 'alt c', to: `${ROUTES.CHOME}/${ROUTES.ORDER}`, icon: <Store className="size-4" />, label: 'Edit Catalog', permission: Cata_Permissions.ViewShop },
+        { key: 'storepage', shortcut: 'alt s', to: `${ROUTES.CHOME}/${ROUTES.CATA_STORE_PAGE}`, icon: <LayoutTemplate className="size-4" />, label: 'Store page', permission: Cata_Permissions.ManageStorePage },
+        { key: 'item', shortcut: 'alt i', to: `${ROUTES.CHOME}/${ROUTES.ADD_PRODUCT}`, icon: <PackagePlus className="size-4" />, label: 'Add Item', permission: Cata_Permissions.ManageItems },
+        { key: 'requests', shortcut: 'alt r', to: `${ROUTES.CHOME}/${ROUTES.CATA_REQUEST}`, icon: <Inbox className="size-4" />, label: 'Requests', permission: Cata_Permissions.ViewCatalogueRequests },
+        { key: 'expense', shortcut: 'alt e', icon: <Wallet className="size-4" />, label: 'Add Expense', permission: Cata_Permissions.ViewExpenseReport, onClick: () => setIsExpenseModalOpen(true) },
+        { key: 'user', shortcut: 'alt u', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Cata_Permissions.ManageUserSettings, onClick: () => setIsAddUserModalOpen(true) },
         { key: 'share', icon: <Share2 className="size-4" />, label: 'Share', onClick: handleShare },
     ];
 
@@ -309,8 +310,8 @@ const CatalogueLayout = () => {
     ];
 
     const fabActionClass = 'w-full mb-2 rounded-md bg-white shadow-sm';
-const fabIconBadgeClass = 'w-10 h-10 min-[400px]:w-12 min-[400px]:h-12 shrink-0 rounded-md bg-[#ffedd5] text-[#c2410c] flex items-center justify-center';
-const fabLabelClass = 'text-xs min-[400px]:text-sm font-medium text-gray-700 whitespace-nowrap leading-tight';
+    const fabIconBadgeClass = 'w-10 h-10 min-[400px]:w-12 min-[400px]:h-12 shrink-0 rounded-md bg-[#ffedd5] text-[#c2410c] flex items-center justify-center';
+    const fabLabelClass = 'text-xs min-[400px]:text-sm font-medium text-gray-700 whitespace-nowrap leading-tight';
 
     const MobileActions = () => (
         <>

@@ -783,6 +783,7 @@ const QRCodeGeneratorPage: React.FC = () => {
                                   type="number"
                                   value={item.quantityToPrint}
                                   onClick={(e) => e.stopPropagation()}
+                                  onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                   onChange={(e) => { e.stopPropagation(); handleQuantityChange(item.queueId, Number(e.target.value)); }}
                                   className="w-12 h-9 text-center text-sm font-semibold tabular-nums border-0 border-x border-[#dfe6fb] rounded-none p-0 focus:ring-0 bg-white"
                                 />

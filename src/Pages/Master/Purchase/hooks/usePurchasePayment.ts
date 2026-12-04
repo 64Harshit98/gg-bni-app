@@ -71,7 +71,7 @@ const advancePurchaseCounterPastDuplicates = async (companyId: string): Promise<
             transaction.get(settingsRef),
         ]);
 
-                const prefix = settingsDoc.exists() ? (settingsDoc.data().voucherPrefix || 'PUR') : 'PUR';
+        const prefix = settingsDoc.exists() ? (settingsDoc.data().voucherPrefix || 'PUR') : 'PUR';
         const currentFY = getFinancialYear();
         const counterData = counterDoc.exists() ? counterDoc.data() : null;
         let candidate = (counterData && counterData.financialYear === currentFY) ? (counterData.currentNumber || 1) : 1;
@@ -99,7 +99,7 @@ interface UsePurchasePaymentParams {
     setItems: React.Dispatch<React.SetStateAction<PurchaseItem[]>>;
     availableItems: Item[];
     setAvailableItems: React.Dispatch<React.SetStateAction<Item[]>>;
-        invoiceNumber: string;
+    invoiceNumber: string;
     setInvoiceNumber: (n: string) => void;
     // true only when the user typed/changed the bill number themselves
     isInvoiceNumberManuallyEdited: React.MutableRefObject<boolean>;
@@ -125,6 +125,8 @@ interface UsePurchasePaymentParams {
     // Supplier rate-change alert: audit fields to store on each line, valid only for
     // the supplier the rates were compared against.
     rateAudit?: { supplierId: string; forLine: (line: PurchaseItem) => RateAudit | null };
+    // Purchase bill print: save ke baad bill data yahan set hota hai (sirf jab enablePurchasePrint ON ho)
+    setSavedPurchaseData?: (d: { id: string; number: string; invoiceData: any } | null) => void;
 }
 
 // Owns the payment-drawer flow — moved verbatim from Purchase.tsx:
@@ -149,7 +151,7 @@ export const usePurchasePayment = ({
     setItems,
     availableItems,
     setAvailableItems,
-        invoiceNumber,
+    invoiceNumber,
     setInvoiceNumber,
     isInvoiceNumberManuallyEdited,
     invoiceDate,
@@ -169,6 +171,7 @@ export const usePurchasePayment = ({
     godownAssignments,
     setGodownAssignments,
     rateAudit,
+    setSavedPurchaseData,
 }: UsePurchasePaymentParams) => {
     const [showPrintQrModal, setShowPrintQrModal] = useState<PurchaseItem[] | null>(null);
 
@@ -296,6 +299,7 @@ export const usePurchasePayment = ({
             let finalInvoiceNumber = '';
             let quickIdMap = new Map<string, string>();
             let createdItems: Item[] = [];
+            let savedPurchaseForPrint: any = null;
 
             await runTransaction(db, async (transaction) => {
                 // Counter peek + uniqueness check + increment + document write all
@@ -316,14 +320,14 @@ export const usePurchasePayment = ({
                     transaction.get(settingsRef),
                 ]);
 
-                                const prefix = settingsDoc.exists() ? (settingsDoc.data().voucherPrefix || 'PUR') : 'PUR';
+                const prefix = settingsDoc.exists() ? (settingsDoc.data().voucherPrefix || 'PUR') : 'PUR';
                 const currentFY = getFinancialYear();
                 let nextNumber = 1;
                 if (counterDoc.exists()) {
                     const counterData = counterDoc.data();
                     nextNumber = counterData.financialYear === currentFY ? (counterData.currentNumber || 1) : 1;
                 }
-                                // If the user did NOT type the number themselves, never trust the number on
+                // If the user did NOT type the number themselves, never trust the number on
                 // screen (it can be stale after idle time). Take the next free number from
                 // the database, skipping any already-used ones.
                 // If the user DID type it, use exactly that and fail if it's taken.
@@ -397,6 +401,7 @@ export const usePurchasePayment = ({
 
                 const newPurchaseRef = doc(collection(db, 'companies', companyId, 'purchases'));
                 transaction.set(newPurchaseRef, sanitizeForFirestore(purchaseData));
+                savedPurchaseForPrint = { ...purchaseData, id: newPurchaseRef.id };
                 transaction.set(registryRef, { purchaseId: newPurchaseRef.id, createdAt: serverTimestamp() });
 
                 if (bookRef) {
@@ -417,7 +422,7 @@ export const usePurchasePayment = ({
                     }
                 }
 
-                                if (counterNext !== null) {
+                if (counterNext !== null) {
                     transaction.set(counterRef, { currentNumber: counterNext, financialYear: currentFY }, { merge: false });
                 }
 
@@ -497,7 +502,7 @@ export const usePurchasePayment = ({
                     });
                 });
             });
-                        isInvoiceNumberManuallyEdited.current = false;
+            isInvoiceNumberManuallyEdited.current = false;
             clearPurchaseReportCache(companyId);
             clearStockTransferCache(companyId);
             setAvailableItems(prev => prev.map(item => {
@@ -539,7 +544,7 @@ export const usePurchasePayment = ({
             rememberScanAliases(companyId, savedItemsCopy
                 .filter(i => i.scannedName)
                 .map(i => ({ billName: i.scannedName, itemId: i.productId })));
-                        localStorage.removeItem(`purchase_cart_draft_${currentUser?.companyId}`);
+            localStorage.removeItem(`purchase_cart_draft_${currentUser?.companyId}`);
 
             if (!purchaseSettings?.copyVoucherAfterSaving) {
                 setItems([]);
@@ -548,7 +553,16 @@ export const usePurchasePayment = ({
             } else if (quickIdMap.size > 0) {
                 setItems(prev => remapNewItemIds(prev, quickIdMap));
             }
-            if (purchaseSettings?.enableBarcodePrinting) {
+            const wantsPrint = !!savedPurchaseForPrint && !!setSavedPurchaseData;
+            if (wantsPrint) {
+                // Ek hi "Purchase saved" popup: Print / Share / Barcode
+                setSavedPurchaseData!({
+                    id: savedPurchaseForPrint.id,
+                    number: finalInvoiceNumber,
+                    invoiceData: savedPurchaseForPrint,
+                });
+                if (purchaseSettings?.enableBarcodePrinting) setShowPrintQrModal(savedItemsCopy);
+            } else if (purchaseSettings?.enableBarcodePrinting) {
                 setShowPrintQrModal(savedItemsCopy);
             } else {
                 setModal({ message: `Purchase #${finalInvoiceNumber} saved!`, type: State.SUCCESS });
@@ -558,7 +572,7 @@ export const usePurchasePayment = ({
             console.error('Error saving purchase:', err?.code, err?.message);
             if (typeof err?.message === 'string' && err.message.startsWith('INVOICE_NUMBER_TAKEN:')) {
                 const takenNumber = err.message.split(':')[1];
-                                try {
+                try {
                     const nextNum = await advancePurchaseCounterPastDuplicates(companyId);
                     isInvoiceNumberManuallyEdited.current = false;
                     setInvoiceNumber(nextNum);

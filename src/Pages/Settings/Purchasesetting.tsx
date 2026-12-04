@@ -836,6 +836,7 @@ const PurchaseSettingsPage: React.FC = () => {
                                                     type="number"
                                                     id="current-number"
                                                     value={settings.currentVoucherNumber ?? 1000}
+                                                    onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                                     onChange={(e) => handleChange('currentVoucherNumber', e.target.value)}
                                                     className="h-10 w-full rounded-sm border border-[#7a8aa3] bg-white px-3 text-sm font-semibold tabular-nums text-[#0f172b] outline-none focus:outline focus:outline-2 focus:outline-offset-1 focus:outline-[#155dfc]"
                                                     min="1"

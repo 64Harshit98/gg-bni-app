@@ -237,11 +237,26 @@ const CustomerPricing: React.FC = () => {
         return { tier: t, ...tierAssignmentStatus(r, t) };
     }, [side, tierById]);
 
-    const summary = useCallback((r: CustomerPricingRule) => {
+        const summary = useCallback((r: CustomerPricingRule) => {
         const own = rulesSummary(r);
         const t = tierOf(r);
         if (!t) return own || 'No discount';
         return [`${t.tier.name} tier`, own].filter(Boolean).join(' · ');
+    }, [tierOf]);
+
+    /**
+     * "% on all items" the bill really uses for a row: the bigger of own and active tier
+     * (own wins a tie, same as tierOverlap). fromTier = the tier's % is the one in use.
+     */
+    const effectiveDefault = useCallback((r: Row) => {
+        const own = Number(r.rule?.defaultDiscountPct) || 0;
+        const t = tierOf(r.rule);
+        const tierPct = t && t.state === 'active' && t.tier.isActive && r.rule?.isActive
+            ? Number(t.tier.defaultDiscountPct) || 0
+            : 0;
+        return tierPct > own
+            ? { pct: tierPct, own, fromTier: true, tierName: t!.tier.name }
+            : { pct: own, own, fromTier: false, tierName: '' };
     }, [tierOf]);
 
     const ruleById = useMemo(() => new Map(rules.map(r => [r.customerId, r])), [rules]);
@@ -371,7 +386,11 @@ const CustomerPricing: React.FC = () => {
         }
     };
 
-    const quickValue = (r: Row) => quick[r.id] ?? (r.rule?.defaultDiscountPct ? String(r.rule.defaultDiscountPct) : '');
+        const quickValue = (r: Row) => {
+        if (quick[r.id] !== undefined) return quick[r.id];   // user is typing
+        const { pct } = effectiveDefault(r);
+        return pct ? String(pct) : '';
+    };
     const clearQuick = (id: string) => setQuick(q => { const n = { ...q }; delete n[id]; return n; });
     const commitQuick = (r: Row) => {
         const text = quick[r.id];
@@ -893,8 +912,10 @@ const CustomerPricing: React.FC = () => {
     const renderRow = (r: Row) => {
         const st = statusOf(r);
         const label = r.name || r.number;
-        const rs = rowStatus[r.id];
+                const rs = rowStatus[r.id];
         const isSel = selected.has(r.id);
+        const eff = effectiveDefault(r);
+        const showingTier = eff.fromTier && quick[r.id] === undefined;
         return (
             <li key={r.id} className={`flex items-center gap-3 px-3 sm:px-4 py-2.5 ${isSel ? 'bg-[color:var(--cp-sunken)]' : ''}`}>
                 <input type="checkbox" checked={isSel} onChange={() => toggleSelect(r.id)}
@@ -919,7 +940,7 @@ const CustomerPricing: React.FC = () => {
                     </label>
                 )}
 
-                <div title="Discount on all items"
+                                <div title={showingTier ? `${eff.tierName} tier ${eff.pct}% is used (own ${eff.own}%)` : 'Discount on all items'}
                     className={`flex-none flex items-center gap-1 w-[84px] h-9 px-2 rounded-sm border bg-white focus-within:outline focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-[color:var(--cp-primary)] ${rs === 'error' ? 'border-red-600' : rs === 'saved' ? 'border-[#008236]' : 'border-[color:var(--cp-input-border)]'}`}>
                     <input type="text" inputMode="decimal" value={quickValue(r)} placeholder="—"
                         aria-label={`Discount % on all items for ${label}`}
@@ -929,7 +950,7 @@ const CustomerPricing: React.FC = () => {
                             if (e.key === 'Enter') e.currentTarget.blur();
                             if (e.key === 'Escape') { clearQuick(r.id); e.currentTarget.blur(); }
                         }}
-                        className="w-full min-w-0 border-0 outline-none bg-transparent text-sm text-right tabular-nums text-[#0f172b] placeholder:text-[#9aa7bd]" />
+                                                className={`w-full min-w-0 border-0 outline-none bg-transparent text-sm text-right tabular-nums placeholder:text-[#9aa7bd] ${showingTier ? 'font-semibold text-[#b45309]' : 'text-[#0f172b]'}`} />
                     <span className="flex-none w-3.5 text-center text-sm text-[#5b6b86]" aria-hidden>
                         {rs === 'saving' ? '…' : rs === 'saved' ? <FiCheck size={14} className="text-[#008236]" /> : '%'}
                     </span>

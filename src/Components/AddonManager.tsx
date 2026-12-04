@@ -338,6 +338,7 @@ export const AddOnManager: React.FC<AddOnManagerProps> = ({ isOpen, onClose, com
                                                 onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                                 onChange={(e) => patchOption(o.id, { price: e.target.value })} />
                                             <input className={INPUT} type="number" min="1" value={o.itemQty || 1} title="Pieces deducted from stock per add-on sold"
+                                                onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                                 onChange={(e) => patchOption(o.id, { itemQty: parseInt(e.target.value, 10) || 1 })} />
                                             <button type="button" aria-label="Remove linked item" onClick={() => removeOption(o.id)} className={`${ICON_BTN} hover:!text-red-600`}><FiX size={16} /></button>
                                             <label className="col-span-full flex items-center gap-1.5 whitespace-nowrap text-[11px] text-slate-600">

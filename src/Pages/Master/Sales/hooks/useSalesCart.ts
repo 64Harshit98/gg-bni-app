@@ -245,6 +245,14 @@ export const useSalesCart = ({
         const presetDiscount = Number(priceSource.discount || 0);
         const initialMoq = Number((itemToAdd as any).moq || 1);
 
+        // Item master has sale price above MRP: the cart price gets capped at MRP, so tell the user
+        if (mrp > 0 && salesPrice - mrp > 0.01) {
+            setModal({
+                message: `Sales price of "${itemToAdd.name}" is higher than its MRP. It will be billed at MRP.`,
+                type: State.ERROR, // use State.WARNING if your enum has it
+            });
+        }
+
         const preset = presetLinePricing(mrp, salesPrice, presetDiscount, discountOnSalePrice);
         let finalNetPrice = preset.net;
         const calculatedDiscount = preset.discount;
@@ -320,13 +328,17 @@ export const useSalesCart = ({
         discount2: 0,
     });
 
-    const handleQuickAddItem = (rawName: string, details?: Partial<QuickItemDetails>): string | null => {
+    const handleQuickAddItem = (
+        rawName: string,
+        details?: Partial<QuickItemDetails>,
+        barcode: string = ''
+    ): string | null => {
         const name = (details?.name ?? rawName ?? '').trim().replace(/\s+/g, ' ');
         if (!name) return null;
 
         // Same new name again → just one more of it
         const existing = items.find(i => isNewItemLine(i) && normalizeItemName(i.name) === normalizeItemName(name));
-        if (existing && !details) {
+        if (existing && !details && !barcode) {
             setItems(prev => prev.map(i => i.id === existing.id ? { ...i, quantity: (Number(i.quantity) || 0) + 1 } : i));
             setGridSearchQuery('');
             return existing.id;
@@ -349,7 +361,7 @@ export const useSalesCart = ({
             itemGroupId: '',
             stock: 0,
             amount: 0,
-            barcode: '',
+            barcode: barcode.trim(),
             restockQuantity: 0,
             unit: 'pcs',
             unitMultiplier: 1,
@@ -638,6 +650,20 @@ export const useSalesCart = ({
         }));
     };
     const handleCustomPriceBlur = (id: string) => {
+        // Sale price purchase price se kam ho to warning (updater ke bahar, taaki double-fire na ho)
+        // Tier/pack lines skip: unka price pack ka hota hai, purchasePrice per unit
+        const line = items.find(i => i.id === id);
+        if (line && !line.tierId && typeof line.customPrice === 'string') {
+            const entered = parseFloat(line.customPrice);
+            const cost = Number(line.purchasePrice) || 0;
+            if (!isNaN(entered) && cost > 0 && entered < cost) {
+                setModal({
+                    message: `Warning: the sales price (₹${entered}) of "${line.name}" is lower than its purchase price (₹${cost}). This sale will be at a loss.`,
+                    type: State.ERROR, // State.WARNING ho to wahi use karo
+                });
+            }
+        }
+
         setItems(prev => prev.map(i => {
             if (i.id === id && typeof i.customPrice === 'string') {
                 const n = parseFloat(i.customPrice);

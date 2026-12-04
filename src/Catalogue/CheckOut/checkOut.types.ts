@@ -1,4 +1,5 @@
 import type { QuantitySlab } from '../../constants/models';
+import type { StoreOffer } from '../../Catalogue/Orders/hooks/offers';
 
 // Types moved verbatim out of CheckOut.tsx (formatting/hoisting only — no
 // behavior changes). Unlike Orders/Sales/Purchase, CheckOut's cart item is a
@@ -25,8 +26,9 @@ export interface CartItem {
     unit?: string
        unitMultiplier?: number
     tax?: number
-    quantitySlabs?: QuantitySlab[]   // volume pricing, carried over from the catalogue cart
+        quantitySlabs?: QuantitySlab[]   // volume pricing, carried over from the catalogue cart
     baseSalesPrice?: number          // price used when qty is outside every slab
+    offerOriginalPrice?: number      // price before an applied offer cut it (cart display only)
 }
 
 export interface CatalogueSalesSettings {
@@ -40,7 +42,8 @@ export interface CatalogueSalesSettings {
     enableOrderLimits?: boolean;
     maxOrderQtyAll?: number;
     maxOrderQtyByCategory?: Record<string, number>;
-    maxOrderQtyByItem?: Record<string, number>;
+        maxOrderQtyByItem?: Record<string, number>;
+    offers?: StoreOffer[];
 }
 
 export interface Address {

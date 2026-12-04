@@ -11,13 +11,9 @@ import {
     deleteDoc,
     serverTimestamp,
     increment as firebaseIncrement,
-    collection,
-    query,
-    where,
-    getDocs,
-    limit,
     runTransaction
 } from 'firebase/firestore';
+import { searchParties } from '../lib/partySearch';
 import { useAuth } from '../context/auth-context';
 import { CUSTOMER_REMARKS_COLLECTION, getPartyDocId } from '../constants/customerSource';
 import { useOptionalLoyaltySettings } from '../context/SettingsContext';
@@ -518,6 +514,8 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
     const [showSuggestions, setShowSuggestions] = useState(false);
     const [activeSearchField, setActiveSearchField] = useState<'name' | 'number'>('number');
     const searchTimeout = useRef<NodeJS.Timeout | null>(null);
+// Purani (late aayi) search ka result naye result ko overwrite na kare
+const searchRequestId = useRef(0);
 
     // Refs now point to the field wrapper (so the suggestions dropdown aligns with the full field)
     const numberInputRef = useRef<HTMLDivElement>(null);
@@ -936,61 +934,50 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
     }, [showSuggestions]);
 
     const searchParty = async (term: string, field: 'name' | 'number') => {
-        if (!term || term.length < 2 || !currentUser?.companyId) {
-            setSuggestions([]); setShowSuggestions(false); return;
-        }
+    const requestId = ++searchRequestId.current;
 
-        const companyId = currentUser.companyId;
-        const partyRef = collection(db, 'companies', companyId, collectionName);
-        const termLower = term.toLowerCase();
-        const termCap = termLower.charAt(0).toUpperCase() + termLower.slice(1);
+    if (!term || term.length < 2 || !currentUser?.companyId) {
+        setSuggestions([]); setShowSuggestions(false); return;
+    }
 
-        try {
-            const queries = [];
-            queries.push(
-                getDocs(query(partyRef, where(field, '>=', termLower), where(field, '<=', termLower + '\uf8ff'), limit(5)))
-            );
+    try {
+        // Popup wala hi shared search: customers / suppliers dono ke liye
+        const hits = await searchParties(
+            currentUser.companyId,
+            collectionName as 'customers' | 'suppliers',
+            term,
+            field
+        );
 
-            if (field === 'name' && termCap !== termLower) {
-                queries.push(
-                    getDocs(query(partyRef, where(field, '>=', termCap), where(field, '<=', termCap + '\uf8ff'), limit(5)))
-                );
-            }
-            const snapshots = await Promise.all(queries);
-            const resultsMap = new Map<string, PartySuggestion>();
+        // Naya search shuru ho chuka hai to purana result ignore
+        if (requestId !== searchRequestId.current) return;
 
-            snapshots.forEach(snap => {
-                snap.forEach(doc => {
-                    if (!resultsMap.has(doc.id)) {
-                        const data = doc.data();
-                        resultsMap.set(doc.id, {
-                            name: data.name || '',
-                            number: data.number || doc.id,
-                            address: data.address,
-                            state: data.state || data.placeOfSupply,
-                            shippingState: data.shippingState,
-                            pinCode: data.pinCode,
-                            shippingPinCode: data.shippingPinCode,
-                            gstNumber: data.gstNumber,
-                            creditBalance: data.creditBalance,
-                            debitBalance: data.debitBalance,
-                            shippingName: data.shippingName,
-                            shippingNumber: data.shippingNumber,
-                            shippingAddress: data.shippingAddress,
-                            shippingGST: data.shippingGST,
-                        });
-                    }
-                });
-            });
+        const results: PartySuggestion[] = hits.map(h => {
+            const data: any = h.data || {};
+            return {
+                name: h.name || data.name || '',
+                number: h.number || data.number || '',
+                address: data.address,
+                state: data.state || data.placeOfSupply,
+                shippingState: data.shippingState,
+                pinCode: data.pinCode,
+                shippingPinCode: data.shippingPinCode,
+                gstNumber: data.gstNumber,
+                creditBalance: data.creditBalance,
+                debitBalance: data.debitBalance,
+                shippingName: data.shippingName,
+                shippingNumber: data.shippingNumber,
+                shippingAddress: data.shippingAddress,
+                shippingGST: data.shippingGST,
+            };
+        });
 
-            const results = Array.from(resultsMap.values());
-            setSuggestions(results);
-            setShowSuggestions(results.length > 0);
-
-        } catch (err) {
-            console.error(err);
-        }
-    };
+        setSuggestions(results);
+        setShowSuggestions(results.length > 0);
+    } catch (err) {
+        console.error('Party search failed', err);
+    }
+};
 
     const handleInputChange = (value: string, type: 'name' | 'number') => {
         if (type === 'name') {
@@ -1718,40 +1705,42 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
         >
             {/* Phones: one row — "Bill discount" then the % and ₹ boxes beside it. md+: label above. */}
             <div className="flex items-center gap-2 md:block">
-            <div className="flex shrink-0 items-center gap-1.5 md:mb-1">
-                <span className={`text-xs font-medium ${isDiscountLocked ? 'text-[#d5000c]' : 'text-[#155dfc]'}`}>Bill discount</span>
-                {isDiscountLocked && lockIcon}
-                {discountBlocked && (
-                    <span className="text-[11px] font-semibold text-white bg-[#d5000c] px-1.5 py-0.5 rounded-sm">Cannot edit</span>
-                )}
-            </div>
-            <div className="grid min-w-0 flex-1 grid-cols-2 gap-2">
-                <div className={`${DISC_BOX} ${isDiscountLocked ? 'border-[#d5000c] bg-[#ffeef0]' : 'border-[#7a8aa3] bg-white'}`}>
-                    <input
-                        type="number"
-                        placeholder="0"
-                        value={discountPercent || ''}
-                        onChange={handleDiscountPercentChange}
-                        readOnly={isDiscountLocked}
-                        className={`w-full min-w-0 text-sm text-[#0f172b] bg-transparent outline-none tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none ${isDiscountLocked ? 'cursor-not-allowed' : 'font-semibold'}`}
-                    />
-                    <span className={`self-stretch w-px flex-none ${isDiscountLocked ? 'bg-[#d5000c]' : 'bg-[#7a8aa3]'}`} aria-hidden="true" />
-                    <i className="not-italic text-[#5b6b86] text-sm pl-1">%</i>
+                <div className="flex shrink-0 items-center gap-1.5 md:mb-1">
+                    <span className={`text-xs font-medium ${isDiscountLocked ? 'text-[#d5000c]' : 'text-[#155dfc]'}`}>Bill discount</span>
+                    {isDiscountLocked && lockIcon}
+                    {discountBlocked && (
+                        <span className="text-[11px] font-semibold text-white bg-[#d5000c] px-1.5 py-0.5 rounded-sm">Cannot edit</span>
+                    )}
                 </div>
-                <div className={`${DISC_BOX} ${isDiscountLocked ? 'border-[#d5000c] bg-[#ffeef0]' : 'border-[#7a8aa3] bg-white'}`}>
-                    <input
-                        id="discount"
-                        type="number"
-                        placeholder="0"
-                        value={discount || ''}
-                        onChange={handleDiscountAmountChange}
-                        readOnly={isDiscountLocked}
-                        className={`w-full min-w-0 text-sm text-[#0f172b] bg-transparent outline-none tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none ${isDiscountLocked ? 'cursor-not-allowed' : 'font-semibold'}`}
-                    />
-                    <span className="self-stretch w-px bg-[#7a8aa3] flex-none" aria-hidden="true" />
-                    <i className="not-italic text-[#5b6b86] text-sm pl-1">₹</i>
+                <div className="grid min-w-0 flex-1 grid-cols-2 gap-2">
+                    <div className={`${DISC_BOX} ${isDiscountLocked ? 'border-[#d5000c] bg-[#ffeef0]' : 'border-[#7a8aa3] bg-white'}`}>
+                        <input
+                            type="number"
+                            placeholder="0"
+                            value={discountPercent || ''}
+                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                            onChange={handleDiscountPercentChange}
+                            readOnly={isDiscountLocked}
+                            className={`w-full min-w-0 text-sm text-[#0f172b] bg-transparent outline-none tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none ${isDiscountLocked ? 'cursor-not-allowed' : 'font-semibold'}`}
+                        />
+                        <span className={`self-stretch w-px flex-none ${isDiscountLocked ? 'bg-[#d5000c]' : 'bg-[#7a8aa3]'}`} aria-hidden="true" />
+                        <i className="not-italic text-[#5b6b86] text-sm pl-1">%</i>
+                    </div>
+                    <div className={`${DISC_BOX} ${isDiscountLocked ? 'border-[#d5000c] bg-[#ffeef0]' : 'border-[#7a8aa3] bg-white'}`}>
+                        <input
+                            id="discount"
+                            type="number"
+                            placeholder="0"
+                            value={discount || ''}
+                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                            onChange={handleDiscountAmountChange}
+                            readOnly={isDiscountLocked}
+                            className={`w-full min-w-0 text-sm text-[#0f172b] bg-transparent outline-none tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none ${isDiscountLocked ? 'cursor-not-allowed' : 'font-semibold'}`}
+                        />
+                        <span className="self-stretch w-px bg-[#7a8aa3] flex-none" aria-hidden="true" />
+                        <i className="not-italic text-[#5b6b86] text-sm pl-1">₹</i>
+                    </div>
                 </div>
-            </div>
             </div>
             <div className={`text-xs mt-1 ${isDiscountLocked ? 'text-[#d5000c] font-medium' : 'hidden md:block text-[#5b6b86]'}`}>
                 {isDiscountLocked ? 'Locked.' : 'Type either — the other fills in.'}
@@ -1856,7 +1845,7 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
                                 {idx === 0 && <span className={LABEL_CLS}>Amount</span>}
                                 <div className="flex items-center gap-1 h-10 px-2.5 rounded-sm border border-[#7a8aa3] bg-white focus-within:border-[#155dfc] focus-within:ring-2 focus-within:ring-[#155dfc]/20">
                                     <i className="not-italic text-[#5b6b86] text-sm">₹</i>
-                                    <input type="number" placeholder="0" value={expense.amount} onChange={(e) => setExpenses(prev => prev.map(ex => ex.id === expense.id ? { ...ex, amount: parseFloat(e.target.value) || '' } : ex))} className="w-full min-w-0 text-right text-sm font-semibold text-[#0f172b] bg-transparent outline-none tabular-nums placeholder:font-normal placeholder:text-[#5b6b86] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" />
+                                    <input type="number" placeholder="0" value={expense.amount} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setExpenses(prev => prev.map(ex => ex.id === expense.id ? { ...ex, amount: parseFloat(e.target.value) || '' } : ex))} className="w-full min-w-0 text-right text-sm font-semibold text-[#0f172b] bg-transparent outline-none tabular-nums placeholder:font-normal placeholder:text-[#5b6b86] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" />
                                 </div>
                             </div>
                             <button type="button" onClick={() => setExpenses(prev => prev.filter(ex => ex.id !== expense.id))} aria-label="Remove expense" className="w-8 h-10 grid place-items-center rounded-sm text-[#5b6b86] hover:bg-[#ffeef0] hover:text-[#d5000c] transition-colors"><CloseIcon size={16} /></button>
@@ -2173,6 +2162,7 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
                                     aria-label="Points to use"
                                     value={pointsToUse || ''}
                                     placeholder="0"
+                                    onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                     onChange={(e) => {
                                         setPointsRupeeDraft(null);
                                         setPointsToUse(Math.max(0, Math.min(maxRedeemPoints, Math.floor(Number(e.target.value) || 0))));
@@ -2192,6 +2182,7 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
                                     aria-label="Amount to pay with points"
                                     value={pointsRupeeDraft ?? (appliedPointsValue ? fmtShort(appliedPointsValue) : '')}
                                     placeholder="0.00"
+                                    onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                     onFocus={(e) => e.target.select()}
                                     onChange={(e) => {
                                         setPointsRupeeDraft(e.target.value);
@@ -2240,6 +2231,7 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
                                 step={1}
                                 aria-label="Points earned on this bill"
                                 value={earnOverride ?? autoEarnPoints}
+                                onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                 onChange={(e) => setEarnOverride(e.target.value === '' ? 0 : Math.max(0, Math.floor(Number(e.target.value) || 0)))}
                                 className="w-full min-w-0 text-right text-sm font-semibold text-[#008236] bg-transparent outline-none tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                             />
@@ -2359,6 +2351,7 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
                                                     placeholder="0"
                                                     disabled={isDisabled}
                                                     value={selectedPayments[tx.id]?.toString() || ''}
+                                                    onWheel={(e) => (e.target as HTMLInputElement).blur()}
                                                     onChange={(e) => { if (!isDisabled) handleAmountChange(tx.id, e.target.value); }}
                                                     className="w-full min-w-0 text-right text-sm font-semibold text-[#0f172b] bg-transparent outline-none tabular-nums placeholder:font-normal placeholder:text-[#5b6b86] disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                                                 />

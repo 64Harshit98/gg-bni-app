@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
+import { useLocation } from 'react-router';
+import type { PaymentTheme } from '../constants/Modal'; // use the real path of the file that exports PaymentTheme
 
 interface Props {
   closeTime: string;
   onConfirmClose: () => void;
   onSnooze: () => void;
+  theme?: PaymentTheme; // optional; auto-detected from the route if omitted
 }
 
 const DAY = 1440;
@@ -35,8 +38,20 @@ const useNowMinutes = (): number => {
   }, []);
   return now;
 };
+const CLOSING_THEME_STYLES = {
+    pos: {
+        primaryBtn: 'bg-blue-600 hover:bg-blue-700 focus-visible:ring-blue-600/40',
+    },
+    catalogue: {
+        primaryBtn: 'bg-[#c2410c] hover:bg-[#9a3412] focus-visible:ring-[#c2410c]/40',
+    },
+} as const;
+const ShopClosingReminderModal: React.FC<Props> = ({ closeTime, onConfirmClose, onSnooze, theme }) => {
+  const { pathname } = useLocation();
+  const resolvedTheme: PaymentTheme =
+    theme ?? (pathname.startsWith('/catalogue-home') ? 'catalogue' : 'pos');
+  const t = CLOSING_THEME_STYLES[resolvedTheme];
 
-const ShopClosingReminderModal: React.FC<Props> = ({ closeTime, onConfirmClose, onSnooze }) => {
   const now = useNowMinutes();
   const close = toMin(closeTime);
 
@@ -100,7 +115,7 @@ const ShopClosingReminderModal: React.FC<Props> = ({ closeTime, onConfirmClose, 
           </button>
           <button
             onClick={onConfirmClose}
-            className="h-11 rounded-sm bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
+          className={`h-11 rounded-sm text-white text-sm font-medium flex items-center justify-center gap-1.5 active:scale-[0.98] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${t.primaryBtn}`}
           >
             <svg
               className="w-4 h-4"

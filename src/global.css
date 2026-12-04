@@ -186,10 +186,22 @@
 
   /* iOS draws date inputs natively, at a width that ignores `w-full` and spills
      out of narrow grid columns. Chrome's phone view doesn't show this. */
-  input[type='date'] {
+   input[type='date'] {
     -webkit-appearance: none;
     appearance: none;
     min-width: 0;
     max-width: 100%;
   }
+
+  /* Har number input se spinner arrows hatao (poore project mein) */
+  input[type='number']::-webkit-outer-spin-button,
+  input[type='number']::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type='number'] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
 }
+

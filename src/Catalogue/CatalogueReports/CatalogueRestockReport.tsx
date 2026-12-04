@@ -957,13 +957,28 @@ const CatalogueRestockReport: React.FC = () => {
                 ))}
             </div>
 
-            {/* MOBILE: status switch */}
+                        {/* MOBILE: status switch */}
             <div className="mb-3 grid grid-cols-[1fr_1.4fr_1fr] gap-1 rounded-sm bg-orange-50 p-1 md:hidden">
                 {segments.map((s) => (
                     <button key={s.value} onClick={() => setStatusFilter(s.value)} className={segmentButtonClass(statusFilter === s.value)}>
                         {s.short} {s.count}
                     </button>
                 ))}
+            </div>
+
+            {/* MOBILE: group filter */}
+            <div className="mb-3 md:hidden">
+                <SearchableSelect
+                    theme="orange"
+                    buttonClassName="!h-[38px]"
+                    leftIcon={<LayoutGrid size={14} />}
+                    options={groupOptions.map((g) => ({ value: g, label: g }))}
+                    value={groupFilter}
+                    onChange={setGroupFilter}
+                    placeholder="All groups"
+                    searchPlaceholder="Search group..."
+                    clearable
+                />
             </div>
 
             {/* ITEMS */}

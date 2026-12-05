@@ -1,4 +1,4 @@
-import type { Item } from '../../../constants/models';
+import { roundQty, type Item } from '../../../constants/models';
 
 // Data problems that make the item / P&L reports wrong. Shared by the Item
 // reports hub (counts) and the Item report (filtered view).
@@ -15,8 +15,10 @@ export const isItemIssue = (value: unknown): value is ItemIssue =>
 
 // Shop stock plus every godown — the same total the Item report shows.
 export const totalStock = (item: Pick<Item, 'stock' | 'godownStock'>) =>
-  (Number(item.stock) || 0) +
-  Object.values(item.godownStock || {}).reduce((sum, qty) => sum + (Number(qty) || 0), 0);
+  roundQty(
+    (Number(item.stock) || 0) +
+    Object.values(item.godownStock || {}).reduce((sum, qty) => sum + (Number(qty) || 0), 0),
+  );
 
 export const hasItemIssue = (
   item: Pick<Item, 'mrp' | 'purchasePrice'>,

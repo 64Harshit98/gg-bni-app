@@ -23,7 +23,7 @@ import {
 import { isBillUnpaid, splitReturnBalance } from '../../../../shared/calculations/returnBalance';
 import type { SalesData, TransactionItem, ExchangeItem } from '../salesReturn.types';
 import type { Item } from '../../../../constants/models';
-import { addOnStockToRestore } from '../../../../constants/models';
+import { addOnStockToRestore, roundQty } from '../../../../constants/models';
 import { calcReturnReversal, readSaleLoyalty, writeLoyaltyInBatch } from '../../../../lib/loyalty';
 
 interface UseSaveSalesReturnParams {
@@ -174,13 +174,13 @@ export const useSaveSalesReturn = ({
             itemsToReturn.forEach(returnItem => {
                 const originalItem = originalItemsMap.get(returnItem.originalItemId);
                 if (originalItem) {
-                    originalItem.quantity = Number(originalItem.quantity) - Number(returnItem.quantity);
+                                        originalItem.quantity = roundQty(Number(originalItem.quantity) - Number(returnItem.quantity));
                     returnedItemsGrossValue += (originalItem._effectiveUnitPrice * returnItem.quantity);
                     if (originalItem.quantity <= 0) originalItemsMap.delete(returnItem.originalItemId);
                 }
                 if (returnItem.originalItemId && validInventoryIds.has(returnItem.originalItemId)) {
                     batch.update(doc(db, 'companies', companyId, 'items', returnItem.originalItemId), {
-                        stock: firebaseIncrement(returnItem.quantity),
+                                                stock: firebaseIncrement(roundQty(returnItem.quantity)),
                         updatedAt: serverTimestamp()
                     });
                 }
@@ -214,7 +214,7 @@ export const useSaveSalesReturn = ({
                     Math.abs(Number(existingItem._effectiveUnitPrice ?? existingItem.unitPrice ?? 0) - Number(exchangeItem.unitPrice)) < 0.01;
 
                 if (existingItem && priceMatchesExisting) {
-                    existingItem.quantity = Number(existingItem.quantity) + Number(exchangeItem.quantity);
+                                        existingItem.quantity = roundQty(Number(existingItem.quantity) + Number(exchangeItem.quantity));
                 } else {
                     const itemMaster = availableItems.find(i => i.id === exchangeItem.originalItemId);
                     const unitPrice = exchangeItem.unitPrice;
@@ -258,7 +258,7 @@ export const useSaveSalesReturn = ({
 
                 if (exchangeItem.originalItemId && validInventoryIds.has(exchangeItem.originalItemId)) {
                     batch.update(doc(db, 'companies', companyId, 'items', exchangeItem.originalItemId), {
-                        stock: firebaseIncrement(-exchangeItem.quantity),
+                                                stock: firebaseIncrement(-roundQty(exchangeItem.quantity)),
                         updatedAt: serverTimestamp()
                     });
                 }

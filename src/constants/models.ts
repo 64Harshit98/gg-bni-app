@@ -55,7 +55,9 @@ export interface Item {
   // Per-group overrides for this item. No entry = all options + the group's own limit.
   // optionIds missing = all options; maxSelect missing/0 = use the group's limit
   addOnPicks?: { groupId: string; optionIds?: string[]; maxSelect?: number }[];
-  customFields?: CustomField[];   // user-defined extra details (IMEI, warranty, ...)
+   customFields?: CustomField[];   // user-defined extra details (IMEI, warranty, ...)
+  // Optional. Base unit = item.unit. Stock is ALWAYS kept in the base unit.
+  unitConversion?: UnitConversion | null;
 }
 
 export interface ItemGroup {
@@ -484,6 +486,157 @@ export const toIsoDate = (raw: unknown): string => {
   const s = String(raw ?? '').trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
   const m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
-  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
   return s;
+};
+
+/**
+ * Base unit (item.unit) is ALWAYS the smaller unit. Stock and quantity are kept in it.
+ * 1 `secondaryUnit` (the bigger pack) = `rate` base units. e.g. base pcs: 1 box = 12 pcs.
+ * Only a way to type/see quantity, never changes stock.
+ */
+export interface UnitConversion {
+  secondaryUnit: string;
+  rate: number;
+}
+
+/** Units that are counted as 1 base piece (no pack multiplier) */
+export const LOOSE_UNITS = ['kg', 'gm', 'ltr', 'ml', 'mtr', 'cm'];
+
+export const isLooseUnit = (u?: string | null): boolean => !!u && LOOSE_UNITS.includes(u);
+
+/** Rounds to 3 decimals so 50 - 0.3 - 0.1 never shows 49.59999999 */
+export const roundQty = (n: number): number => Math.round((Number(n) || 0) * 1000) / 1000;
+
+/** Display text for a quantity: no float noise, no forced decimals ("10", "0.25", "1,250.5"). */
+export const fmtQty = (n: number): string =>
+  roundQty(n).toLocaleString('en-IN', { maximumFractionDigits: 3 });
+
+/** Parses a typed quantity. Loose units keep up to 3 decimals. Every other unit stays a whole number, same as before (parseInt). */
+export const parseQty = (raw: string | number, unit?: string | null): number => {
+  const n = typeof raw === 'number' ? raw : parseFloat(raw);
+  if (!Number.isFinite(n)) return 0;
+  return isLooseUnit(unit) ? roundQty(n) : Math.trunc(n);
+};
+
+export const CONVERSION_UNITS = [
+  { value: 'pcs', label: 'Pieces (pcs)' },
+  { value: 'kg', label: 'Kilograms (kg)' },
+  { value: 'gm', label: 'Grams (gm)' },
+  { value: 'ltr', label: 'Litres (ltr)' },
+  { value: 'ml', label: 'Millilitres (ml)' },
+  { value: 'mtr', label: 'Metres (mtr)' },
+  { value: 'cm', label: 'Centimetres (cm)' },
+  { value: 'box', label: 'Box (box)' },
+  { value: 'doz', label: 'Dozen (doz)' },
+];
+
+// key = `${base}>${alternate}`.
+// Counted items (pcs): alternate is a BIGGER pack, rate = base units in 1 pack (1 box = 12 pcs).
+// Loose items (kg/ltr/mtr): alternate is a SMALLER unit, rate < 1 (1 gm = 0.001 kg), so price stays per kg.
+const SUGGESTED_RATES: Record<string, number> = {
+  'gm>kg': 1000,
+  'ml>ltr': 1000,
+  'cm>mtr': 100,
+  'pcs>doz': 12,
+  'pcs>box': 10,
+  'kg>gm': 0.001,
+  'ltr>ml': 0.001,
+  'mtr>cm': 0.01,
+};
+
+/** Alternate units an item can be typed in, per base unit. A base not listed here has no alternate unit. */
+const ALTERNATE_UNITS: Record<string, string[]> = {
+  pcs: ['box', 'doz'],
+  kg: ['gm'],
+  ltr: ['ml'],
+  mtr: ['cm'],
+  gm: ['kg'],
+  ml: ['ltr'],
+  cm: ['mtr'],
+};
+
+/** Pairs where the alternate is the SMALLER unit (stored rate < 1). */
+const SMALLER_PAIRS = new Set(['kg>gm', 'ltr>ml', 'mtr>cm']);
+
+/** Alternate units allowed for this base unit (for the modal dropdown). */
+export const alternateUnitsFor = (base: string) =>
+  CONVERSION_UNITS.filter(u => (ALTERNATE_UNITS[base] ?? []).includes(u.value));
+
+/** Ready-made rate for a unit pair, or null if there is none. */
+export const suggestedRate = (base: string, secondary: string): number | null =>
+  SUGGESTED_RATES[`${base}>${secondary}`] ?? null;
+
+export const validateUnitConversion = (base: string, conv: UnitConversion): string | null => {
+  if (!base) return 'Select the base unit first.';
+  if (!ALTERNATE_UNITS[base]) return `${base} cannot have an alternate unit.`;
+  if (!conv.secondaryUnit) return 'Select an alternate unit.';
+  if (conv.secondaryUnit === base) return 'Alternate unit must be different from the base unit.';
+  if (!ALTERNATE_UNITS[base].includes(conv.secondaryUnit)) return `${conv.secondaryUnit} is not a valid alternate unit for ${base}.`;
+  if (!Number.isFinite(conv.rate) || conv.rate <= 0) return 'Enter a conversion rate greater than 0.';
+  if (SMALLER_PAIRS.has(`${base}>${conv.secondaryUnit}`)) {
+    return conv.rate < 1 ? null : `1 ${conv.secondaryUnit} must be less than 1 ${base}.`;
+  }
+  if (conv.rate <= 1) return `Enter how many ${base} are in 1 ${conv.secondaryUnit} (more than 1).`;
+  if (!isLooseUnit(base) && !Number.isInteger(conv.rate)) return `Units per ${conv.secondaryUnit} must be a whole number.`;
+  return null;
+};
+/** true when the alternate is the smaller unit of a loose base (1 kg = 1000 gm). */
+export const isSmallerAlt = (base: string, alt: string): boolean => SMALLER_PAIRS.has(`${base}>${alt}`);
+
+/** Stored rate -> what the user types/reads: 12 (pcs per box) or 1000 (gm per kg). */
+export const rateToInput = (base: string, conv: UnitConversion): number =>
+  isSmallerAlt(base, conv.secondaryUnit) ? Math.round((1 / conv.rate) * 1e6) / 1e6 : conv.rate;
+
+/** What the user typed -> stored rate. */
+export const inputToRate = (base: string, alt: string, typed: number): number =>
+  isSmallerAlt(base, alt) ? 1 / typed : typed;
+
+/** "1 box = 12 pcs" / "1 kg = 1000 gm" for labels. */
+export const describeConversion = (base: string, conv: UnitConversion): string =>
+  isSmallerAlt(base, conv.secondaryUnit)
+    ? `1 ${base} = ${rateToInput(base, conv)} ${conv.secondaryUnit}`
+    : `1 ${conv.secondaryUnit} = ${conv.rate} ${base}`;
+/** Typed alternate qty -> base qty (what is stored). 2 box x 12 = 24 pcs. */
+export const toBaseQty = (altQty: number, conv: UnitConversion): number =>
+  roundQty((Number(altQty) || 0) * conv.rate);
+
+/** Stored base qty -> alternate qty for display. 30 pcs / 12 = 2.5 box. */
+export const fromBaseQty = (baseQty: number, conv: UnitConversion): number =>
+  roundQty((Number(baseQty) || 0) / conv.rate);
+
+/** 30 pcs -> { whole: 2, rest: 6 } = "2 box 6 pcs". */
+export const splitBaseQty = (baseQty: number, conv: UnitConversion): { whole: number; rest: number } => {
+  const q = roundQty(Number(baseQty) || 0);
+  const whole = Math.floor(q / conv.rate);
+  return { whole, rest: roundQty(q - whole * conv.rate) };
+};
+/** Cart line ka alternate unit, agar valid ho. Tier/pack lines me nahi. */
+export const qtyAltOf = (line: {
+  unit?: string | null;
+  unitConversion?: UnitConversion | null;
+  tierId?: string;
+}): { unit: string; rate: number; baseUnit: string } | undefined => {
+  const conv = line.unitConversion;
+  if (!conv || line.tierId || !line.unit) return undefined;
+  if (validateUnitConversion(line.unit, conv)) return undefined;
+  return { unit: conv.secondaryUnit, rate: conv.rate, baseUnit: line.unit };
+};
+
+/** Bill print / display: 30 pcs -> "2 box 6 pcs", 24 pcs -> "2 box (24 pcs)". Conversion na ho to "30 pcs". */
+export const formatQtyWithAlt = (line: {
+  quantity: number;
+  unit?: string | null;
+  unitConversion?: UnitConversion | null;
+}): string => {
+  const unit = line.unit || '';
+  const conv = line.unitConversion;
+    if (!conv || validateUnitConversion(unit, conv)) return `${roundQty(line.quantity)} ${unit}`.trim();
+  // kg ke saath gm: "0.75 kg (750 gm)"
+  if (conv.rate < 1) return `${roundQty(line.quantity)} ${unit} (${fromBaseQty(line.quantity, conv)} ${conv.secondaryUnit})`;
+  const { whole, rest } = splitBaseQty(line.quantity, conv);
+  if (whole === 0) return `${rest} ${unit}`;
+  return rest === 0
+    ? `${whole} ${conv.secondaryUnit} (${roundQty(line.quantity)} ${unit})`
+    : `${whole} ${conv.secondaryUnit} ${rest} ${unit}`;
 };

@@ -1,3 +1,5 @@
+import { roundQty } from '../../../constants/models';
+
 export const formatDate = (timestamp: number): string => {
   if (!timestamp) return 'N/A';
   return new Date(timestamp).toLocaleDateString('en-GB', {
@@ -139,7 +141,7 @@ export const formatCurrency = (value: number): string =>
   `${value < 0 ? '-' : ''}₹${Math.abs(value).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 export const getSaleItemCount = (sale: SaleRecord): number =>
-  (sale.items || []).reduce((sum, i) => sum + (Number(i.quantity) || 0), 0);
+  roundQty((sale.items || []).reduce((sum, i) => sum + (Number(i.quantity) || 0), 0));
 
 const WALK_IN_NAMES = ['', 'n/a', 'na', 'walk-in', 'walk in', 'walkin', 'cash', 'cash sale', 'guest'];
 

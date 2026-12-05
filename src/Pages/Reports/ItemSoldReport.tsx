@@ -45,6 +45,7 @@ import DownloadMenu from './SalesReportComponents/DownloadMenu';
 import CustomRangePanel from './SalesReportComponents/CustomRangePanel';
 import { totalStock } from './ItemReportComponents/itemIssues';
 import { splitAddOns } from '../../UseComponents/addOnText';
+import { roundQty } from '../../constants/models';
 
 export interface AggregatedItem {
     id: string;          // productId + add-on text (same item with different add-ons = separate rows)
@@ -52,6 +53,7 @@ export interface AggregatedItem {
     name: string;        // base name (without add-ons)
     addOnText: string;   // '' when the line has no add-ons
     itemGroup: string;
+    unit: string;        // kg / cm / pcs...
     quantitySold: number;
     valueSold: number;
 }
@@ -305,6 +307,8 @@ const ItemsSoldReport: React.FC = () => {
                         name: baseName || item.name || 'Unknown Item',
                         addOnText: addOnText || '',
                         itemGroup,
+                        // bill line ka unit, warna catalogue ka, warna pcs
+                        unit: String(item.unit || (catalogueById.get(String(productId)) as any)?.unit || '').trim() || 'pcs',
                         quantitySold: 0,
                         valueSold: 0,
                     });
@@ -318,7 +322,7 @@ const ItemsSoldReport: React.FC = () => {
                 const savedLine = Number(item.finalPrice) || 0;
                 const lineValue = savedLine > 0 ? savedLine : pricePerItem * qty;
 
-                existingItem.quantitySold += qty;
+                existingItem.quantitySold = roundQty(existingItem.quantitySold + qty);
                 existingItem.valueSold += lineValue;
                 billValue += lineValue;
                 lines += 1;
@@ -363,7 +367,7 @@ const ItemsSoldReport: React.FC = () => {
             aggregatedItems: filtered,
             summary: {
                 totalValueSold: filtered.reduce((sum, item) => sum + item.valueSold, 0),
-                totalQuantitySold: filtered.reduce((sum, item) => sum + item.quantitySold, 0),
+                totalQuantitySold: roundQty(filtered.reduce((sum, item) => sum + item.quantitySold, 0)),
                 uniqueItemCount: filtered.length,
             },
         };
@@ -604,7 +608,7 @@ const ItemsSoldReport: React.FC = () => {
                 },
                 {
                     label: 'Quantity sold',
-                    value: `${summary.totalQuantitySold.toLocaleString('en-IN')} pcs`,
+                    value: `${summary.totalQuantitySold.toLocaleString('en-IN')} units`,
                     hint: `${billLines.toLocaleString('en-IN')} bill ${billLines === 1 ? 'line' : 'lines'}`,
                 },
                 {
@@ -768,18 +772,18 @@ const ItemsSoldReport: React.FC = () => {
                     },
                     { content: pdfSafe(item.itemGroup) || 'N/A', styles: { textColor: GRAY } },
                     { content: item.quantitySold.toLocaleString('en-IN'), styles: { halign: 'right' } },
+                    { content: pdfSafe(item.unit) || 'pcs', styles: { textColor: GRAY } },
                     { content: fmt2(item.valueSold), styles: { halign: 'right', fontStyle: 'bold' } },
                     { content: `${share}%`, styles: { halign: 'right', fontSize: 9.5, textColor: GRAY } },
                 ];
             });
 
-            // Item | Group | Qty | Value | Share  (total = contentW = 182mm)
-            const COLW = [68, 38, 22, 32, 22];
+            const COLW = [60, 34, 22, 16, 30, 20]; // Item | Group | Qty | Unit | Value | Share (= 182)
 
             autoTable(doc, {
                 startY: listY + 4,
                 margin: { top: 26, bottom: 22, left: M, right: M },
-                head: [['Item', 'Group', 'Qty sold', 'Value sold (Rs.)', 'Share']],
+                head: [['Item', 'Group', 'Qty sold', 'Unit', 'Value sold (Rs.)', 'Share']],
                 body: tableBody,
                 foot: [
                     [
@@ -789,6 +793,7 @@ const ItemsSoldReport: React.FC = () => {
                             styles: { fontStyle: 'normal', fontSize: 9.5, textColor: GRAY },
                         },
                         { content: summary.totalQuantitySold.toLocaleString('en-IN'), styles: { halign: 'right', fontStyle: 'bold' } },
+                        { content: '' },
                         { content: `Rs. ${fmt2(summary.totalValueSold)}`, styles: { halign: 'right', fontStyle: 'bold' } },
                         { content: '' },
                     ],
@@ -818,24 +823,25 @@ const ItemsSoldReport: React.FC = () => {
                     0: { cellWidth: COLW[0] },
                     1: { cellWidth: COLW[1] },
                     2: { cellWidth: COLW[2], halign: 'right' },
-                    3: { cellWidth: COLW[3], halign: 'right' },
+                    3: { cellWidth: COLW[3] },
                     4: { cellWidth: COLW[4], halign: 'right' },
+                    5: { cellWidth: COLW[5], halign: 'right' },
                 },
                 didParseCell: (data) => {
                     data.cell.styles.valign = 'middle';
 
                     // Value sold: very long numbers shrink instead of wrapping
-                    if (data.section === 'body' && data.column.index === 3) {
+                    if (data.section === 'body' && data.column.index === 4) {
                         const base = Number(data.cell.styles.fontSize) || 10.5;
                         doc.setFont('helvetica', 'bold');
                         doc.setFontSize(base);
                         const w = doc.getTextWidth(data.cell.text.join(' '));
-                        const avail = COLW[3] - PAD * 2;
+                        const avail = COLW[4] - PAD * 2;
                         if (w > avail) data.cell.styles.fontSize = Math.max((base * avail) / w, 6);
                     }
 
                     // Header and Total row numeric columns right-aligned (matches body)
-                    if (data.section !== 'body' && data.column.index >= 2) {
+                    if (data.section !== 'body' && data.column.index >= 2 && data.column.index !== 3) {
                         data.cell.styles.halign = 'right';
                     }
 
@@ -963,6 +969,7 @@ const ItemsSoldReport: React.FC = () => {
                 { header: 'Item Name', width: 32 },
                 { header: 'Category', width: 24 },
                 { header: 'Qty Sold', width: 14 },
+                { header: 'Unit', width: 10 },
                 { header: 'Value Sold (₹)', width: 20 },
             ];
             const colCount = COLS.length;
@@ -1006,7 +1013,8 @@ const ItemsSoldReport: React.FC = () => {
                 aoa[r][1] = item.addOnText ? `${item.name || '-'}\n+ ${item.addOnText}` : (item.name || '-');
                 aoa[r][2] = item.itemGroup || '-';
                 aoa[r][3] = item.quantitySold;
-                aoa[r][4] = Math.round(item.valueSold);
+                aoa[r][4] = item.unit || 'pcs';
+                aoa[r][5] = Math.round(item.valueSold * 100) / 100;
             });
 
             // Footer row
@@ -1014,7 +1022,7 @@ const ItemsSoldReport: React.FC = () => {
             aoa[footerRow][0] = 'TOTAL';
             aoa[footerRow][1] = `${summary.uniqueItemCount} items`;
             aoa[footerRow][3] = summary.totalQuantitySold;
-            aoa[footerRow][4] = Math.round(summary.totalValueSold);
+            aoa[footerRow][5] = Math.round(summary.totalValueSold * 100) / 100;
 
             // ── BUILD WORKSHEET ──────────────────────────────────────────────────
             const worksheet = XLSX.utils.aoa_to_sheet(aoa);
@@ -1087,7 +1095,7 @@ const ItemsSoldReport: React.FC = () => {
             });
 
             // Numeric column indices: 3 = Qty, 4 = Value
-            const numericCols = new Set([3, 4]);
+            const numericCols = new Set([3, 5]); // Qty, Value (Unit text hai)
 
             // Data rows
             aggregatedItems.forEach((_item, idx) => {
@@ -1106,7 +1114,7 @@ const ItemsSoldReport: React.FC = () => {
                     ));
                     if (worksheet[addr] && isNumeric) {
                         worksheet[addr].t = 'n';
-                        worksheet[addr].z = ci === 4 ? '₹#,##0.00' : '#,##0';
+                        if (ci === 5) worksheet[addr].z = '₹#,##0.00'; // qty column: General format, decimals dikhte hain
                     }
                 }
             });
@@ -1125,9 +1133,9 @@ const ItemsSoldReport: React.FC = () => {
                         right: { style: 'thin', color: { rgb: 'CBD5E1' } },
                     },
                 ));
-                if ([3, 4].includes(ci) && worksheet[addr]) {
+                if ([3, 5].includes(ci) && worksheet[addr]) {
                     worksheet[addr].t = 'n';
-                    worksheet[addr].z = ci === 4 ? '₹#,##0.00' : '#,##0';
+                    if (ci === 5) worksheet[addr].z = '₹#,##0.00';
                 }
             }
 
@@ -1475,6 +1483,7 @@ const ItemsSoldReport: React.FC = () => {
                                         {renderSortHeader('Item', 'name')}
                                         {renderSortHeader('Group', 'itemGroup')}
                                         {renderSortHeader('Qty sold', 'quantitySold', 'right')}
+                                        <th className="px-4 py-3 text-left font-semibold uppercase tracking-wide">Unit</th>
                                         {renderSortHeader('Value sold', 'valueSold', 'right')}
                                         <th className="px-4 py-3 text-left font-semibold uppercase tracking-wide">Share of sales</th>
                                     </tr>
@@ -1482,7 +1491,7 @@ const ItemsSoldReport: React.FC = () => {
                                 <tbody>
                                     {aggregatedItems.length === 0 && (
                                         <tr>
-                                            <td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-500">
+                                            <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-500">
                                                 Nothing sold in this period. Pick another period, or bill items by picking them from your item list.
                                             </td>
                                         </tr>
@@ -1506,6 +1515,7 @@ const ItemsSoldReport: React.FC = () => {
                                                 <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700">
                                                     {item.quantitySold.toLocaleString('en-IN')}
                                                 </td>
+                                                <td className="whitespace-nowrap px-4 py-3 text-slate-600">{item.unit}</td>
                                                 <td className="whitespace-nowrap px-4 py-3 text-right font-semibold text-slate-900">
                                                     {inrRound(item.valueSold)}
                                                 </td>
@@ -1526,6 +1536,7 @@ const ItemsSoldReport: React.FC = () => {
                                         <tr>
                                             <td colSpan={3} className="px-4 py-3">Total · {plural(summary.uniqueItemCount, 'item')}</td>
                                             <td className="whitespace-nowrap px-4 py-3 text-right">{summary.totalQuantitySold.toLocaleString('en-IN')}</td>
+                                            <td />
                                             <td className="whitespace-nowrap px-4 py-3 text-right">{inrRound(summary.totalValueSold)}</td>
                                             <td />
                                         </tr>
@@ -1558,7 +1569,7 @@ const ItemsSoldReport: React.FC = () => {
                                 <div className="mt-0.5 flex items-center justify-between gap-3 text-xs text-slate-500">
                                     <span className="truncate">{item.itemGroup}</span>
                                     <span className="shrink-0">
-                                        {item.quantitySold.toLocaleString('en-IN')} sold · {Math.round(shareOf(item.valueSold))}%
+                                        {item.quantitySold.toLocaleString('en-IN')} {item.unit} sold · {Math.round(shareOf(item.valueSold))}%
                                     </span>
                                 </div>
                             </li>

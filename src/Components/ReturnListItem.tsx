@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { isLooseUnit, roundQty } from '../constants/models';
 
 const FloatingInput = ({
   value,
@@ -145,6 +146,13 @@ export const ReturnListItem: React.FC<ReturnListItemProps> = ({
   const hasBought = showBought && item.originalQuantity !== undefined;
   const hasMrp = showMrp && item.mrp !== undefined;
 
+  // Loose units (kg/ltr/mtr): aadha-unit step, chhoti qty bhi chalegi, par bill ki quantity se zyada nahi
+  const loose = isLooseUnit(item.unit);
+  const step = loose ? (['gm', 'ml'].includes(String(item.unit)) ? 50 : 0.5) : (item.unitMultiplier || 1);
+  const minQty = loose ? 0.001 : step;
+  const maxQty = Number(item.maxReturnQuantity ?? item.originalQuantity);
+  const capMax = loose && Number.isFinite(maxQty) && maxQty > 0;
+
   return (
     <div
       className={`flex flex-col gap-3 rounded-sm border p-3 transition-colors
@@ -208,13 +216,13 @@ export const ReturnListItem: React.FC<ReturnListItemProps> = ({
           <div className="inline-flex h-9 w-28 items-center rounded-sm border border-[#7a8aa3] bg-white">
             <button
               onClick={() => {
-                const step = item.unitMultiplier || 1;
-                const moq = step;
                 const currentQty = item.quantity || step;
-                const nextQty = currentQty - step;
-                onQuantityChange(item.id, Math.max(moq, nextQty));
+                onQuantityChange(
+                  item.id,
+                  loose ? roundQty(Math.max(minQty, currentQty - step)) : Math.max(step, currentQty - step),
+                );
               }}
-              disabled={item.quantity <= (item.unitMultiplier || 1) || !isSelected}
+              disabled={(loose ? roundQty(item.quantity - step) < minQty : item.quantity <= step) || !isSelected}
               className={`flex h-full w-8 flex-none items-center justify-center text-lg leading-none text-[#45556c] ${t.stepHover} disabled:cursor-not-allowed disabled:text-[#b4bfd4] disabled:hover:bg-transparent`}
               aria-label="Decrease quantity"
             >−</button>
@@ -227,9 +235,8 @@ export const ReturnListItem: React.FC<ReturnListItemProps> = ({
                   onQuantityChange(item.id, isNaN(num) ? 0 : num);
                 }}
                 onBlur={() => {
-                  const stepSize = item.unitMultiplier || 1;
                   if (!item.quantity || item.quantity <= 0) {
-                    onQuantityChange(item.id, stepSize);
+                    onQuantityChange(item.id, loose && capMax ? Math.min(1, maxQty) : step);
                   }
                 }}
                 locked={!isSelected}
@@ -238,10 +245,10 @@ export const ReturnListItem: React.FC<ReturnListItemProps> = ({
             </div>
             <button
               onClick={() => {
-                const step = item.unitMultiplier || 1;
-                onQuantityChange(item.id, (item.quantity || step) + step);
+                const next = (item.quantity || step) + step;
+                onQuantityChange(item.id, loose ? roundQty(capMax ? Math.min(maxQty, next) : next) : next);
               }}
-              disabled={!isSelected}
+              disabled={!isSelected || (capMax && item.quantity >= maxQty)}
               className={`flex h-full w-8 flex-none items-center justify-center text-lg leading-none text-[#45556c] ${t.stepHover} disabled:cursor-not-allowed disabled:text-[#b4bfd4] disabled:hover:bg-transparent`}
               aria-label="Increase quantity"
             >+</button>

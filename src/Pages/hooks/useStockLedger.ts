@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { collection, query, where, getDocs, Timestamp } from 'firebase/firestore';
 import { db } from '../../lib/Firebase';
 import { SHOP_ID } from './useStockTransfer';
+import { roundQty } from '../../constants/models';
 
 export interface LedgerAgg { in: number; out: number; }
 
@@ -25,8 +26,8 @@ export function useStockLedger(
 
     const bump = (map: Map<string, LedgerAgg>, itemId: string, inQty: number, outQty: number) => {
       const agg = map.get(itemId) || { in: 0, out: 0 };
-      agg.in += inQty;
-      agg.out += outQty;
+      agg.in = roundQty(agg.in + (Number(inQty) || 0));
+      agg.out = roundQty(agg.out + (Number(outQty) || 0));
       map.set(itemId, agg);
     };
 

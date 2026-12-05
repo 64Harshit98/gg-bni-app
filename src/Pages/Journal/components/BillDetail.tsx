@@ -29,7 +29,7 @@ const isRealSalesmanName = (name?: string | null) => {
   return !!n && !/^[A-Za-z0-9_-]{20,}$/.test(n);
 };
 
-const ITEM_GRID = 'grid grid-cols-[minmax(0,1fr)_32px_80px_88px] gap-x-3';
+const ITEM_GRID = 'grid grid-cols-[minmax(0,1fr)_64px_80px_88px] gap-x-3';
 const GUTTER = 'px-4 xl:px-5';
 // Rows are numbered on desktop; returned rows line up under the item names
 const NUMBER_INDENT = 'xl:pl-[22px]';
@@ -89,7 +89,6 @@ export const BillDetail: React.FC<BillDetailProps> = ({
   const isSale = invoice.type === 'Credit';
   const dueAmount = invoice.dueAmount || 0;
   const lineCount = invoice.items?.length || 0;
-  const pieces = (invoice.items || []).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
   const partyPhone = (invoice.partyNumber || '').replace(/\D/g, '');
   const paidVia = activeModes
     .map(([key]) => (key === 'upi' ? 'UPI' : key.charAt(0).toUpperCase() + key.slice(1)))
@@ -111,6 +110,7 @@ export const BillDetail: React.FC<BillDetailProps> = ({
     returnedAt: any,
     amount: number,
     qty: number,
+    unit?: string,
   ) => (
     <div key={key} className={`${ITEM_GRID} ${GUTTER} py-3 border-b border-[#dfe6fb] text-[#5b6b86]`}>
       <div className={`min-w-0 ${NUMBER_INDENT}`}>
@@ -128,7 +128,7 @@ export const BillDetail: React.FC<BillDetailProps> = ({
           )}
         </div>
       </div>
-      <p className="text-right tabular-nums line-through whitespace-nowrap">{qty}</p>
+      <p className="text-right tabular-nums line-through whitespace-nowrap">{qty}{unit ? ` ${unit}` : ''}</p>
       <p className="text-right tabular-nums line-through whitespace-nowrap" title={qty > 0 ? fmt(amount / qty) : ''}>{qty > 0 ? fmtCompact(amount / qty) : ''}</p>
       <p className="text-right tabular-nums font-medium line-through whitespace-nowrap" title={fmt(amount)}>{fmtCompact(amount)}</p>
     </div>
@@ -347,6 +347,7 @@ export const BillDetail: React.FC<BillDetailProps> = ({
             matchedHistory?.returnedAt,
             Number(item.finalPrice),
             item.quantity,
+            item.unit,
           );
         })
       // Fallback for OLD transactions missing returnedItemsSnapshot
@@ -364,6 +365,7 @@ export const BillDetail: React.FC<BillDetailProps> = ({
             ri.returnedAt,
             Number(ri.amount),
             ri.quantity,
+            ri.unit,
           )
         )),
   ];
@@ -384,7 +386,6 @@ export const BillDetail: React.FC<BillDetailProps> = ({
       <div>
         <ItemsHeader
           lineCount={lineCount}
-          pieces={pieces}
           query={itemQuery}
           onQueryChange={setItemQuery}
           gridClassName={ITEM_GRID}
@@ -456,7 +457,10 @@ export const BillDetail: React.FC<BillDetailProps> = ({
                       <p className="text-xs text-[#5b6b86]">{priceLabel}</p>
                     </div>
                   </div>
-                  <p className="text-right tabular-nums whitespace-nowrap">{remainingQty}</p>
+                  <p className="text-right tabular-nums whitespace-nowrap">
+                    {remainingQty}
+                    {(item as any).unit ? ` ${(item as any).unit}` : ''}
+                  </p>
                   <p className="text-right tabular-nums whitespace-nowrap" title={fmt(netUnitPrice)}>{fmtCompact(netUnitPrice)}</p>
                   <p className="text-right tabular-nums font-medium whitespace-nowrap" title={fmt(netUnitPrice * remainingQty)}>{fmtCompact(netUnitPrice * remainingQty)}</p>
                 </div>
@@ -472,6 +476,7 @@ export const BillDetail: React.FC<BillDetailProps> = ({
                   entry.returnedAt,
                   entry.amount !== undefined ? entry.amount : netUnitPrice * entry.qty,
                   entry.qty,
+                  (item as any).unit,
                 )
               ))}
             </React.Fragment>

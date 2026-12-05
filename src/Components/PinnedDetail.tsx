@@ -87,7 +87,7 @@ const GLYPH = { className: 'h-4 w-4 shrink-0', viewBox: '0 0 24 24', fill: 'none
 
 interface ItemsHeaderProps {
   lineCount: number;
-  pieces: number;
+  pieces?: number; // optional: sirf wahi pages dikhate hain jahan sab items ek hi unit me hain
   query: string;
   onQueryChange: (value: string) => void;
   // The grid the item rows use, so the column titles line up with them
@@ -142,7 +142,9 @@ export const ItemsHeader: React.FC<ItemsHeaderProps> = ({
         ) : (
           <>
             <b className="whitespace-nowrap text-sm font-semibold text-[#0f172b]">Items · {lineCount}</b>
-            <span className="hidden whitespace-nowrap text-xs font-normal sm:inline">{Number(pieces.toFixed(2))} pcs</span>
+            {pieces !== undefined && (
+              <span className="hidden whitespace-nowrap text-xs font-normal sm:inline">{Number(pieces.toFixed(2))} pcs</span>
+            )}
             {lineCount >= FIND_ITEM_MIN_LINES && (
               <button
                 type="button"

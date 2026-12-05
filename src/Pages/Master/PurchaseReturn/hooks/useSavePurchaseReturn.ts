@@ -19,7 +19,7 @@ import type { PaymentCompletionData } from '../../../../Components/PaymentDrawer
 import { calculatePurchaseReturnTotals, buildNewPurchaseItemRecord } from '../purchaseReturn.calculations';
 import { isBillUnpaid, splitReturnBalance } from '../../../../shared/calculations/returnBalance';
 import type { PurchaseData, TransactionItem, ReturnCartItem } from '../purchaseReturn.types';
-import type { Item } from '../../../../constants/models';
+import { roundQty, type Item } from '../../../../constants/models';
 
 interface UseSavePurchaseReturnParams {
     currentUser: any;
@@ -145,17 +145,17 @@ export const useSavePurchaseReturn = ({
             for (const returnItem of itemsToReturn) {
                 const originalItem = originalItemsMap.get(returnItem.originalItemId);
                 if (originalItem) {
-                    originalItem.quantity -= returnItem.quantity;
+                                        originalItem.quantity = roundQty(originalItem.quantity - returnItem.quantity);
                     if (originalItem.quantity <= 0) originalItemsMap.delete(returnItem.originalItemId);
                 }
                 const itemDocRef = await getItemDocRef(returnItem.barcode, returnItem.originalItemId);
-                batch.update(itemDocRef, { stock: firebaseIncrement(-returnItem.quantity), updatedAt: serverTimestamp() });
+                                batch.update(itemDocRef, { stock: firebaseIncrement(-roundQty(returnItem.quantity)), updatedAt: serverTimestamp() });
             }
 
             for (const newItem of newItemsReceived) {
                 const originalItem = originalItemsMap.get(newItem.originalItemId);
                 if (originalItem) {
-                    originalItem.quantity += newItem.quantity;
+                                        originalItem.quantity = roundQty(originalItem.quantity + newItem.quantity);
                 } else {
                     originalItemsMap.set(
                         newItem.originalItemId,
@@ -163,7 +163,7 @@ export const useSavePurchaseReturn = ({
                     );
                 }
                 const itemDocRef = await getItemDocRef(newItem.barcode, newItem.originalItemId);
-                batch.update(itemDocRef, { stock: firebaseIncrement(newItem.quantity), updatedAt: serverTimestamp() });
+                                batch.update(itemDocRef, { stock: firebaseIncrement(roundQty(newItem.quantity)), updatedAt: serverTimestamp() });
             }
 
             const newItemsList = Array.from(originalItemsMap.values()).map(item =>

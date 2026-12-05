@@ -219,6 +219,7 @@ const PurchasePage: React.FC = () => {
     handleDiscount2Change,
     handlePriceBlur,
     handleQuantityChange,
+    handleQtyUnitChange,
     handleDeleteItem,
     handleClearCart,
     handleConfirmClearCart,
@@ -264,7 +265,7 @@ const PurchasePage: React.FC = () => {
     openGridQuickAdd();
   };
   const quickSheetLine: PurchaseItem | null | undefined = quickSheet?.mode === 'edit' ? items.find(i => i.id === quickSheet.lineId) : null;
-    const handleQuickSheetSubmit = (d: QuickItemDetails) => {
+  const handleQuickSheetSubmit = (d: QuickItemDetails) => {
     if (quickSheet?.mode === 'edit') {
       applyNewItemDetails(quickSheet.lineId, d);
       setModal({ message: `"${d.name}" details saved. It will be added to inventory when you record this purchase.`, type: State.SUCCESS });
@@ -642,7 +643,7 @@ const PurchasePage: React.FC = () => {
           : 0;
       }
 
-            return {
+      return {
         ...ci,
         isNewItem: false,
         scanSuggestionId: undefined,
@@ -1044,7 +1045,7 @@ const PurchasePage: React.FC = () => {
   );
 
   // Desktop (xl+) summary panel — card view also lists the cart lines (like Sales), list view already shows them on the left
-    const renderSummaryPanel = (showLines = false) => (
+  const renderSummaryPanel = (showLines = false) => (
     <aside className="hidden xl:flex xl:w-[360px] flex-shrink-0 flex-col h-full bg-[#ffffff] border-l border-[#dfe6fb] z-10 overflow-hidden">
       {/* Scrollable area: supplier + summary + cart lines + totals breakdown */}
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-4 p-5">
@@ -1959,7 +1960,7 @@ const PurchasePage: React.FC = () => {
   );
 
   // Card view: bill-scanned lines that aren't in inventory yet — pinned on top so they're easy to finish
-    const pendingBillLines = items.filter(i => i.isNewItem || i.name.includes('(Not in DB)'));
+  const pendingBillLines = items.filter(i => i.isNewItem || i.name.includes('(Not in DB)'));
   const renderPendingNewTiles = () => {
     if (isTutorialActive || pendingBillLines.length === 0) return null;
     return (
@@ -2438,6 +2439,7 @@ const PurchasePage: React.FC = () => {
                   onCustomPriceChange={handlePriceChange}
                   onCustomPriceBlur={handlePriceBlur}
                   onQuantityChange={(id, qty) => handleQuantityChange(id, qty)}
+                  onQtyUnitChange={handleQtyUnitChange}
                   onNewItemFieldChange={handleNewItemFieldChange}
                   newItemExtraPrice={{ key: 'salesPrice', label: 'Sale' }}
                   focusLineId={focusLineId}

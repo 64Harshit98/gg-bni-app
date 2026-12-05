@@ -9,8 +9,7 @@ import {
   PAY_MODE_ORDER,
   formatCurrency,
   formatFullDate,
-  formatPhone,
-  getSaleItemCount,
+   formatPhone,
   getSalePayModes,
   isWalkIn,
   type SaleRecord,
@@ -38,14 +37,15 @@ const SaleBillPanel = ({ sale, companyId, onClose, extra, onViewBill }: Props) =
   const walkIn = isWalkIn(sale);
   const phone = (sale.partyNumber || '').replace(/\D/g, '').slice(-10);
   const time = new Date(sale.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
-  const count = getSaleItemCount(sale);
+    // Distinct item lines (3 items = 3), quantity ka sum nahi
+  const count = (sale.items || []).length;
 
   return (
     <DetailPanel
       open
       onClose={onClose}
       title={sale.invoiceNumber}
-            badge={
+      badge={
         due > 0 || isImportedRecord(sale) ? (
           <>
             {due > 0 && (
@@ -109,6 +109,7 @@ const SaleBillPanel = ({ sale, companyId, onClose, extra, onViewBill }: Props) =
             return {
               name: item.name,
               quantity: qty,
+              unit: item.unit,
               unitPrice: sp || Number(item.mrp) || 0, // MRP sirf last fallback
             };
           })}

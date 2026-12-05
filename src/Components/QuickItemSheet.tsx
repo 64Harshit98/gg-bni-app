@@ -16,7 +16,7 @@ interface QuickItemSheetProps {
   /** "Purchase price" (Sales) / "Sale price" (Purchase) */
   extraLabel: string;
   /** True when an item with this name already exists in the catalogue. */
-    isNameTaken?: (name: string) => boolean;
+  isNameTaken?: (name: string) => boolean;
   /** Small line under the title, e.g. the scanned barcode */
   note?: string;
   onSubmit: (details: QuickItemDetails) => void;
@@ -45,7 +45,7 @@ export const QuickItemSheet = ({
   const [mrp, setMrp] = useState('');
   const [tax, setTax] = useState('');
   const [extra, setExtra] = useState('');
-  const [qty, setQty] = useState(1);
+  const [qtyText, setQtyText] = useState('1'); // typed text, can be empty while editing
   const priceRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -56,7 +56,8 @@ export const QuickItemSheet = ({
     setMrp(numOrEmpty(initial.mrp));
     setTax(initial.tax !== undefined ? String(Number(initial.tax) || 0) : '0');
     setExtra(numOrEmpty(initial.extraPrice));
-    setQty(Math.max(1, Number(initial.quantity) || 1));
+    const initialQty = Math.max(1, Number(initial.quantity) || 1);
+    setQtyText(String(initialQty));
     const t = setTimeout(() => priceRef.current?.focus(), 80);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -87,7 +88,7 @@ export const QuickItemSheet = ({
       mrp: mrpNum,
       tax: parseFloat(tax) || 0,
       extraPrice: parseFloat(extra) || 0,
-      quantity: Math.max(1, qty),
+      quantity: Math.max(1, parseInt(qtyText, 10) || 1),
     });
   };
 
@@ -125,7 +126,7 @@ export const QuickItemSheet = ({
         <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-2">
           <div className="min-w-0">
             <h2 className="m-0 text-base font-semibold text-[#0f172b]">{mode === 'create' ? 'New item' : 'New item details'}</h2>
-                        <p className="m-0 text-xs text-[#45556c]">Saved to your items when this bill is saved</p>
+            <p className="m-0 text-xs text-[#45556c]">Saved to your items when this bill is saved</p>
             {note && <p className="m-0 mt-0.5 text-xs font-medium text-[#155dfc]">{note}</p>}
           </div>
           <button type="button" onClick={onClose} aria-label="Close"
@@ -177,16 +178,30 @@ export const QuickItemSheet = ({
           <div className="flex items-center justify-between gap-3">
             <span className={LABEL + ' !mb-0'}>Quantity</span>
             <div className="inline-flex items-center border border-[#7a8aa3] rounded-sm h-11">
-              <button type="button" onClick={() => setQty(q => Math.max(1, q - 1))} aria-label="Less"
-                className="w-11 h-full text-lg text-[#45556c] hover:bg-[#f5f7ff] disabled:text-[#c3cbe0]" disabled={qty <= 1}>−</button>
+              <button type="button" onClick={() => {
+                const next = Math.max(1, (parseInt(qtyText, 10) || 1) - 1);
+                setQtyText(String(next));
+              }} aria-label="Less"
+                className="w-11 h-full text-lg text-[#45556c] hover:bg-[#f5f7ff] disabled:text-[#c3cbe0]" disabled={(parseInt(qtyText, 10) || 1) <= 1}>−</button>
               <input
-                value={String(qty)}
-                onChange={(e) => { const n = parseInt(e.target.value, 10); setQty(Number.isFinite(n) ? Math.max(1, n) : 1); }}
+                value={qtyText}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, ''); // sirf digits, empty allowed
+                  setQtyText(digits);
+                }}
+                onBlur={() => {
+                  // field chhodte time empty/0 ho to 1 par wapas
+                  const n = Math.max(1, parseInt(qtyText, 10) || 1);
+                  setQtyText(String(n));
+                }}
                 inputMode="numeric"
                 aria-label="Quantity"
                 className="w-14 h-full text-center text-[15px] font-semibold tabular-nums outline-none border-x border-[#7a8aa3]"
               />
-              <button type="button" onClick={() => setQty(q => q + 1)} aria-label="More"
+              <button type="button" onClick={() => {
+                const next = (parseInt(qtyText, 10) || 0) + 1;
+                setQtyText(String(next));
+              }} aria-label="More"
                 className="w-11 h-full text-lg text-[#45556c] hover:bg-[#f5f7ff]">+</button>
             </div>
           </div>

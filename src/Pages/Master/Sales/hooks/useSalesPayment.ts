@@ -10,7 +10,7 @@ import {
 import { db } from '../../../../lib/Firebase';
 import { clearSalesReportCache } from '../../../Reports/SalesReportComponents/salesReportCache';
 import type { Item } from '../../../../constants/models';
-import { addOnStockOf } from '../../../../constants/models';
+import { addOnStockOf, roundQty } from '../../../../constants/models';
 import type { User } from '../../../../Role/permission';
 import { State } from '../../../../enums';
 import { ROUTES } from '../../../../constants/routes.constants';
@@ -151,8 +151,12 @@ export const useSalesPayment = ({
 
     /** The checks that run before any payment (drawer or quick Print). Shows the error and returns false. */
         const validateBeforePayment = (source: 'pay' | 'print' = 'pay'): boolean => {
-        if (items.length === 0) {
+                if (items.length === 0) {
             setModal({ message: 'Please add at least one item.', type: State.INFO });
+            return false;
+        }
+        if (items.some(i => !i.isCustomAmount && !(Number(i.quantity) > 0))) {
+            setModal({ message: 'Quantity must be greater than 0.', type: State.ERROR });
             return false;
         }
         if (salesSettings?.enableSalesmanSelection && !selectedWorker) {
@@ -271,8 +275,8 @@ export const useSalesPayment = ({
                 // Add back the original committed quantity — those units are already deducted
                 const alreadyCommitted = originalQuantities.get(pid) || 0;
                 const effectiveAvailable = currentStock + alreadyCommitted;
-                if (effectiveAvailable < needed) {
-                    invalidItems.push(`${avail?.name} (Avail:${effectiveAvailable}, Need:${needed})`);
+                                if (roundQty(effectiveAvailable) < roundQty(needed)) {
+                    invalidItems.push(`${avail?.name} (Avail:${roundQty(effectiveAvailable)}, Need:${roundQty(needed)})`);
                 }
             });
             if (invalidItems.length > 0) { setModal({ message: `Insufficient stock: ${invalidItems.join(', ')}`, type: State.ERROR }); return false; }
@@ -419,8 +423,9 @@ export const useSalesPayment = ({
                 const lines = src.addOns?.length
                     ? src.addOns.map((a: any) => ({ name: a.name, price: Number(a.price) || 0 }))
                     : src.addOnLines;
-                return {
+                                return {
                     ...fi,
+                    ...(src.unitConversion ? { unitConversion: src.unitConversion, ...(src.qtyUnit ? { qtyUnit: src.qtyUnit } : {}) } : {}),
                     ...(linked.length > 0 && !(fi as any).addOnStock ? { addOnStock: linked } : {}),
                     ...(lines?.length && !(fi as any).addOnLines ? { addOnLines: lines } : {}),
                 };
@@ -680,7 +685,7 @@ export const useSalesPayment = ({
                     allProductIds.forEach(pid => {
                         const oldTotal = oldQuantities.get(pid) || 0;
                         const newTotal = newQuantities.get(pid) || 0;
-                        const difference = newTotal - oldTotal;
+                                                const difference = roundQty(newTotal - oldTotal);
 
                         if (difference !== 0) {
                             const itemRef = doc(db, "companies", resolvedCompanyId, "items", pid);
@@ -701,7 +706,7 @@ export const useSalesPayment = ({
                         .reduce((sum, i) => sum + (i.quantity || 1), 0);
                     const delta = newQty - oldQty;
                     if (delta === 0) return item;
-                    return { ...item, stock: Math.max(0, (item.stock || 0) - delta) };
+                                        return { ...item, stock: roundQty(Math.max(0, (item.stock || 0) - delta)) };
                 }));
                 addCreatedItemsLocally();
                 clearSalesReportCache(currentUser?.companyId);
@@ -740,9 +745,9 @@ export const useSalesPayment = ({
                                 deductions.set(a.itemId, (deductions.get(a.itemId) || 0) + a.qty * (i.quantity || 1)));
                         }
                     });
-                    deductions.forEach((qty, pid) => {
+                                       deductions.forEach((qty, pid) => {
                         const itemRef = doc(db, "companies", resolvedCompanyId, "items", pid);
-                        transaction.update(itemRef, { stock: firebaseIncrement(-qty), updatedAt: serverTimestamp() });
+                        transaction.update(itemRef, { stock: firebaseIncrement(-roundQty(qty)), updatedAt: serverTimestamp() });
                     });
 
                     if (settingsDocId) {
@@ -787,7 +792,7 @@ export const useSalesPayment = ({
                             .filter(i => (i.productId || i.id) === item.id && !i.isCustomAmount)
                             .reduce((sum, i) => sum + (i.quantity || 1), 0);
                         if (stockDelta === 0) return item;
-                        return { ...item, stock: Math.max(0, (item.stock || 0) - stockDelta) };
+                                               return { ...item, stock: roundQty(Math.max(0, (item.stock || 0) - stockDelta)) };
                     }));
                     addCreatedItemsLocally();
 

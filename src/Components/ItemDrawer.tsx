@@ -26,6 +26,8 @@ import { useAddOnTemplates } from '../lib/addOnTemplates';
 import { findBarcodeConflict } from '../lib/barcodeConflicts';
 import { ItemStockLocations } from './ItemStockLocation';
 import SearchableSelect from './SearchableSelect';
+import { UnitConversionModal } from './UnitConversionModal';
+import { validateUnitConversion, alternateUnitsFor, LOOSE_UNITS, isLooseUnit, roundQty,describeConversion, type UnitConversion } from '../constants/models';
 
 interface ItemEditDrawerProps {
     item: Item | null;
@@ -308,6 +310,12 @@ const UNIT_OPTIONS = [
     { value: 'doz', label: 'Dozen (12)' },
     { value: 'qt', label: 'Quintal (100)' },
     { value: 'ton', label: 'Ton (1000)' },
+    { value: 'kg', label: 'Kilograms (1 kg)' },
+    { value: 'gm', label: 'Grams (1 gm)' },
+    { value: 'ltr', label: 'Litres (1 ltr)' },
+    { value: 'ml', label: 'Millilitres (1 ml)' },
+    { value: 'mtr', label: 'Metres (1 mtr)' },
+    { value: 'cm', label: 'Centimetres (1 cm)' },
 ];
 
 export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, onClose, onSaveSuccess, itemGroupRoute = '/item-group', variant = 'drawer', onDraftChange, closeOnSave = true, theme }) => {
@@ -377,6 +385,9 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
     const [additionalImagePreviews, setAdditionalImagePreviews] = useState<string[]>([]);
     const [existingAdditionalUrls, setExistingAdditionalUrls] = useState<string[]>([]);
     const [unitChangeWarning, setUnitChangeWarning] = useState(false);
+    const [unitConv, setUnitConv] = useState<UnitConversion | null>(null);
+    const [unitConvDirty, setUnitConvDirty] = useState(false); // write the field only if user changed it
+    const [showUnitConv, setShowUnitConv] = useState(false);
     // Discounts are always stored as %, these only drive what the input shows
     const [saleDiscMode, setSaleDiscMode] = useState<DiscountMode>('percent');
     const [purDiscMode, setPurDiscMode] = useState<DiscountMode>('percent');
@@ -484,6 +495,9 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                     setPurDiscMode('percent');
                     setSaleDiscAmt('');
                     setPurDiscAmt('');
+                    setUnitConv(liveData.unitConversion ?? null);
+                    setUnitConvDirty(false);
+                    setShowUnitConv(false);
                     setPriceTiers(((liveData as any).priceTiers || []).map(toPriceTierForm));   // 👈 NEW
                     setQuantitySlabs(liveData.quantitySlabs || []);
                     setCustomFields(((liveData as any).customFields || []).map((f: CustomField) => ({ ...f, id: f.id || crypto.randomUUID() })));
@@ -582,6 +596,9 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                 setImagePreview(null);
                 setUploadProgress(null);
                 setUnitChangeWarning(false);
+                setUnitConv(null);
+                setUnitConvDirty(false);
+                setShowUnitConv(false);
                 setSelectedCategories([]);
                 setShowCategoryDropdown(false);
                 setVariantIds([]);
@@ -866,6 +883,12 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
             return;
         }
 
+        const unitConvError = unitConv ? validateUnitConversion(String(formData.unit || ''), unitConv) : null;
+        if (unitConvError) {
+            setModal({ message: unitConvError, type: State.ERROR });
+            return;
+        }
+
         if ((itemSettings as any)?.requireRestockQuantity &&
             (formData.restockQuantity === undefined || String(formData.restockQuantity).trim() === '')) {
             openCard('stock');
@@ -1036,7 +1059,9 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                 salesPrice: Number(formData.salesPrice || 0),
                 purchasePrice: Number(formData.purchasePrice || 0),
                 purchasediscount: finalPurchaseDiscount,
-                stock: Number(formData.stock ?? (formData as any).Stock ?? 0),
+                stock: isLooseUnit(formData.unit)
+                    ? roundQty(Number(formData.stock ?? (formData as any).Stock ?? 0))
+                    : Number(formData.stock ?? (formData as any).Stock ?? 0),
                 tax: Number(formData.tax || 0),
                 taxRate: Number(formData.tax || 0),
                 hsnSac: String(formData.hsnSac || ''),
@@ -1051,6 +1076,8 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                 unit: String(formData.unit || ''),
                 unitMultiplier: currentMultiplier,
                 packetSize: formData.unit === 'pkt' ? parseInt(String(formData.packetSize), 10) : null,
+                // Only touched when the user changed it; untouched items never get this field
+                ...(unitConvDirty ? { unitConversion: unitConv } : {}),
                 moq: Number(formData.moq || 1),
                 restockQuantity: Number(formData.restockQuantity || 0),
                 variants: variantIds,
@@ -1159,6 +1186,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
         if (formData.unit === 'qt') return '100 pcs';
         if (formData.unit === 'ton') return '1000 pcs';
         if (formData.unit === 'pkt') return `${formData.packetSize || 1} pcs`;
+        if (formData.unit && LOOSE_UNITS.includes(formData.unit)) return `1 ${formData.unit}`;
         return '1 pcs';
     };
 
@@ -1256,6 +1284,16 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                             </div>
                         </div>
                     </div>
+                )}
+
+                {showUnitConv && (
+                    <UnitConversionModal
+                        baseUnit={String(formData.unit || '')}
+                        value={unitConv}
+                        theme={isCatalogue ? 'orange' : 'blue'}
+                        onSave={(c) => { setUnitConv(c); setUnitConvDirty(true); setShowUnitConv(false); }}
+                        onClose={() => setShowUnitConv(false)}
+                    />
                 )}
 
                 {/* grab handle (phone bottom sheet) */}
@@ -1664,6 +1702,10 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                         options={UNIT_OPTIONS.filter(u => u.value !== '')}
                                                         value={formData.unit || ''}
                                                         onChange={(v) => {
+                                                            if (v !== formData.unit && unitConv) {
+                                                                setUnitConv(null); // rate was for the old base unit
+                                                                setUnitConvDirty(true);
+                                                            }
                                                             setFormData(prev => ({
                                                                 ...prev,
                                                                 unit: v,
@@ -1689,6 +1731,16 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                         />
                                                     )}
                                                 </div>
+                                                {formData.unit && (alternateUnitsFor(String(formData.unit)).length > 0 || unitConv) && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setShowUnitConv(true)}
+                                                        disabled={isSaving}
+                                                        className="mt-1 w-fit text-xs font-semibold text-(--dr-primary) hover:underline disabled:opacity-45"
+                                                    >
+                                                        {unitConv ? `${describeConversion(String(formData.unit), unitConv)} · Edit` : '+ Add alternate unit'}
+                                                    </button>
+                                                )}
                                             </FieldWrap>
 
                                             {unitChangeWarning && (
@@ -1897,7 +1949,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                         type="number"
                                                         id="edit-stock"
                                                         name="stock"
-                                                        step="1"
+                                                        step={isLooseUnit(formData.unit) ? 'any' : '1'}
                                                         value={formData.stock ?? ''}
                                                         onChange={handleChange}
                                                         onWheel={(e) => (e.target as HTMLInputElement).blur()}

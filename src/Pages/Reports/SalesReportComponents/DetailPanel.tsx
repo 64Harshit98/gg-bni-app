@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { fmtQty } from '../../../constants/models';
 
 // One record's details, opened from a report row. Desktop: a panel on the right
 // beside the list. Mobile: a bottom sheet. Rows never expand inline.
@@ -74,6 +75,8 @@ export const DetailRows = ({ rows }: { rows: { label: string; value: ReactNode; 
 export interface DetailItem {
   name: string;
   quantity: number;
+  /** Optional base unit, e.g. "kg". Shown after the quantity. */
+  unit?: string;
   /** Price per unit shown as "2 × ₹40". */
   unitPrice: number;
   /** Line amount; defaults to quantity × unitPrice. */
@@ -93,7 +96,8 @@ export const DetailItems = ({ items, emptyText = 'No item details on this bill.'
           <div className="min-w-0">
             <p className="truncate font-medium text-slate-800">{item.name || 'Item'}</p>
             <p className="text-xs text-slate-500">
-              {item.quantity} × {money(item.unitPrice)}
+              {fmtQty(item.quantity)}
+              {item.unit && !['pcs', 'pc'].includes(item.unit) ? ` ${item.unit}` : ''} × {money(item.unitPrice)}
               {item.note ? ` · ${item.note}` : ''}
             </p>
           </div>

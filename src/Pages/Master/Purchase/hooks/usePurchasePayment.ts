@@ -11,6 +11,7 @@ import { db } from '../../../../lib/Firebase';
 import { clearPurchaseReportCache } from '../../../Reports/PurchaseReportComponents/purchaseReportCache';
 import { clearStockTransferCache } from '../../../Reports/stockTransferCache';
 import type { Item } from '../../../../constants/models';
+import { roundQty } from '../../../../constants/models';
 import { State } from '../../../../enums';
 import { ROUTES } from '../../../../constants/routes.constants';
 import { getFinancialYear, peekNextPurchaseNumber } from '../../../../UseComponents/InvoiceCounter';
@@ -178,6 +179,10 @@ export const usePurchasePayment = ({
     const handleProceedToPayment = () => {
         if (items.length === 0) {
             setModal({ message: 'Please add items to purchase.', type: State.ERROR });
+            return;
+        }
+        if (items.some(i => !(Number(i.quantity) > 0))) {
+            setModal({ message: 'Quantity must be greater than 0.', type: State.ERROR });
             return;
         }
         if (purchaseSettings?.inputMRP) {
@@ -435,7 +440,7 @@ export const usePurchasePayment = ({
                 const perProductUpdates = new Map<string, { shopQty: number; godownQty: Map<string, number> }>();
                 cartLines.forEach(cartItem => {
                     const pid = cartItem.productId || cartItem.id;
-                    const baseQty = (cartItem.quantity || 1) * (cartItem.tierQuantity || 1);
+                    const baseQty = roundQty((cartItem.quantity || 1) * (cartItem.tierQuantity || 1));
                     const splits = godownAssignments[cartItem.id];
                     const rows: GodownSplit[] = (splits && splits.length > 0)
                         ? splits
@@ -461,10 +466,10 @@ export const usePurchasePayment = ({
                     const updatePayload: Record<string, any> = { updatedAt: serverTimestamp() };
 
                     if (upd.shopQty > 0) {
-                        updatePayload.stock = firebaseIncrement(upd.shopQty);
+                        updatePayload.stock = firebaseIncrement(roundQty(upd.shopQty));
                     }
                     upd.godownQty.forEach((qty, godownId) => {
-                        updatePayload[`godownStock.${godownId}`] = firebaseIncrement(qty);
+                        updatePayload[`godownStock.${godownId}`] = firebaseIncrement(roundQty(qty));
                     });
                     transaction.update(itemRef, updatePayload);
 
@@ -520,7 +525,7 @@ export const usePurchasePayment = ({
                         return sum + shopQty;
                     }, 0);
                 if (shopDelta === 0) return item;
-                return { ...item, stock: (item.stock || 0) + shopDelta };
+                return { ...item, stock: roundQty((item.stock || 0) + shopDelta) };
             }));
             if (createdItems.length > 0) {
                 // New items are in the catalogue now - next bill finds them straight away
@@ -663,7 +668,7 @@ export const usePurchasePayment = ({
                 allItemIds.forEach(id => {
                     const oldQty = originalItemsMap.get(id) || 0;
                     const newQty = currentItemsMap.get(id) || 0;
-                    const difference = newQty - oldQty;
+                    const difference = roundQty(newQty - oldQty);
 
                     if (difference !== 0) {
                         const itemRef = doc(db, 'companies', companyId, 'items', id);
@@ -723,9 +728,9 @@ export const usePurchasePayment = ({
                 const newQty = editDbLines
                     .filter(i => i.id === item.id)
                     .reduce((sum, i) => sum + (i.quantity || 1), 0);
-                const delta = newQty - oldQty;
+                const delta = roundQty(newQty - oldQty);
                 if (delta === 0) return item;
-                return { ...item, stock: (item.stock || 0) + delta };
+                return { ...item, stock: roundQty((item.stock || 0) + delta) };
             }));
             if (editCreatedItems.length > 0) {
                 const fresh = editCreatedItems.map(it => ({

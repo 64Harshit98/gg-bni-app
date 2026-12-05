@@ -31,7 +31,8 @@ import BackButton from '../../Components/BackButton';
 import useTutorial from '../../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../../Catalogue/hooks/useCompleteTutorial';
 import { TutorialStep } from '../../Components/TutorialStep';
-
+import { UnitConversionModal } from '../../Components/UnitConversionModal';
+import { validateUnitConversion, alternateUnitsFor, LOOSE_UNITS, parseQty, isLooseUnit,describeConversion, type UnitConversion } from '../../constants/models';
 interface ItemAddProps {
   theme?: 'blue' | 'orange';
   routes?: {
@@ -133,6 +134,12 @@ const UNIT_OPTIONS = [
   { value: 'doz', label: 'Dozen (12 pcs)' },
   { value: 'qt', label: 'Quintal(100 pcs)' },
   { value: 'ton', label: 'Ton(1000 pcs)' },
+  { value: 'kg', label: 'Kilograms (1 kg)' },
+  { value: 'gm', label: 'Grams (1 gm)' },
+  { value: 'ltr', label: 'Litres (1 ltr)' },
+  { value: 'ml', label: 'Millilitres (1 ml)' },
+  { value: 'mtr', label: 'Metres (1 mtr)' },
+  { value: 'cm', label: 'Centimetres (1 cm)' },
 ];
 
 const AI_ICONS = {
@@ -514,6 +521,8 @@ const ItemAdd: React.FC<ItemAddProps> = ({
   const [hsnCode, setHsnCode] = useState<string>('');
   const [itemUnit, setItemUnit] = useState<string>('pcs');
   const [packetSize, setPacketSize] = useState<string>('');
+  const [unitConv, setUnitConv] = useState<UnitConversion | null>(null);
+  const [showUnitConv, setShowUnitConv] = useState(false);
   const { items: catalogueItems, itemGroups: catalogueItemGroups, itemGroupsLoading: catalogueGroupsLoading } = useCatalogueData();
   const [itemGroups, setItemGroups] = useState<ItemGroup[]>(catalogueItemGroups);
   const [allItems, setAllItems] = useState<any[]>(catalogueItems);
@@ -752,9 +761,9 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     if (itemUnit === 'qt') return '100 pcs';
     if (itemUnit === 'ton') return '1000 pcs';
     if (itemUnit === 'pkt') return `${packetSize || 1} pcs`;
+    if (LOOSE_UNITS.includes(itemUnit)) return `1 ${itemUnit}`;
     return '1 pcs';
   };
-
 
   useEffect(() => {
     setPageIsLoading(authLoading || loadingItemSettings || !dbOperations);
@@ -875,6 +884,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     if (!keep) {
       setItemUnit('pcs');
       setPacketSize('');
+      setUnitConv(null);
     }
     setImageUrl('');
     setImageFile(null);
@@ -1241,6 +1251,10 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     if (itemUnit === 'pkt' && (!packetSize.trim() || parseInt(packetSize, 10) <= 0)) {
       setModal({ message: 'Please enter a valid quantity for the Packet.', type: State.ERROR }); return;
     }
+    const unitConvError = unitConv ? validateUnitConversion(itemUnit, unitConv) : null;
+    if (unitConvError) {
+      setModal({ message: unitConvError, type: State.ERROR }); return;
+    }
 
     // Discount can be typed as % or as ₹ — always saved as a percentage
     const salePct = discountToPercent(parseFloat(itemDiscount) || 0, itemDiscountMode, saleValue || mrpValue);
@@ -1356,14 +1370,15 @@ const ItemAdd: React.FC<ItemAddProps> = ({
         description: itemDescription.trim(),
         itemGroupId: selectedCategories[0] || '',
         itemGroupIds: selectedCategories,
-        stock: parseInt(itemAmount, 10) || 0,
-        amount: parseInt(itemAmount, 10) || 0,
+        stock: parseQty(itemAmount, itemUnit),
+        amount: parseQty(itemAmount, itemUnit),
         barcode: finalBarcode,
-        restockQuantity: parseInt(restockQuantity, 10) || 0,
-        moq: parseInt(moq, 10) || 1,
+        restockQuantity: parseQty(restockQuantity, itemUnit),
+        moq: parseQty(moq, itemUnit) || 1,
         unit: itemUnit.trim(),
         unitMultiplier: currentMultiplier,
         packetSize: itemUnit === 'pkt' ? parseInt(packetSize, 10) : null,
+        ...(unitConv ? { unitConversion: unitConv } : {}),
         imageUrl: finalUploadedImageUrl,
         imageUrls: [finalUploadedImageUrl, ...additionalUploadedUrls].filter((u): u is string => Boolean(u)),
         isDeleted: false,
@@ -2201,6 +2216,16 @@ const ItemAdd: React.FC<ItemAddProps> = ({
       <BarcodeScanner isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} onScanSuccess={handleBarcodeScanned} />
       {modal && <Modal message={modal.message} onClose={() => setModal(null)} type={modal.type} theme={theme === 'orange' ? 'catalogue' : 'pos'} />}
 
+      {showUnitConv && (
+        <UnitConversionModal
+          baseUnit={itemUnit}
+          value={unitConv}
+          theme={theme}
+          onSave={(c) => { setUnitConv(c); setShowUnitConv(false); }}
+          onClose={() => setShowUnitConv(false)}
+        />
+      )}
+
       {/* hidden Excel input — single instance, used by the mobile card and the desktop panel */}
       {!isModal && (
         <input type="file" ref={fileInputRef} onChange={handleFileSelected} className="hidden" style={{ display: 'none' }} accept=".xlsx, .xls, .csv" />
@@ -2535,13 +2560,22 @@ const ItemAdd: React.FC<ItemAddProps> = ({
                           theme={theme}
                           options={UNIT_OPTIONS}
                           value={dUnit}
-                          onChange={(v) => { setItemUnit(v); if (v !== 'pkt') setPacketSize(''); }}
+                          onChange={(v) => {
+                            if (v !== itemUnit) setUnitConv(null); // rate was for the old base unit
+                            setItemUnit(v);
+                            if (v !== 'pkt') setPacketSize('');
+                          }}
                           placeholder="Select unit"
                         />
                         {!isTut && itemUnit === 'pkt' && (
                           <div className="ai-field">
                             <input type="number" value={packetSize} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setPacketSize(e.target.value)} placeholder="Qty per pkt" min="1" />
                           </div>
+                        )}
+                        {!isTut && itemUnit && (alternateUnitsFor(itemUnit).length > 0 || unitConv) && (
+                          <button type="button" onClick={() => setShowUnitConv(true)} className="ai-linkbtn ai-linkbtn--primary">
+                            {unitConv ? `${describeConversion(itemUnit, unitConv)} · Edit` : '+ Add alternate unit'}
+                          </button>
                         )}
                       </div>,
                       { req: !!(itemSettings as any)?.requireUnit, div: true })}
@@ -2937,7 +2971,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
                   <div className="ai-fs-b">
                     {fl('Stock',
                       <div className="ai-field">
-                        <input type="number" value={dStock} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemAmount(e.target.value)} placeholder="0" />
+                        <input type="number" step={isLooseUnit(itemUnit) ? 'any' : undefined} value={dStock} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemAmount(e.target.value)} placeholder="0" />
                       </div>,
                       { req: !!itemSettings?.requireStock, hint: 'Opening stock' })}
                     {fl('Restock level',

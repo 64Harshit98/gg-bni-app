@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import type { Item, PriceTier} from '../../../../constants/models';
+import type { Item, PriceTier } from '../../../../constants/models';
+import { isLooseUnit, roundQty } from '../../../../constants/models';
 import { State } from '../../../../enums';
 import { applyPurchaseRounding } from '../purchase.calculations';
 import type { PurchaseItem } from '../purchase.types';
@@ -164,6 +165,7 @@ export const usePurchaseCart = ({
             productId: itemToAdd.id!,
             name: itemToAdd.name || 'Unnamed Item',
             unit: itemToAdd.unit || '',
+            unitConversion: itemToAdd.unitConversion ?? null,
             purchasePrice: finalNetPrice,
             originalPurchasePrice: masterPurchasePrice,
             mrp: mrp,
@@ -470,10 +472,21 @@ export const usePurchaseCart = ({
 
     const handleQuantityChange = (id: string, newQuantity: number) => {
         setItems((prevItems) =>
-            prevItems.map((item) =>
-                item.id === id ? { ...item, quantity: Math.max(1, newQuantity) } : item
-            )
+            prevItems.map((item) => {
+                if (item.id !== id) return item;
+                // Loose units (kg, ltr...) keep up to 3 decimals. The cart box resets
+                // a too-small value on blur. Every other unit stays exactly as before.
+                const quantity = isLooseUnit(item.unit)
+                    ? roundQty(Number(newQuantity) || 0)
+                    : Math.max(1, newQuantity);
+                return { ...item, quantity };
+            })
         );
+    };
+
+    // Alternate unit: sirf dikhane ka unit badalta hai, quantity (base) wahi rehti hai
+    const handleQtyUnitChange = (id: string, unit: string) => {
+        setItems(prev => prev.map(i => i.id === id ? { ...i, qtyUnit: unit === 'base' ? undefined : unit } : i));
     };
 
     const handleDeleteItem = (id: string) => {
@@ -496,46 +509,46 @@ export const usePurchaseCart = ({
         setShowClearCartConfirm(false);
     };
 
-const handleItemSelected = (item: Item | null, tier?: PriceTier) => {
-    if (!item) return;
+    const handleItemSelected = (item: Item | null, tier?: PriceTier) => {
+        if (!item) return;
 
-    const tierId = tier?.id;
-    const existingMatches = items.filter(i => i.productId === item.id && (i.tierId || undefined) === tierId);
+        const tierId = tier?.id;
+        const existingMatches = items.filter(i => i.productId === item.id && (i.tierId || undefined) === tierId);
 
-    if (existingMatches.length > 0) {
-        setDuplicateItemPrompt({ item, existingCount: existingMatches.length, tier });
-        return;
-    }
+        if (existingMatches.length > 0) {
+            setDuplicateItemPrompt({ item, existingCount: existingMatches.length, tier });
+            return;
+        }
 
-    addItemToCart(item, tier);
-};
+        addItemToCart(item, tier);
+    };
 
-const handleIncreaseExistingQuantity = () => {
-    if (!duplicateItemPrompt) return;
-    const targetProductId = duplicateItemPrompt.item.id;
-    const targetTierId = duplicateItemPrompt.tier?.id;   // 👈 NEW
+    const handleIncreaseExistingQuantity = () => {
+        if (!duplicateItemPrompt) return;
+        const targetProductId = duplicateItemPrompt.item.id;
+        const targetTierId = duplicateItemPrompt.tier?.id;   // 👈 NEW
 
-    setItems(prev => {
-        const matches = prev.filter(i => i.productId === targetProductId && (i.tierId || undefined) === targetTierId);   // 👈 CHANGED
-        if (matches.length === 0) return prev;
+        setItems(prev => {
+            const matches = prev.filter(i => i.productId === targetProductId && (i.tierId || undefined) === targetTierId);   // 👈 CHANGED
+            if (matches.length === 0) return prev;
 
-        const lastAdded = matches.reduce((latest, current) =>
-            (current.addedAt || 0) > (latest.addedAt || 0) ? current : latest
-        );
+            const lastAdded = matches.reduce((latest, current) =>
+                (current.addedAt || 0) > (latest.addedAt || 0) ? current : latest
+            );
 
-        return prev.map(i =>
-            i.id === lastAdded.id ? { ...i, quantity: (i.quantity || 1) + 1 } : i
-        );
-    });
+            return prev.map(i =>
+                i.id === lastAdded.id ? { ...i, quantity: (i.quantity || 1) + 1 } : i
+            );
+        });
 
-    setDuplicateItemPrompt(null);
-};
+        setDuplicateItemPrompt(null);
+    };
 
-const handleAddAsNewLine = () => {
-    if (!duplicateItemPrompt) return;
-    addItemToCart(duplicateItemPrompt.item, duplicateItemPrompt.tier);   // 👈 CHANGED
-    setDuplicateItemPrompt(null);
-};
+    const handleAddAsNewLine = () => {
+        if (!duplicateItemPrompt) return;
+        addItemToCart(duplicateItemPrompt.item, duplicateItemPrompt.tier);   // 👈 CHANGED
+        setDuplicateItemPrompt(null);
+    };
 
     const handleOpenEditDrawer = (item: Item) => {
         const realProductId = (item as any).productId || item.id;
@@ -642,6 +655,7 @@ const handleAddAsNewLine = () => {
         handleDiscount2Change,
         handlePriceBlur,
         handleQuantityChange,
+        handleQtyUnitChange,
         handleDeleteItem,
         handleClearCart,
         handleConfirmClearCart,

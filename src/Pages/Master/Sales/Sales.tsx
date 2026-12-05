@@ -373,6 +373,7 @@ const Sales: React.FC = () => {
         handleLinkScannedBarcode,
         handleBarcodeScanned,
         handleQuantityChange,
+        handleQtyUnitChange,
         handleDeleteItem,
         handleDiscountPressStart,
         handleDiscountPressEnd,
@@ -448,7 +449,7 @@ const Sales: React.FC = () => {
                     quantity: Number(quickSheetLine.quantity) || 1,
                 }
                 : { name: quickSheet?.mode === 'create' ? quickSheet.name : '', tax: Number(salesSettings?.defaultTaxRate ?? 0) || 0, quantity: 1 }}
-                        priceLabel="Selling price"
+            priceLabel="Selling price"
             extraLabel="Purchase price"
             note={quickSheet?.mode === 'create' && pendingBarcode ? `Barcode: ${pendingBarcode}` : undefined}
             isNameTaken={isCatalogueName}
@@ -2047,15 +2048,15 @@ const Sales: React.FC = () => {
                             ))}
                         </div>
                         <button type="button" onClick={() => { setIsQuickPayOpen(false); handleProceedToPayment(); }}
-    className="mt-3 w-full h-10 rounded-sm border border-[#7a8aa3] bg-white text-sm font-medium text-[#0f172b] hover:bg-[#f5f7ff]">
-    More payment options
-</button>
-                       <p className="mt-1.5 mb-0 text-center text-xs text-[#5b6b86]">
-    Add customer, split payment, due or discount
-</p>
-<button type="button" onClick={() => setIsQuickPayOpen(false)} className="mt-1 w-full h-9 text-xs font-medium text-[#5b6b86] hover:text-[#0f172b]">
-    Cancel
-</button>
+                            className="mt-3 w-full h-10 rounded-sm border border-[#7a8aa3] bg-white text-sm font-medium text-[#0f172b] hover:bg-[#f5f7ff]">
+                            More payment options
+                        </button>
+                        <p className="mt-1.5 mb-0 text-center text-xs text-[#5b6b86]">
+                            Add customer, split payment, due or discount
+                        </p>
+                        <button type="button" onClick={() => setIsQuickPayOpen(false)} className="mt-1 w-full h-9 text-xs font-medium text-[#5b6b86] hover:text-[#0f172b]">
+                            Cancel
+                        </button>
                     </div>
                 </div>
             )}
@@ -2192,13 +2193,12 @@ const Sales: React.FC = () => {
                             <TutorialStep step={2} {...tour} text="Search for an item by name or barcode, or tap Scan to use the camera." onNext={() => nextStep(3)}>
                                 <div data-tour="2" className="hidden md:block px-5 pt-4">{renderGridSearch()}</div>
                             </TutorialStep>
-                            <div className="hidden md:flex items-center gap-2 px-5 py-3">
-                                <div className="flex gap-1.5 overflow-x-auto flex-1 scrollbar-hide">
-                                    {categories.map(cat => (
-                                        <button key={cat} type="button" onClick={() => setSelectedCategory(cat)} className={chipCls(selectedCategory === cat)}>
-                                            {cat === 'All' ? 'All' : itemGroupMap[cat] || cat}
-                                        </button>
-                                    ))}
+                            <div className="hidden md:flex items-center gap-2 px-5 py-3 min-h-[58px] flex-shrink-0">
+                                <div className="flex items-center gap-1.5 overflow-x-auto overflow-y-hidden flex-1 min-w-0 py-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">                                    {categories.map(cat => (
+                                    <button key={cat} type="button" onClick={() => setSelectedCategory(cat)} className={chipCls(selectedCategory === cat)}>
+                                        {cat === 'All' ? 'All' : itemGroupMap[cat] || cat}
+                                    </button>
+                                ))}
                                 </div>
                             </div>
 
@@ -2919,6 +2919,7 @@ ${colClass || ''}`}
                                     onCustomPriceChange={handleCustomPriceChange}
                                     onCustomPriceBlur={handleCustomPriceBlur}
                                     onQuantityChange={handleQuantityChange}
+                                    onQtyUnitChange={handleQtyUnitChange}
                                     onDiscountPressStart={handleDiscountPressStart}
                                     onDiscountPressEnd={handleDiscountPressEnd}
                                     onDiscountClick={handleDiscountClick}

@@ -64,6 +64,7 @@ import { resolveCompanyLogoBase64 } from '../../Catalogue/hooks/useCompanyLogo';
 import sellarLogo from '../../assets/sellar-logo.png';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../../lib/Firebase';
+import { fmtQty } from '../../constants/models';
 
 const toDataUrl = async (src: string): Promise<string | null> => {
   try {
@@ -130,6 +131,8 @@ const fmtCompact = (n: number) => {
   if (n >= 1e3) return `${trim(n / 1e3)}K`;
   return String(Math.round(n));
 };
+
+const getPurchaseLineCount = (p: PurchaseRecord) => (p.items || []).length;
 
 const PurchaseReport: React.FC = () => {
     const { currentUser } = useAuth();
@@ -289,7 +292,7 @@ const PurchaseReport: React.FC = () => {
       const direction = sortConfig.direction === 'asc' ? 1 : -1;
 
       if (key === 'items') {
-        return (getPurchaseItemCount(a) - getPurchaseItemCount(b)) * direction;
+        return (getPurchaseLineCount(a) - getPurchaseLineCount(b)) * direction;
       }
 
       const valA = a[key] ?? '';
@@ -533,7 +536,7 @@ const PurchaseReport: React.FC = () => {
         },
         {
           label: 'Items purchased',
-          value: String(summary.totalItemsPurchased),
+          value: fmtQty(summary.totalItemsPurchased),
           hint: `${summary.totalOrders > 0 ? (summary.totalItemsPurchased / summary.totalOrders).toFixed(1) : '0'} per purchase`,
         },
         {
@@ -780,7 +783,7 @@ const PurchaseReport: React.FC = () => {
 
       groups.forEach((g) => {
         g.purchases.sort((a, b) => b.createdAt - a.createdAt);
-        const gItems = g.purchases.reduce((n, p) => n + getPurchaseItemCount(p), 0);
+        const gItems = g.purchases.reduce((n, p) => n + getPurchaseLineCount(p), 0);
         const gTotal = g.purchases.reduce((n, p) => n + p.totalAmount, 0);
 
         tableBody.push([
@@ -789,7 +792,7 @@ const PurchaseReport: React.FC = () => {
             content: `${g.purchases.length} ${purchaseWord(g.purchases.length)}`,
             styles: { fontStyle: 'normal', fontSize: 9.5, textColor: [107, 114, 128] as RGB, fillColor: groupFill },
           },
-          { content: String(gItems), styles: { halign: 'right', fontStyle: 'bold', fillColor: groupFill } },
+          { content: fmtQty(gItems), styles: { halign: 'right', fontStyle: 'bold', fillColor: groupFill } },
           { content: fmt2(gTotal), styles: { halign: 'right', fontStyle: 'bold', fillColor: groupFill } },
         ]);
 
@@ -801,7 +804,7 @@ const PurchaseReport: React.FC = () => {
               content: supplierOk ? p.partyName : 'No supplier',
               styles: { textColor: supplierOk ? ([17, 24, 39] as RGB) : ([156, 163, 175] as RGB) },
             },
-            { content: String(getPurchaseItemCount(p)), styles: { halign: 'right' } },
+            { content: fmtQty(getPurchaseLineCount(p)), styles: { halign: 'right' } },
             {
               content: fmt2(p.totalAmount),
               styles: {
@@ -828,7 +831,7 @@ const PurchaseReport: React.FC = () => {
               content: `${summary.totalOrders} ${purchaseWord(summary.totalOrders)}`,
               styles: { fontStyle: 'normal', fontSize: 9.5, textColor: [107, 114, 128] as RGB },
             },
-            { content: String(summary.totalItemsPurchased), styles: { halign: 'right', fontStyle: 'bold' } },
+            { content: fmtQty(filteredPurchases.reduce((n, p) => n + getPurchaseLineCount(p), 0)), styles: { halign: 'right', fontStyle: 'bold' } },
             { content: `Rs. ${fmt2(summary.totalPurchases)}`, styles: { halign: 'right', fontStyle: 'bold' } },
           ],
         ],
@@ -1035,7 +1038,7 @@ const PurchaseReport: React.FC = () => {
       aoa[3][0] = 'SUMMARY';
 
       // Row 4 – Summary values (single merged cell)
-      aoa[4][0] = `Total Orders: ${summary.totalOrders}   |   Items Purchased: ${summary.totalItemsPurchased}   |   Total Cost: ₹${summary.totalPurchases.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      aoa[4][0] = `Total Orders: ${summary.totalOrders}   |   Items Purchased: ${fmtQty(summary.totalItemsPurchased)}   |   Total Cost: ₹${summary.totalPurchases.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
       // Row 6 – Column headers
       COLS.forEach((c, i) => { aoa[6][i] = c.header; });
@@ -1043,7 +1046,7 @@ const PurchaseReport: React.FC = () => {
       // Rows 7+ – Data
       filteredPurchases.forEach((purchase, idx) => {
         const r = dataStartRow + idx;
-        const totalItems = purchase.items.reduce((sum, i) => sum + i.quantity, 0);
+        const totalItems = getPurchaseLineCount(purchase);
         const paymentMethod =
           Object.entries(purchase.paymentMethods || {})
             .filter(([_, value]) => value > 0)
@@ -1065,7 +1068,7 @@ const PurchaseReport: React.FC = () => {
       aoa[footerRow][0] = 'TOTAL';
       aoa[footerRow][1] = '';
       aoa[footerRow][2] = '';
-      aoa[footerRow][3] = summary.totalItemsPurchased;
+     aoa[footerRow][3] = filteredPurchases.reduce((n, p) => n + getPurchaseLineCount(p), 0);
       aoa[footerRow][4] = summary.totalPurchases;
       aoa[footerRow][5] = '';
 
@@ -1331,7 +1334,7 @@ const PurchaseReport: React.FC = () => {
           )}
         </DetailSection>
 
-        <DetailSection title={`Items · ${getPurchaseItemCount(purchase)}`}>
+        <DetailSection title={`Items · ${getPurchaseLineCount(purchase)}`}>
           <DetailItems
             items={(purchase.items || []).map((item) => ({
               name: item.name,
@@ -1791,7 +1794,7 @@ const PurchaseReport: React.FC = () => {
                           )}
                         </td>
                         <td className="px-4 py-3 text-slate-600">{purchase.supplierBillNumber || '—'}</td>
-                        <td className="px-4 py-3 text-slate-700">{getPurchaseItemCount(purchase)}</td>
+                        <td className="px-4 py-3 text-slate-700">{getPurchaseLineCount(purchase)}</td>
                         <td className="px-4 py-3">{renderStatusBadge(purchase, true)}</td>
                         <td className="whitespace-nowrap px-4 py-3 text-right font-semibold text-slate-900">
                           {formatCurrency(purchase.totalAmount)}
@@ -1810,7 +1813,9 @@ const PurchaseReport: React.FC = () => {
                     <td colSpan={4} className="px-4 py-3">
                       Total · {plural(summary.totalOrders, 'purchase')}
                     </td>
-                    <td className="px-4 py-3">{summary.totalItemsPurchased}</td>
+                    <td className="px-4 py-3">
+  {filteredPurchases.reduce((n, p) => n + getPurchaseLineCount(p), 0)}
+</td>
                     <td />
                     <td className="whitespace-nowrap px-4 py-3 text-right">{formatCurrency(summary.totalPurchases)}</td>
                     <td />
@@ -1846,7 +1851,7 @@ const PurchaseReport: React.FC = () => {
                 </div>
                 <div className="mt-0.5 flex items-center justify-between gap-3 text-xs">
                   <span className={`truncate ${supplierOk ? 'text-slate-500' : 'text-amber-600'}`}>
-                    {supplierOk ? purchase.partyName : 'No supplier'} · {itemsLabel(getPurchaseItemCount(purchase))}
+                    {supplierOk ? purchase.partyName : 'No supplier'} · {itemsLabel(getPurchaseLineCount(purchase))}
                   </span>
                   <span className="shrink-0 text-slate-500">{formatDayMonth(purchase.createdAt)}</span>
                 </div>

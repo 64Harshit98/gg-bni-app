@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import useItemReport from './ItemReportComponents/useItemReport';
 import type { Item } from '../../constants/models';
-import { collectCustomLabels, getCustomValue } from '../../constants/models';
+import { collectCustomLabels, getCustomValue, roundQty } from '../../constants/models';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import XLSX from 'xlsx-js-style';
@@ -273,15 +273,15 @@ const ItemReport: React.FC = () => {
       if (locationFilter) {
         stock = locMap?.get(locationFilter) || 0;
       } else {
-        stock = locMap ? Array.from(locMap.values()).reduce((s, q) => s + q, 0) : (item.stock || 0);
+        stock = locMap ? roundQty(Array.from(locMap.values()).reduce((s, q) => s + q, 0)) : (item.stock || 0);
       }
 
       const agg = ledgerMap.get(item.id || '') || { in: 0, out: 0 };
       const stockIn = agg.in;
       const stockOut = agg.out;
       const closingBalance = stock;
-      const openingBalance = closingBalance - stockIn + stockOut;
-      const valueOfItem = stock * (item.purchasePrice || 0);
+      const openingBalance = roundQty(closingBalance - stockIn + stockOut);
+      const valueOfItem = Math.round(stock * (item.purchasePrice || 0) * 100) / 100;
 
       return { ...item, stock, stockIn, stockOut, openingBalance, closingBalance, valueOfItem };
     });
@@ -372,7 +372,7 @@ const ItemReport: React.FC = () => {
     // so the cards don't jump when the user peeks at "No MRP" items.
     const totalItems = baseItems.length;
     // Net stock across the group/location/search set (negative stock reduces the total)
-    const totalStock = baseItems.reduce((sum, item) => sum + (item.stock || 0), 0);
+    const totalStock = roundQty(baseItems.reduce((sum, item) => sum + (item.stock || 0), 0));
     const avgOf = (pick: (i: ItemRow) => number) =>
       totalItems > 0 ? baseItems.reduce((sum, item) => sum + (pick(item) || 0), 0) / totalItems : 0;
     const averageMrp = avgOf((i) => i.mrp);
@@ -437,6 +437,7 @@ const ItemReport: React.FC = () => {
       discount: item.discount || 0,
       tax: item.tax || 0,
       itemGroupId: getGroupName(item.itemGroupId),
+      unit: (item as any).unit || 'pcs',
       stock: item.stock || 0,
       barcode: item.barcode || '-',
       restockQuantity: item.restockQuantity || 0,
@@ -749,6 +750,7 @@ const ItemReport: React.FC = () => {
         priceCell(e.purchasePrice),
         numCell(e.discount),
         numCell(e.tax),
+        { content: pdfSafe(e.unit) || 'pcs', styles: { textColor: GRAY } },
         {
           content: e.stock < 0 ? '' : e.stock.toLocaleString('en-IN'),
           styles: { halign: 'right' as const, textColor: e.stock ? INK : LIGHT },
@@ -761,14 +763,14 @@ const ItemReport: React.FC = () => {
 
       // Item | Group | Barcode | MRP | Purchase | Discount | Tax | Stock | Restock [| Custom field]  (total = 269mm)
       const COLW = cfLabel
-        ? [38, 26, 28, 28, 34, 25, 14, 22, 24, 30]
-        : [52, 32, 34, 28, 34, 25, 14, 22, 28];
+        ? [34, 24, 26, 26, 32, 22, 14, 14, 20, 22, 35]
+        : [44, 32, 30, 28, 34, 25, 14, 16, 22, 24];
 
       autoTable(doc, {
         startY: listY + 4,
         margin: { top: 26, bottom: 22, left: M, right: M },
         head: [[
-          'Item', 'Group', 'Barcode', 'MRP (Rs.)', 'Purchase price (Rs.)', 'Discount', 'Tax', 'Stock', 'Restock qty',
+          'Item', 'Group', 'Barcode', 'MRP (Rs.)', 'Purchase price (Rs.)', 'Discount', 'Tax', 'Unit', 'Stock', 'Restock qty',
           ...(cfLabel ? [pdfSafe(cfLabel)] : []),
         ]],
         body: tableBody,
@@ -787,14 +789,13 @@ const ItemReport: React.FC = () => {
           fontSize: 9.5,
         },
         columnStyles: COLW.reduce((acc: any, w, i) => {
-          acc[i] = { cellWidth: w, ...(i >= 3 && i <= 8 ? { halign: 'right' } : {}) };
-          return acc;
+          acc[i] = { cellWidth: w, ...([3, 4, 5, 6, 8, 9].includes(i) ? { halign: 'right' } : {}) }; return acc;
         }, {}),
         didParseCell: (data) => {
           data.cell.styles.valign = 'middle';
 
           // Header numeric columns right-aligned (matches body); custom field column stays left
-          if (data.section === 'head' && data.column.index >= 3 && data.column.index <= 8) {
+          if (data.section === 'head' && [3, 4, 5, 6, 8, 9].includes(data.column.index)) {
             data.cell.styles.halign = 'right';
           }
 
@@ -812,7 +813,7 @@ const ItemReport: React.FC = () => {
           const { x, y, width, height } = data.cell;
 
           // Negative stock -> red pill
-          if (data.section === 'body' && data.column.index === 7) {
+          if (data.section === 'body' && data.column.index === 8) {
             const stockVal = exportData[data.row.index]?.stock ?? 0;
             if (stockVal < 0) {
               const label = `-${Math.abs(stockVal).toLocaleString('en-IN')}`;
@@ -1026,7 +1027,7 @@ const ItemReport: React.FC = () => {
 
       // Totals over exactly the rows being exported (filteredItems)
       const sumOf = (pick: (i: ItemRow) => number) =>
-        filteredItems.reduce((sum, item) => sum + (Number(pick(item)) || 0), 0);
+         filteredItems.reduce((sum, item) => sum + (Number(pick(item)) || 0), 0);
       const excelTotals = {
         stock: sumOf((i) => i.stock),
         restock: sumOf((i) => i.restockQuantity),
@@ -1778,6 +1779,7 @@ const ItemReport: React.FC = () => {
                 <tr>
                   {renderSortHeader('Barcode', 'barcode')}
                   {renderSortHeader('Item name', 'name')}
+                  <th className="px-4 py-3 text-left font-semibold uppercase tracking-wide">Unit</th>
                   {renderSortHeader('Stock', 'stock', 'right')}
                   <th className="px-4 py-3 text-left font-semibold uppercase tracking-wide">Group</th>
                   {renderSortHeader('MRP', 'mrp', 'right')}
@@ -1799,7 +1801,7 @@ const ItemReport: React.FC = () => {
               <tbody>
                 {filteredItems.length === 0 && (
                   <tr>
-                    <td colSpan={cfLabel ? 8 : 7} className="px-4 py-10 text-center text-sm text-slate-500">
+                    <td colSpan={cfLabel ? 9 : 8} className="px-4 py-10 text-center text-sm text-slate-500">
                       No items match these filters. Clear a filter or try a different search.
                     </td>
                   </tr>
@@ -1817,6 +1819,7 @@ const ItemReport: React.FC = () => {
                       <td className="max-w-[320px] px-4 py-3 font-semibold text-slate-900">
                         <span title={item.name} className="block truncate">{item.name}</span>
                       </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-slate-600">{(item as any).unit || 'pcs'}</td>
                       <td className="whitespace-nowrap px-4 py-3 text-right">
                         <p className={stock < 0 ? 'font-semibold text-red-600' : 'text-slate-700'}>{stock.toLocaleString('en-IN')}</p>
                         {stock < 0 && <p className="text-[11px] text-red-600">Sold more than stock</p>}
@@ -1884,7 +1887,7 @@ const ItemReport: React.FC = () => {
                 <div className="flex items-start justify-between gap-3">
                   <p className="min-w-0 text-sm font-semibold text-slate-900">{item.name}</p>
                   <p className={`shrink-0 text-sm ${stock < 0 ? 'font-semibold text-red-600' : 'text-slate-700'}`}>
-                    {stock.toLocaleString('en-IN')} in stock
+                    {stock.toLocaleString('en-IN')} {(item as any).unit || 'pcs'} in stock
                   </p>
                 </div>
                 <div className="mt-0.5 flex items-center justify-between gap-3 text-xs text-slate-500">

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import type { Item, PriceTier, AddOnOption } from '../../../../constants/models';
-import { getSlabForQty } from '../../../../constants/models';
+import { getSlabForQty, isLooseUnit, roundQty } from '../../../../constants/models';
 import { State } from '../../../../enums';
 import { findTierByBarcode, hasQuantitySlabs } from '../../../utils/pricingUtils';
 import { applyLineRounding } from '../sales.calculations';
@@ -210,7 +210,9 @@ export const useSalesCart = ({
     };
 
     // Single place that changes a line's quantity AND re-prices it if slab pricing is still auto.
-    const applyQuantity = (line: SalesItem, qty: number): SalesItem => {
+    const applyQuantity = (line: SalesItem, rawQty: number): SalesItem => {
+        // Loose units (kg, ltr...) keep 3 decimals; every other unit is left exactly as before
+        const qty = isLooseUnit(line.unit) ? roundQty(rawQty) : rawQty;
         const updated: SalesItem = { ...line, quantity: qty };
         const isAutoPriced =
             !isEditMode &&
@@ -600,6 +602,10 @@ export const useSalesCart = ({
             item.id === id ? applyQuantity(item, Math.max(0, newQuantity)) : item
         ));
     };
+    // Alternate unit: sirf dikhane ka unit badalta hai, quantity (base) wahi rehti hai
+    const handleQtyUnitChange = (id: string, unit: string) => {
+        setItems(prev => prev.map(i => i.id === id ? { ...i, qtyUnit: unit === 'base' ? undefined : unit } : i));
+    };
     const handleDeleteItem = (id: string) => { setItems(prev => prev.filter(item => item.id !== id)); };
     const handleDiscountPressStart = () => { if (longPressTimer.current) clearTimeout(longPressTimer.current); longPressTimer.current = setTimeout(() => { setIsDiscountLocked(false); setDiscountInfo(null); }, 500); };
     const handleDiscountPressEnd = () => { if (longPressTimer.current) clearTimeout(longPressTimer.current); };
@@ -784,6 +790,7 @@ export const useSalesCart = ({
         handleLinkScannedBarcode,
         handleBarcodeScanned,
         handleQuantityChange,
+        handleQtyUnitChange,
         handleDeleteItem,
         handleDiscountPressStart,
         handleDiscountPressEnd,

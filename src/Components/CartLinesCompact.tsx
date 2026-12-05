@@ -1,5 +1,6 @@
 import { FiEdit } from 'react-icons/fi';
 import { PriceFlag, type PriceFlagData } from './PriceFlag';
+import { roundQty, qtyAltOf, type UnitConversion } from '../constants/models';
 
 export interface CompactCartLine {
   id: string;
@@ -8,6 +9,11 @@ export interface CompactCartLine {
   addOns?: { name: string; price?: number }[];
   /** Quick-added on this bill (not in the catalogue yet). */
   isNewItem?: boolean;
+  /** Alternate unit: base unit of the line, its conversion, and the unit the cart shows it in. */
+  unit?: string;
+  unitConversion?: UnitConversion | null;
+  qtyUnit?: string;
+  tierId?: string;
 }
 
 interface CartLinesCompactProps<T extends CompactCartLine> {
@@ -41,6 +47,21 @@ export const CartLinesCompact = <T extends CompactCartLine>({
       const basePrice = unit - addOnSum;
       const rawFlag = getPriceFlag?.(i);
       const flags = Array.isArray(rawFlag) ? rawFlag : rawFlag ? [rawFlag] : [];
+
+      // Alternate unit: quantity base me hi store hai, yahan sirf dikhane ka tareeka badalta hai (cart jaisa)
+      const alt = qtyAltOf(i);
+      const usingAlt = !!alt && i.qtyUnit === alt.unit;
+      const f = usingAlt ? alt!.rate : 1;
+      const pf = f > 1 ? f : 1;                              // bada pack (box): price pack ke hisaab se
+      const altStep = f < 1 ? roundQty(50 * f) : f;          // +/- : 1 pack ya 50 gm/ml/cm
+      const shownQty = usingAlt ? roundQty(i.quantity / f) : i.quantity;
+      const shownUnit = (unit - addOnSum) * pf + addOnSum;   // add-on ka price pack se scale nahi hota
+      const canDecAlt = roundQty(i.quantity - altStep) >= Math.max(f, 0.001);
+      const qtyText = !usingAlt
+        ? `${i.quantity} × ₹${unit.toLocaleString('en-IN')}`
+        : f > 1
+          ? `${shownQty} ${alt!.unit} × ₹${shownUnit.toLocaleString('en-IN')}`
+          : `${shownQty} ${alt!.unit} · ₹${unit.toLocaleString('en-IN')}/${alt!.baseUnit}`;
       return (
         <div key={i.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2.5 gap-y-0.5 py-2.5 border-b border-[#dfe6fb] items-center">
           <b className="text-[13px] font-medium text-[#0f172b] truncate">
@@ -51,8 +72,8 @@ export const CartLinesCompact = <T extends CompactCartLine>({
             {hasAddOns && <span className="font-normal text-[#5b6b86] tabular-nums"> · ₹{basePrice.toLocaleString('en-IN')}</span>}
           </b>
           <b className="text-[13px] font-medium text-[#0f172b] tabular-nums">₹{(unit * i.quantity).toLocaleString('en-IN')}</b>
-          <div className="min-w-0">
-            <span className="text-xs text-[#5b6b86]">{i.quantity} × ₹{unit.toLocaleString('en-IN')}</span>
+          <div className="min-w-0 flex flex-col items-start">
+  <span className="text-xs text-[#5b6b86]">{qtyText}</span>
             {(i.addOns?.length ?? 0) > 0 && (
               <div className="mt-0.5 flex flex-col gap-0.5">
                 {i.addOns!.map((a, idx) => {
@@ -82,9 +103,15 @@ export const CartLinesCompact = <T extends CompactCartLine>({
             )}
           </div>
           <div className="inline-flex items-center border border-[#7a8aa3] rounded-sm bg-white h-7 justify-self-end">
-            <button onClick={() => i.quantity > 1 ? onQuantityChange(i.id, i.quantity - 1) : onDelete(i.id)} aria-label="Less" className="w-6 h-[26px] text-[#45556c]">−</button>
-            <span className="min-w-[20px] text-center text-xs font-semibold tabular-nums">{i.quantity}</span>
-            <button onClick={() => onQuantityChange(i.id, i.quantity + 1)} aria-label="More" className="w-6 h-[26px] text-[#45556c]">+</button>
+            <button
+              onClick={() => usingAlt
+                ? (canDecAlt ? onQuantityChange(i.id, roundQty(i.quantity - altStep)) : onDelete(i.id))
+                : (i.quantity > 1 ? onQuantityChange(i.id, i.quantity - 1) : onDelete(i.id))}
+              aria-label="Less" className="w-6 h-[26px] text-[#45556c]">−</button>
+            <span className="min-w-[20px] px-0.5 text-center text-xs font-semibold tabular-nums">{shownQty}</span>
+            <button
+              onClick={() => onQuantityChange(i.id, usingAlt ? roundQty(i.quantity + altStep) : i.quantity + 1)}
+              aria-label="More" className="w-6 h-[26px] text-[#45556c]">+</button>
           </div>
           {flags.length > 0 && (
             <div className="col-span-2 -mx-1 mt-1 overflow-hidden rounded-sm">

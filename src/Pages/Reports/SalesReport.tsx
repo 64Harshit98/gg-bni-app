@@ -62,6 +62,7 @@ import sellarLogo from '../../assets/sellar-logo.png';
 import { doc, getDoc } from 'firebase/firestore';
 import { useNavigate } from 'react-router-dom';
 import { ROUTES } from '../../constants/routes.constants';
+import { roundQty, fmtQty } from '../../constants/models';
 import { db } from '../../lib/Firebase';
 import { useInvoiceCommunication } from '../Journal/hooks';
 import { InvoiceActionSheet, PrintSubMenuModal, QrCodeModal } from '../Journal/components';
@@ -144,6 +145,9 @@ const getItemAmount = (item: any): number => {
   const saved = Number(item?.finalPrice) || 0;
   return saved > 0 ? saved : Number(price) * qty;
 };
+
+// Items column me distinct item lines (3 items = 3), quantity ka sum nahi (0.55 kg + 11 + 101 cm)
+const getSaleLineCount = (sale: SaleRecord) => (sale.items || []).length;
 
 const SalesReport: React.FC = () => {
   const { currentUser } = useAuth();
@@ -290,7 +294,7 @@ const SalesReport: React.FC = () => {
   const [payModeFilter, setPayModeFilter] = useState<PayMode | 'all'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   // The bill open in the detail panel (side panel on desktop, bottom sheet on mobile).
-    const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [feedbackModal, setFeedbackModal] = useState({
     isOpen: false,
@@ -334,7 +338,7 @@ const SalesReport: React.FC = () => {
   /* ---------- FILTER + SUMMARY ---------- */
   const summarize = (list: SaleRecord[]) => {
     const totalSales = list.reduce((acc, sale) => acc + sale.totalAmount, 0);
-    const totalItemsSold = list.reduce((acc, sale) => acc + getSaleItemCount(sale), 0);
+    const totalItemsSold = roundQty(list.reduce((acc, sale) => acc + getSaleItemCount(sale), 0));
     const totalTransactions = list.length;
     return {
       totalSales,
@@ -380,7 +384,7 @@ const SalesReport: React.FC = () => {
       const direction = sortConfig.direction === 'asc' ? 1 : -1;
 
       if (key === 'items') {
-        return (getSaleItemCount(a) - getSaleItemCount(b)) * direction;
+        return (getSaleLineCount(a) - getSaleLineCount(b)) * direction;
       }
 
       const valA = a[key] ?? '';
@@ -662,7 +666,7 @@ const SalesReport: React.FC = () => {
         },
         {
           label: 'Items sold',
-          value: String(summary.totalItemsSold),
+          value: fmtQty(summary.totalItemsSold),
           hint: `${summary.totalTransactions > 0 ? (summary.totalItemsSold / summary.totalTransactions).toFixed(1) : '0'} per bill`,
         },
         {
@@ -906,7 +910,7 @@ const SalesReport: React.FC = () => {
 
       groups.forEach((g) => {
         g.sales.sort((a, b) => b.createdAt - a.createdAt);
-        const gItems = g.sales.reduce((n, s) => n + getSaleItemCount(s), 0);
+        const gItems = g.sales.reduce((n, s) => n + getSaleLineCount(s), 0);
         const gTotal = g.sales.reduce((n, s) => n + s.totalAmount, 0);
 
         tableBody.push([
@@ -916,7 +920,7 @@ const SalesReport: React.FC = () => {
             styles: { fontStyle: 'normal', fontSize: 9.5, textColor: [107, 114, 128] as RGB, fillColor: groupFill },
           },
           ...(showSalesman ? [{ content: '', styles: { fillColor: groupFill } }] : []),
-          { content: String(gItems), styles: { halign: 'right', fontStyle: 'bold', fillColor: groupFill } },
+          { content: fmtQty(gItems), styles: { halign: 'right', fontStyle: 'bold', fillColor: groupFill } },
           { content: fmt2(gTotal), styles: { halign: 'right', fontStyle: 'bold', fillColor: groupFill } },
         ]);
 
@@ -931,7 +935,7 @@ const SalesReport: React.FC = () => {
             ...(showSalesman
               ? [{ content: salesmanOf(s), styles: { textColor: [71, 85, 105] as RGB } }]
               : []),
-            { content: String(getSaleItemCount(s)), styles: { halign: 'right' } },
+            { content: fmtQty(getSaleLineCount(s)), styles: { halign: 'right' } },
             {
               content: fmt2(s.totalAmount),
               styles: {
@@ -965,7 +969,7 @@ const SalesReport: React.FC = () => {
               styles: { fontStyle: 'normal', fontSize: 9.5, textColor: [107, 114, 128] as RGB },
             },
             ...(showSalesman ? [{ content: '' }] : []),
-            { content: String(summary.totalItemsSold), styles: { halign: 'right', fontStyle: 'bold' } },
+            { content: fmtQty(filteredSales.reduce((n, s) => n + getSaleLineCount(s), 0)), styles: { halign: 'right', fontStyle: 'bold' } },
             { content: `Rs. ${fmt2(summary.totalSales)}`, styles: { halign: 'right', fontStyle: 'bold' } },
           ],
         ],
@@ -1141,7 +1145,7 @@ const SalesReport: React.FC = () => {
         { header: 'Invoice No.', width: 18 },
         { header: 'Party Name', width: 28 },
         ...(showSalesman ? [{ header: 'Billed By', width: 22 }] : []),
-        { header: 'Items Sold', width: 13 },
+        { header: 'Items', width: 13 },
         { header: 'Amount (₹)', width: 18 },
       ];
       const colCount = COLS.length;
@@ -1176,7 +1180,7 @@ const SalesReport: React.FC = () => {
       aoa[3][0] = 'SUMMARY';
 
       // Row 4 – Summary values (single merged cell)
-      aoa[4][0] = `Total Bills: ${summary.totalTransactions}   |   Items Sold: ${summary.totalItemsSold}   |   Total Sales: ₹${summary.totalSales.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      aoa[4][0] = `Total Bills: ${summary.totalTransactions}   |   Items Sold: ${fmtQty(summary.totalItemsSold)}   |  Total Sales: ₹${summary.totalSales.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
       // Row 6 – Column headers
       COLS.forEach((c, i) => { aoa[6][i] = c.header; });
@@ -1191,7 +1195,7 @@ const SalesReport: React.FC = () => {
           ? sale.partyName.charAt(0).toUpperCase() + sale.partyName.slice(1).toLowerCase()
           : 'N/A';
         if (showSalesman) aoa[r][4] = salesmanOf(sale);
-        aoa[r][itemsIdx] = sale.items.reduce((sum, i) => sum + i.quantity, 0);
+       aoa[r][itemsIdx] = getSaleLineCount(sale);
         aoa[r][amountIdx] = sale.totalAmount;
       });
 
@@ -1202,7 +1206,7 @@ const SalesReport: React.FC = () => {
       aoa[footerRow][2] = '';
       aoa[footerRow][3] = '';
       if (showSalesman) aoa[footerRow][4] = '';
-      aoa[footerRow][itemsIdx] = summary.totalItemsSold;
+      aoa[footerRow][itemsIdx] = filteredSales.reduce((n, s) => n + getSaleLineCount(s), 0);
       aoa[footerRow][amountIdx] = summary.totalSales;
 
       // ── BUILD WORKSHEET ──────────────────────────────────────────────────
@@ -1535,7 +1539,7 @@ const SalesReport: React.FC = () => {
         />
       )}
 
-           {isImportOpen && (
+      {isImportOpen && (
         <ImportWizard
           entity="sales"
           voucherName={salesSettings?.voucherName}
@@ -1573,17 +1577,17 @@ const SalesReport: React.FC = () => {
           </div>
         </div>
 
-              {/* Import from Excel */}
-<button
-  type="button"
-  onClick={() => setIsImportOpen(true)}
-  title="Import sales from an Excel or CSV file"
-  className="hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-sm border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-700 transition hover:border-blue-300 hover:bg-blue-100 md:inline-flex"
->
-  <Upload size={15} />
-  <span className="lg:hidden">Import</span>
-  <span className="hidden lg:inline">Import from Excel</span>
-</button>
+        {/* Import from Excel */}
+        <button
+          type="button"
+          onClick={() => setIsImportOpen(true)}
+          title="Import sales from an Excel or CSV file"
+          className="hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-sm border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-700 transition hover:border-blue-300 hover:bg-blue-100 md:inline-flex"
+        >
+          <Upload size={15} />
+          <span className="lg:hidden">Import</span>
+          <span className="hidden lg:inline">Import from Excel</span>
+        </button>
 
         {/* Desktop search */}
         <div className="relative hidden w-72 md:block">
@@ -1606,7 +1610,7 @@ const SalesReport: React.FC = () => {
           )}
         </div>
 
-               {/* Mobile actions */}
+        {/* Mobile actions */}
         <div className="flex items-center md:hidden">
           <button
             onClick={() => setIsImportOpen(true)}
@@ -1912,7 +1916,7 @@ const SalesReport: React.FC = () => {
                         className={`cursor-pointer border-t border-line transition ${isOpen ? 'bg-blue-50' : 'hover:bg-sunken'}`}
                       >
                         <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatFullDate(sale.createdAt)}</td>
-                                                <td className="whitespace-nowrap px-4 py-3 font-semibold text-blue-600">
+                        <td className="whitespace-nowrap px-4 py-3 font-semibold text-blue-600">
                           {sale.invoiceNumber}
                           {isImportedRecord(sale) && <ImportedBadge className="ml-2" />}
                         </td>
@@ -1925,7 +1929,7 @@ const SalesReport: React.FC = () => {
                         {showSalesman && (
                           <td className="whitespace-nowrap px-4 py-3 text-slate-700">{salesmanOf(sale)}</td>
                         )}
-                        <td className="px-4 py-3 text-slate-700">{getSaleItemCount(sale)}</td>
+                        <td className="px-4 py-3 text-slate-700">{getSaleLineCount(sale)}</td>
                         <td className="px-4 py-3">{renderPayBadge(sale)}</td>
                         <td className="whitespace-nowrap px-4 py-3 text-right font-semibold text-slate-900">
                           {formatCurrency(sale.totalAmount)}
@@ -1944,7 +1948,9 @@ const SalesReport: React.FC = () => {
                     <td colSpan={showSalesman ? 4 : 3} className="px-4 py-3">
                       Total · {summary.totalTransactions} {summary.totalTransactions === 1 ? 'bill' : 'bills'}
                     </td>
-                    <td className="px-4 py-3">{summary.totalItemsSold}</td>
+                    <td className="px-4 py-3">
+                      {filteredSales.reduce((n, s) => n + getSaleLineCount(s), 0)}
+                    </td>
                     <td />
                     <td className="whitespace-nowrap px-4 py-3 text-right">{formatCurrency(summary.totalSales)}</td>
                     <td />
@@ -1970,7 +1976,7 @@ const SalesReport: React.FC = () => {
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2">
-                                   <span className="truncate font-semibold text-slate-900">{sale.invoiceNumber}</span>
+                  <span className="truncate font-semibold text-slate-900">{sale.invoiceNumber}</span>
                   {renderPayBadge(sale)}
                   {isImportedRecord(sale) && <ImportedBadge />}
                 </div>
@@ -1978,7 +1984,7 @@ const SalesReport: React.FC = () => {
               </div>
               <div className="mt-0.5 flex items-center justify-between gap-3 text-xs text-slate-500">
                 <span className="truncate">
-                  {partyLabel(sale)} · {itemsLabel(getSaleItemCount(sale))}
+                  {partyLabel(sale)} · {itemsLabel(getSaleLineCount(sale))}
                   {showSalesman && salesmanOf(sale) !== '-' ? ` · ${salesmanOf(sale)}` : ''}
                 </span>
                 <span className="shrink-0">{formatDayMonth(sale.createdAt)}</span>

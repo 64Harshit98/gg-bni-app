@@ -1,6 +1,7 @@
 import { FiEdit, FiTrash2 } from 'react-icons/fi';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import type { Item } from '../constants/models';
+import { isLooseUnit, roundQty, qtyAltOf } from '../constants/models';
 import { buildItemMatcher, type ItemMatcher } from '../lib/itemNameMatch';
 import { Permissions, State } from '../enums';
 import ShowWrapper from '../context/ShowWrapper';
@@ -66,6 +67,8 @@ interface GenericCartListProps<T extends CartItem> {
   focusLineId?: string | null;
   /** NEW lines: link the line to an item already in the catalogue (name box doubles as a search). */
   onAttachNewItem?: (lineId: string, item: Item) => void;
+  /** Alternate unit: line ka qty-unit badlo ('base' ya alternate unit ka naam). Pass na ho to selector nahi dikhta. */
+  onQtyUnitChange?: (id: string, unit: string) => void;
 }
 // "(Not in DB)" flag ko red color mein dikhane ke liye name ko split karta hai
 const NOT_IN_DB_FLAG = '(Not in DB)';
@@ -81,7 +84,32 @@ const renderItemName = (name: string, maxLen?: number) => {
     </>
   );
 };
+// Quantity rules per line. Non-loose units behave exactly as before.
+const qtyRules = (item: CartItem) => {
+  const moq = Number(item.moq) || 1;
 
+  if (!isLooseUnit(item.unit)) {
+    return {
+      minQty: moq,
+      resetTo: moq,
+      canDec: (q: number) => q > moq,
+      dec: (q: number) => Math.max(moq, (q || 1) - 1),
+      inc: (q: number) => (q || 1) + 1,
+    };
+  }
+
+  // kg / ltr / mtr / cm = 0.5, gm / ml = 50
+  const step = ['gm', 'ml'].includes(String(item.unit)) ? 50 : 0.5;
+  // default moq of 1 is not a real minimum for loose items
+  const minQty = moq > 1 ? moq : 0.001;
+  return {
+    minQty,
+    resetTo: moq > 1 ? moq : 1,
+    canDec: (q: number) => roundQty(q - step) >= minQty,
+    dec: (q: number) => roundQty(Math.max(minQty, q - step)),
+    inc: (q: number) => roundQty((q || 0) + step),
+  };
+};
 // Quantity selector width: 2 buttons (24px each) + digits area (9px per digit, min 2 digits) + padding
 const getQtyWidth = (qty: number | string) => {
   const digits = Math.max(String(qty ?? '').length, 2);
@@ -180,6 +208,87 @@ const MatchOption = ({ match, active, onPick, onHover }: {
   );
 };
 
+// Phone: the NEW line's name, edited right in the card's top row.
+// Typing also searches the catalogue; the list opens under the top row, full card width.
+const NewItemNameField = ({
+  item,
+  matcher,
+  onChange,
+  onAttach,
+}: {
+  item: CartItem;
+  matcher?: ItemMatcher;
+  onChange: (value: string) => void;
+  onAttach?: (picked: Item) => void;
+}) => {
+  const canSearch = !!matcher && !!onAttach;
+  const [focused, setFocused] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const query = (item.name || '').trim();
+  const matches = useMemo(
+    () => (canSearch && query.length >= 2 ? matcher!.rank(query, 5, 0.4).map(m => m.item) : []),
+    [canSearch, matcher, query],
+  );
+  const showList = focused && matches.length > 0;
+
+  useEffect(() => { setActiveIdx(0); }, [query]);
+
+  const pick = (it: Item) => {
+    setFocused(false);
+    onAttach?.(it);
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!showList) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIdx(i => Math.min(matches.length - 1, i + 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIdx(i => Math.max(0, i - 1)); }
+    else if (e.key === 'Enter') { e.preventDefault(); pick(matches[activeIdx]); }
+    else if (e.key === 'Escape') { setFocused(false); }
+  };
+
+  return (
+    <>
+      <input
+        type="text"
+        value={item.name}
+        onChange={(e) => { onChange(e.target.value); setFocused(true); }}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onKeyDown={onKeyDown}
+        placeholder="Item name"
+        aria-label="Item name"
+        autoComplete="off"
+        enterKeyHint={showList ? 'search' : 'next'}
+        role={canSearch ? 'combobox' : undefined}
+        aria-expanded={canSearch ? showList : undefined}
+        aria-autocomplete={canSearch ? 'list' : undefined}
+        className="flex-1 min-w-0 h-8 px-2 text-sm font-semibold text-gray-800 border border-amber-300 rounded-sm bg-white outline-none focus:border-blue-500"
+      />
+      {showList && (
+        // anchored to the card (it is `relative`), just under the top row
+        <div
+          className="absolute inset-x-0 top-[42px] sm:top-[54px] z-30 mx-1 border border-blue-200 rounded-sm bg-white shadow-lg overflow-hidden divide-y divide-gray-100"
+          role="listbox"
+        >
+          <p className="m-0 px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500 bg-gray-50">
+            Already in your items? Link it
+          </p>
+          {matches.map((m, i) => (
+            <MatchOption key={m.id} match={m} active={i === activeIdx} onPick={() => pick(m)} onHover={() => setActiveIdx(i)} />
+          ))}
+          <button
+            type="button"
+            onMouseDown={() => setFocused(false)}
+            className="w-full px-2.5 py-2 text-left text-xs text-amber-700 bg-white hover:bg-amber-50"
+          >
+            Keep "{query}" as a new item
+          </button>
+        </div>
+      )}
+    </>
+  );
+};
+
 // Inline details for a quick-added (NEW) line. One block for both layouts:
 // phone = name on its own row + a sideways-scrolling row of numbers (fits 360px),
 // sm+ = everything on one row under the main row.
@@ -207,148 +316,93 @@ const NewItemStrip = ({
   const label = 'absolute -top-1.5 left-1.5 bg-amber-50 px-1 text-[10px] text-gray-500 leading-none z-10';
 
   const canSearch = !!matcher && !!onAttach;
-  const [focused, setFocused] = useState(false);
-  const [activeIdx, setActiveIdx] = useState(0);
+  // MRP / GST / extra price are optional, so they stay folded until asked for (phone + desktop)
+  const [showMore, setShowMore] = useState(false);
   const query = (item.name || '').trim();
-  const matches = useMemo(
-    () => (canSearch && query.length >= 2 ? matcher!.rank(query, 5, 0.4).map(m => m.item) : []),
-    [canSearch, matcher, query],
-  );
   // Same name as an existing item: saving would be refused, so offer the link right away
   const exact = canSearch && query ? matcher!.exact(query) : undefined;
   const scannedName: string | undefined = item.scannedName;
-  const showList = focused && matches.length > 0;
-  const showSuggestion = canSearch && !focused && !exact && !!suggestion;
+  const showSuggestion = canSearch && !exact && !!suggestion;
 
-  useEffect(() => { setActiveIdx(0); }, [query]);
-
-  const pick = (it: Item) => {
-    setFocused(false);
-    onAttach?.(it);
-  };
-
-  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!showList) return;
-    if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIdx(i => Math.min(matches.length - 1, i + 1)); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIdx(i => Math.max(0, i - 1)); }
-    else if (e.key === 'Enter') { e.preventDefault(); pick(matches[activeIdx]); }
-    else if (e.key === 'Escape') { setFocused(false); }
-  };
+  const pick = (it: Item) => onAttach?.(it);
 
   return (
     <div className="border-t border-amber-200 bg-amber-50">
-    <div className="px-2.5 sm:px-3 pt-2.5 pb-2 flex flex-col sm:flex-row sm:items-center gap-2">
-      <div className="flex items-center gap-2 min-w-0 sm:flex-1">
-        <span
-          className="text-[10px] font-bold tracking-wide uppercase bg-amber-500 text-white px-1.5 py-0.5 rounded-sm flex-shrink-0"
-          title="New item: saved to your items when this bill is saved"
+      <div className="px-2.5 sm:px-3 pt-1.5 pb-1.5 flex flex-col gap-1">
+        <button
+          type="button"
+          onClick={() => setShowMore(v => !v)}
+          aria-expanded={showMore}
+          className="self-start px-0.5 text-xs font-semibold text-blue-600"
         >
-          New
-        </span>
-        <div className="relative flex-1 min-w-0">
-          <label className={label}>{canSearch ? 'Item name · type to find existing' : 'Item name'}</label>
-          <input
-            type="text"
-            value={item.name}
-            onChange={(e) => { onChange('name', e.target.value); setFocused(true); }}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            onKeyDown={onKeyDown}
-            placeholder="Item name"
-            autoComplete="off"
-            enterKeyHint={showList ? 'search' : 'next'}
-            role={canSearch ? 'combobox' : undefined}
-            aria-expanded={canSearch ? showList : undefined}
-            aria-autocomplete={canSearch ? 'list' : undefined}
-            className="w-full h-9 px-2 text-sm border border-amber-300 rounded-sm bg-white outline-none focus:border-blue-500"
-          />
-        </div>
-      </div>
-      <div className="flex items-center gap-2 flex-nowrap overflow-x-auto sm:overflow-visible pt-1.5 sm:pt-0">
-        <div className="relative w-[78px] flex-shrink-0">
-          <label className={label}>MRP</label>
-          <FloatingInput
-            value={Number(item.mrp) > 0 ? String(item.mrp) : ''}
-            onChange={(v) => onChange('mrp', v)}
-            onBlur={() => { }}
-            locked={false}
-            placeholder="0"
-            className={numBox}
-          />
-        </div>
-        <div className="relative w-[60px] flex-shrink-0">
-          <label className={label}>GST%</label>
-          <FloatingInput
-            value={String(Number(tax) || 0)}
-            onChange={(v) => onChange('tax', v)}
-            onBlur={() => { }}
-            locked={false}
-            placeholder="0"
-            className={numBox}
-          />
-        </div>
-        {extraPrice && (
-          <div className="relative w-[84px] flex-shrink-0">
-            <label className={label}>{extraPrice.label}</label>
+          {showMore ? '− Hide details' : `+ MRP, GST, ${extraPrice?.label ?? 'price'}`}
+        </button>
+        <div className={`${showMore ? 'flex' : 'hidden'} items-center gap-2 flex-nowrap overflow-x-auto pt-1.5`}>
+          <div className="relative w-[78px] flex-shrink-0">
+            <label className={label}>MRP</label>
             <FloatingInput
-              value={Number(item[extraPrice.key]) > 0 ? String(item[extraPrice.key]) : ''}
-              onChange={(v) => onChange('extraPrice', v)}
+              value={Number(item.mrp) > 0 ? String(item.mrp) : ''}
+              onChange={(v) => onChange('mrp', v)}
               onBlur={() => { }}
               locked={false}
               placeholder="0"
               className={numBox}
             />
           </div>
-        )}
-        <span className="hidden lg:inline text-[11px] text-amber-700 whitespace-nowrap">Saved to items with this bill</span>
+          <div className="relative w-[60px] flex-shrink-0">
+            <label className={label}>GST%</label>
+            <FloatingInput
+              value={String(Number(tax) || 0)}
+              onChange={(v) => onChange('tax', v)}
+              onBlur={() => { }}
+              locked={false}
+              placeholder="0"
+              className={numBox}
+            />
+          </div>
+          {extraPrice && (
+            <div className="relative w-[84px] flex-shrink-0">
+              <label className={label}>{extraPrice.label}</label>
+              <FloatingInput
+                value={Number(item[extraPrice.key]) > 0 ? String(item[extraPrice.key]) : ''}
+                onChange={(v) => onChange('extraPrice', v)}
+                onBlur={() => { }}
+                locked={false}
+                placeholder="0"
+                className={numBox}
+              />
+            </div>
+          )}
+          <span className="hidden lg:inline text-[11px] text-amber-700 whitespace-nowrap">Saved to items with this bill</span>
+        </div>
       </div>
-    </div>
 
-    {scannedName && scannedName !== query && (
-      <p className="m-0 px-2.5 sm:px-3 pb-2 -mt-1 text-[11px] text-gray-500 truncate" title={scannedName}>
-        On bill: {scannedName}
-      </p>
-    )}
-
-    {showList && (
-      <div className="mx-2.5 sm:mx-3 mb-2.5 border border-blue-200 rounded-sm overflow-hidden divide-y divide-gray-100" role="listbox">
-        <p className="m-0 px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500 bg-gray-50">
-          Already in your items? Link it
+      {scannedName && scannedName !== query && (
+        <p className="m-0 px-2.5 sm:px-3 pb-2 -mt-1 text-[11px] text-gray-500 truncate" title={scannedName}>
+          On bill: {scannedName}
         </p>
-        {matches.map((m, i) => (
-          <MatchOption key={m.id} match={m} active={i === activeIdx} onPick={() => pick(m)} onHover={() => setActiveIdx(i)} />
-        ))}
-        <button
-          type="button"
-          // no preventDefault: pressing this takes focus off the name box, which closes the list
-          onMouseDown={() => setFocused(false)}
-          className="w-full px-2.5 py-2 text-left text-xs text-amber-700 bg-white hover:bg-amber-50"
-        >
-          Keep "{query}" as a new item
-        </button>
-      </div>
-    )}
+      )}
 
-    {exact && !showList && (
-      <div className="mx-2.5 sm:mx-3 mb-2.5 flex items-center gap-2 px-2.5 py-2 rounded-sm bg-white border border-red-200 text-xs text-red-700">
-        <span className="flex-1 min-w-0"><b className="font-semibold">"{exact.name}"</b> is already in your items.</span>
-        <button type="button" onClick={() => pick(exact)} className="flex-shrink-0 h-7 px-2.5 rounded-sm bg-blue-600 text-white font-semibold hover:bg-blue-700">
-          Link
-        </button>
-      </div>
-    )}
+      {exact && (
+        <div className="mx-2.5 sm:mx-3 mb-2.5 flex items-center gap-2 px-2.5 py-2 rounded-sm bg-white border border-red-200 text-xs text-red-700">
+          <span className="flex-1 min-w-0"><b className="font-semibold">"{exact.name}"</b> is already in your items.</span>
+          <button type="button" onClick={() => pick(exact)} className="flex-shrink-0 h-7 px-2.5 rounded-sm bg-blue-600 text-white font-semibold hover:bg-blue-700">
+            Link
+          </button>
+        </div>
+      )}
 
-    {showSuggestion && (
-      <div className="mx-2.5 sm:mx-3 mb-2.5 flex items-center gap-2 px-2.5 py-2 rounded-sm bg-white border border-blue-200 text-xs text-gray-700">
-        <span className="flex-1 min-w-0 truncate">
-          Looks like <b className="font-semibold text-gray-900">{suggestion!.name}</b>
-          {Number((suggestion as any).mrp) > 0 && <span className="text-gray-500"> · MRP {fmtRs((suggestion as any).mrp)}</span>}
-        </span>
-        <button type="button" onClick={() => pick(suggestion!)} className="flex-shrink-0 h-7 px-2.5 rounded-sm bg-blue-600 text-white font-semibold hover:bg-blue-700">
-          Link
-        </button>
-      </div>
-    )}
+      {showSuggestion && (
+        <div className="mx-2.5 sm:mx-3 mb-2.5 flex items-center gap-2 px-2.5 py-2 rounded-sm bg-white border border-blue-200 text-xs text-gray-700">
+          <span className="flex-1 min-w-0 truncate">
+            Looks like <b className="font-semibold text-gray-900">{suggestion!.name}</b>
+            {Number((suggestion as any).mrp) > 0 && <span className="text-gray-500"> · MRP {fmtRs((suggestion as any).mrp)}</span>}
+          </span>
+          <button type="button" onClick={() => pick(suggestion!)} className="flex-shrink-0 h-7 px-2.5 rounded-sm bg-blue-600 text-white font-semibold hover:bg-blue-700">
+            Link
+          </button>
+        </div>
+      )}
     </div>
   );
 };
@@ -382,6 +436,7 @@ export const GenericCartList = <T extends CartItem>({
   newItemExtraPrice,
   focusLineId,
   onAttachNewItem,
+  onQtyUnitChange,
 }: GenericCartListProps<T>) => {
   const fmt = useFormatNumber();
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -432,9 +487,52 @@ export const GenericCartList = <T extends CartItem>({
             ? applyRounding(priceAfterDiscount, settings.enableRounding, settings.roundingInterval)
             : priceAfterDiscount;
 
+          const qr = qtyRules(item);
+
+          // Alternate unit: quantity hamesha base unit me store hoti hai.
+          // Yahan sirf dikhane / type karne ka tareeka badalta hai.
+          const alt = onQtyUnitChange ? qtyAltOf(item) : undefined;
+          const usingAlt = !!alt && item.qtyUnit === alt.unit;
+          const f = usingAlt ? alt!.rate : 1;
+          // Bada pack (box): price/MRP selected unit ke hisaab se. Chhoti unit (kg ke saath gm): price per kg hi rehta hai
+          const pf = f > 1 ? f : 1;
+          // +/- ka step: bada pack = 1 pack, chhoti unit = 50 (50 gm / 50 ml / 50 cm)
+          const altStep = f < 1 ? roundQty(50 * f) : f;
+          const shownQty = usingAlt ? roundQty(item.quantity / f) : item.quantity;
+          const setShownQty = (n: number) => {
+            if (!usingAlt || (n as any) === '') return onQuantityChange(item.id, n);
+            const base = n * f;
+            // countable base (pcs) me kabhi fractional pcs nahi
+            onQuantityChange(item.id, isLooseUnit(alt!.baseUnit) ? roundQty(base) : Math.round(base));
+          };
+          const canDecAlt = roundQty(item.quantity - altStep) >= Math.max(f, qr.minQty);
+          const qtyUnitSelect = alt ? (
+            <select
+              value={usingAlt ? alt.unit : 'base'}
+              onChange={(e) => onQtyUnitChange!(item.id, e.target.value)}
+              disabled={!item.isEditable}
+              title={`${item.quantity} ${alt.baseUnit}`}
+              aria-label="Quantity unit"
+              className="h-9 w-[58px] flex-shrink-0 rounded border border-slate-300 bg-white px-1 text-xs text-gray-700 focus:border-blue-500"
+            >
+              <option value="base">{alt.baseUnit}</option>
+              <option value={alt.unit}>{alt.unit}</option>
+            </select>
+          ) : null;
+
           const displayPrice = item.customPrice !== undefined && item.customPrice !== null
             ? String(item.customPrice)
             : calculatedRoundedPrice.toFixed(2);
+
+          // Alternate unit me price/MRP selected unit ke hisaab se dikhte hain (store base me hi hota hai)
+          const shownPrice = pf !== 1 && displayPrice !== ''
+            ? String(Math.round((parseFloat(displayPrice) || 0) * pf * 100) / 100)
+            : displayPrice;
+          const onShownPriceChange = (val: string) => {
+            if (pf === 1 || val === '') return onCustomPriceChange(item.id, val);
+            const n = parseFloat(val);
+            onCustomPriceChange(item.id, isNaN(n) ? '' : String(n / pf));
+          };
 
           // A quick-added item has no saved price to protect: its price is always typed here
           const isNewLine = item.isNewItem === true;
@@ -448,9 +546,10 @@ export const GenericCartList = <T extends CartItem>({
             onTouchEnd: onPricePressEnd,
             onClick: onPriceClick,
           };
-
           const isZeroPrice = !isNewLine && displayPrice !== '' && Number(displayPrice) === 0;
           const isUnlinked = typeof item.name === 'string' && item.name.includes('(Not in DB)');
+          // floating labels must match the card colour (yellow on NEW lines)
+          const labelBg = isNewLine ? 'bg-amber-50' : 'bg-white';
 
           const netPrice = parseFloat(displayPrice) || 0;
           const lineSubtotal = Math.round(((netPrice + (Number(item.addOnAmount) || 0)) * (item.quantity || 1)) * 100) / 100;
@@ -470,8 +569,8 @@ export const GenericCartList = <T extends CartItem>({
           return (
             <div
               key={item.id}
-              className={`rounded-sm border overflow-hidden shadow-sm ${isNewLine
-                ? 'bg-white border-amber-300'
+              className={`relative rounded-sm border shadow-sm ${isNewLine ? '' : 'overflow-hidden'} ${isNewLine
+                ? 'bg-amber-50 border-amber-300'
                 : isZeroPrice
                   ? 'bg-red-50 border-red-200'
                   : isUnlinked
@@ -498,31 +597,50 @@ export const GenericCartList = <T extends CartItem>({
                     </button>
 
 
-                    <div className="min-w-0">
-                      <h3
-                        className={`font-semibold text-gray-800 text-sm ${onNameClick ? 'cursor-pointer hover:text-blue-600' : ''}`}
-                        title={item.name}
-                        onClick={onNameClick ? () => onNameClick(item) : undefined}
-                      >
-                        {item.name.slice(0, 30) || 'Unnamed Item'}
-                      </h3>
-                      {item.addOnText && (
-                        <p
-                          className={`m-0 mt-0.5 text-[11px] leading-[14px] text-blue-600 [overflow-wrap:anywhere] ${onNameClick ? 'cursor-pointer' : ''}`}
-                          onClick={onNameClick ? () => onNameClick(item) : undefined}
+                    {isNewLine && onNewItemFieldChange ? (
+                      <>
+                        <span
+                          className="text-[10px] font-bold tracking-wide uppercase bg-amber-500 text-white px-1.5 py-0.5 rounded-sm flex-shrink-0"
+                          title="New item: saved to your items when this bill is saved"
                         >
-                          + {item.addOnText}
-                        </p>
-                      )}
-                    </div>
-                    {item.tierLabel && (
-                      <span className="text-[9px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-sm font-semibold flex-shrink-0">
-                        {item.tierLabel}
-                      </span>
+                          New
+                        </span>
+                        <NewItemNameField
+                          item={item}
+                          matcher={matcher}
+                          onChange={(v) => onNewItemFieldChange(item.id, 'name', v)}
+                          onAttach={onAttachNewItem ? (picked) => onAttachNewItem(item.id, picked) : undefined}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <div className="min-w-0">
+                          <h3
+                            className={`font-semibold text-gray-800 text-sm ${onNameClick ? 'cursor-pointer hover:text-blue-600' : ''}`}
+                            title={item.name}
+                            onClick={onNameClick ? () => onNameClick(item) : undefined}
+                          >
+                            {item.name.slice(0, 30) || 'Unnamed Item'}
+                          </h3>
+                          {item.addOnText && (
+                            <p
+                              className={`m-0 mt-0.5 text-[11px] leading-[14px] text-blue-600 [overflow-wrap:anywhere] ${onNameClick ? 'cursor-pointer' : ''}`}
+                              onClick={onNameClick ? () => onNameClick(item) : undefined}
+                            >
+                              + {item.addOnText}
+                            </p>
+                          )}
+                        </div>
+                        {item.tierLabel && (
+                          <span className="text-[9px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-sm font-semibold flex-shrink-0">
+                            {item.tierLabel}
+                          </span>
+                        )}
+                        {item.unit ? (
+                          <span className="text-[11px] text-gray-400 flex-shrink-0">{item.unit}</span>
+                        ) : null}
+                      </>
                     )}
-                    {item.unit ? (
-                      <span className="text-[11px] text-gray-400 flex-shrink-0">{item.unit}</span>
-                    ) : null}
                   </div>
 
 
@@ -550,12 +668,12 @@ export const GenericCartList = <T extends CartItem>({
                 </div>
 
                 {/* Row 2: MRP | Disc% | Net Price | Qty */}
-                <div className="border-t border-gray-100 px-2 py-2 flex items-center gap-1 flex-nowrap overflow-x-auto">
+                <div className={`border-t ${isNewLine ? 'border-amber-200' : 'border-gray-100'} px-2 py-2 flex items-center gap-1 flex-nowrap overflow-x-auto`}>
 
                   {!settings.hideMrp && (
                     <div className="flex flex-col items-center flex-shrink-0 min-w-[34px]">
                       <span className="text-[9px] text-gray-500 leading-none mb-0.5">{priceLabel}</span>
-                      <span className="text-[9px] text-gray-500 leading-none">₹{currentBasePrice.toFixed()}</span>
+                      <span className="text-[9px] text-gray-500 leading-none">₹{(currentBasePrice * pf).toFixed()}</span>
                     </div>
                   )}
 
@@ -569,8 +687,7 @@ export const GenericCartList = <T extends CartItem>({
                       onTouchEnd={onDiscountPressEnd}
                       onClick={onDiscountClick}
                     >
-                      <label className="absolute -top-1 left-2 bg-white px-1 text-[10px] text-gray-500 leading-none z-10">Disc%</label>
-                      <FloatingInput
+                      <label className={`absolute -top-1 left-2 ${labelBg} px-1 text-[10px] text-gray-500 leading-none z-10`}>Disc%</label>                      <FloatingInput
                         value={item.discount !== undefined ? String(item.discount) : ''}
                         onChange={handleDiscountChange}
                         onBlur={() => {
@@ -587,7 +704,7 @@ export const GenericCartList = <T extends CartItem>({
                   )}
                   {settings.enableItemWiseDiscount && settings.enableDiscount2 && (
                     <div className="relative w-13 flex-shrink-0">
-                      <label className="absolute -top-1 left-2 bg-white px-1 text-[10px] text-gray-500 leading-none z-10">Disc2%</label>
+                      <label className={`absolute -top-1 left-2 ${labelBg} px-1 text-[10px] text-gray-500 leading-none z-10`}>Disc2%</label>
                       <FloatingInput
                         value={item.discount2 !== undefined ? String(item.discount2) : ''}
                         onChange={(val) => onDiscount2Change(item.id, val)}
@@ -607,12 +724,12 @@ export const GenericCartList = <T extends CartItem>({
                     className="relative flex-1 min-w-[70px]"
                     {...pricePressProps}
                   >
-                    <label className="absolute -top-1 left-3.5 bg-white px-1 text-[10px] text-gray-500 leading-none z-10">Net Price</label>
+                    <label className={`absolute -top-1 left-3.5 ${labelBg} px-1 text-[10px] text-gray-500 leading-none z-10`}>Net Price</label>
                     <div className={`flex items-center border border-slate-300 rounded px-2 h-9 ${priceLocked ? 'bg-gray-50' : ''}`}>
                       <span className="text-xs text-gray-500 mr-1">₹</span>
                       <FloatingInput
-                        value={displayPrice}
-                        onChange={(val) => onCustomPriceChange(item.id, val)}
+                        value={shownPrice}
+                        onChange={onShownPriceChange}
                         onBlur={() => {
                           if (displayPrice === '' || item.customPrice === '') {
                             onCustomPriceChange(item.id, String(calculatedRoundedPrice));
@@ -628,30 +745,23 @@ export const GenericCartList = <T extends CartItem>({
 
                   <div
                     className="flex items-center border border-slate-300 rounded h-9 flex-shrink-0 transition-[width] duration-150"
-                    style={{ width: getQtyWidth(item.quantity) }}
+                    style={{ width: getQtyWidth(shownQty) }}
                   >
                     <button
-                      onClick={() => {
-                        const step = 1;
-                        const moq = Number(item.moq) || 1;
-                        const currentQty = item.quantity || step;
-                        const nextQty = currentQty - step;
-                        onQuantityChange(item.id, Math.max(moq, nextQty));
-                      }}
-                      disabled={item.quantity <= (Number(item.moq) || 1) || !item.isEditable}
+                      onClick={() => onQuantityChange(item.id, usingAlt ? roundQty(item.quantity - altStep) : qr.dec(item.quantity))}
+                      disabled={(usingAlt ? !canDecAlt : !qr.canDec(item.quantity)) || !item.isEditable}
                       className="text-gray-600 hover:bg-gray-100 disabled:text-gray-300 disabled:cursor-not-allowed text-lg leading-none flex items-center justify-center h-full w-6 flex-shrink-0 border-r border-slate-300"
                     >−</button>
                     <div className="flex-1 min-w-0 h-full flex items-center justify-center">
                       <FloatingInput
-                        value={String(item.quantity)}
+                        value={String(shownQty)}
                         onChange={(val) => {
                           const num = parseFloat(val);
-                          onQuantityChange(item.id, isNaN(num) ? '' as any : num);
+                          setShownQty(isNaN(num) ? '' as any : num);
                         }}
                         onBlur={() => {
-                          const moq = Number(item.moq) || 1;
-                          if (!item.quantity || item.quantity < moq) {
-                            onQuantityChange(item.id, moq);
+                          if (!item.quantity || item.quantity < qr.minQty) {
+                            onQuantityChange(item.id, qr.resetTo);
                           }
                         }}
                         locked={!item.isEditable}
@@ -659,14 +769,12 @@ export const GenericCartList = <T extends CartItem>({
                       />
                     </div>
                     <button
-                      onClick={() => {
-                        const step = 1;
-                        onQuantityChange(item.id, (item.quantity || step) + step);
-                      }}
+                      onClick={() => onQuantityChange(item.id, usingAlt ? roundQty(item.quantity + altStep) : qr.inc(item.quantity))}
                       disabled={!item.isEditable}
                       className="text-gray-600 hover:bg-gray-100 disabled:text-gray-300 disabled:cursor-not-allowed text-lg leading-none flex items-center justify-center h-full w-6 flex-shrink-0 border-l border-slate-300"
                     >+</button>
                   </div>
+                  {qtyUnitSelect}
 
                 </div>
               </div>
@@ -675,7 +783,7 @@ export const GenericCartList = <T extends CartItem>({
                   DESKTOP  (md and above)
                   Single row: trash | name+edit | MRP | Disc% | Net Price | Subtotal | Qty
               ════════════════════════════════════════ */}
-              <div className="hidden sm:flex items-center gap-2 px-3 py-2.5 bg-white">
+              <div className={`hidden sm:flex items-center gap-2 px-3 py-2.5 ${isNewLine ? 'bg-amber-50' : 'bg-white'}`}>
 
 
 
@@ -690,23 +798,40 @@ export const GenericCartList = <T extends CartItem>({
 
                 {/* Name + unit + edit */}
                 <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                  <div className="min-w-0 flex flex-col">
-                    <span
-                      className={`text-sm font-medium text-gray-800 truncate ${onNameClick ? 'cursor-pointer hover:text-blue-600' : ''}`}
-                      onClick={onNameClick ? () => onNameClick(item) : undefined}
-                    >
-                      {item.name ? renderItemName(item.name) : 'Unnamed Item'}
-                    </span>
-                    {item.addOnText && (
+                  {isNewLine && onNewItemFieldChange ? (
+                    <>
                       <span
-                        className={`text-[11px] leading-[14px] text-blue-600 truncate ${onNameClick ? 'cursor-pointer' : ''}`}
-                        title={item.addOnText}
+                        className="text-[10px] font-bold tracking-wide uppercase bg-amber-500 text-white px-1.5 py-0.5 rounded-sm flex-shrink-0"
+                        title="New item: saved to your items when this bill is saved"
+                      >
+                        New
+                      </span>
+                      <NewItemNameField
+                        item={item}
+                        matcher={matcher}
+                        onChange={(v) => onNewItemFieldChange(item.id, 'name', v)}
+                        onAttach={onAttachNewItem ? (picked) => onAttachNewItem(item.id, picked) : undefined}
+                      />
+                    </>
+                  ) : (
+                    <div className="min-w-0 flex flex-col">
+                      <span
+                        className={`text-sm font-medium text-gray-800 truncate ${onNameClick ? 'cursor-pointer hover:text-blue-600' : ''}`}
                         onClick={onNameClick ? () => onNameClick(item) : undefined}
                       >
-                        + {item.addOnText}
+                        {item.name ? renderItemName(item.name) : 'Unnamed Item'}
                       </span>
-                    )}
-                  </div>
+                      {item.addOnText && (
+                        <span
+                          className={`text-[11px] leading-[14px] text-blue-600 truncate ${onNameClick ? 'cursor-pointer' : ''}`}
+                          title={item.addOnText}
+                          onClick={onNameClick ? () => onNameClick(item) : undefined}
+                        >
+                          + {item.addOnText}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {item.tierLabel && (
                     <span className="text-[9px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-sm font-semibold flex-shrink-0">
                       {item.tierLabel}
@@ -735,7 +860,7 @@ export const GenericCartList = <T extends CartItem>({
                 {!settings.hideMrp && (
                   <div className="flex flex-col items-center flex-shrink-0 min-w-[36px]">
                     <span className="text-[10px] text-gray-500 leading-none mb-0.5">{priceLabel}</span>
-                    <span className="text-xs text-gray-500 leading-none">₹{fmt(currentBasePrice, 0)}</span>
+                    <span className="text-xs text-gray-500 leading-none">₹{fmt(currentBasePrice * pf, 0)}</span>
                   </div>
                 )}
 
@@ -750,7 +875,7 @@ export const GenericCartList = <T extends CartItem>({
                     onTouchEnd={onDiscountPressEnd}
                     onClick={onDiscountClick}
                   >
-                    <label className="absolute -top-1 left-2 bg-white px-1 text-[10px] text-gray-500 leading-none z-10">Disc%</label>
+                    <label className={`absolute -top-1 left-2 ${labelBg} px-1 text-[10px] text-gray-500 leading-none z-10`}>Disc%</label>
                     <FloatingInput
                       value={item.discount !== undefined ? String(item.discount) : ''}
                       onChange={(val) => onDiscountChange(item.id, val)}
@@ -769,7 +894,7 @@ export const GenericCartList = <T extends CartItem>({
                 {/* Disc2% — floating label box */}
                 {settings.enableItemWiseDiscount && settings.enableDiscount2 && (
                   <div className="relative w-14 flex-shrink-0">
-                    <label className="absolute -top-1 left-2 bg-white px-1 text-[10px] text-gray-500 leading-none z-10">Disc2%</label>
+                    <label className={`absolute -top-1 left-2 ${labelBg} px-1 text-[10px] text-gray-500 leading-none z-10`}>Disc2%</label>
                     <FloatingInput
                       value={item.discount2 !== undefined ? String(item.discount2) : ''}
                       onChange={(val) => onDiscount2Change(item.id, val)}
@@ -790,12 +915,12 @@ export const GenericCartList = <T extends CartItem>({
                   className="relative w-24 flex-shrink-0"
                   {...pricePressProps}
                 >
-                  <label className="absolute -top-1 left-3.5 bg-white px-1 text-[10px] text-gray-500 leading-none z-10">Net Price</label>
+                  <label className={`absolute -top-1 left-3.5 ${labelBg} px-1 text-[10px] text-gray-500 leading-none z-10`}>Net Price</label>
                   <div className={`flex items-center border border-slate-300 rounded px-2 h-9 ${priceLocked ? 'bg-gray-50' : ''}`}>
                     <span className="text-xs text-gray-500 mr-1">₹</span>
                     <FloatingInput
-                      value={displayPrice}
-                      onChange={(val) => onCustomPriceChange(item.id, val)}
+                      value={shownPrice}
+                      onChange={onShownPriceChange}
                       onBlur={() => {
                         if (displayPrice === '' || item.customPrice === '') {
                           onCustomPriceChange(item.id, String(calculatedRoundedPrice));
@@ -813,10 +938,11 @@ export const GenericCartList = <T extends CartItem>({
                 {/* Qty selector */}
                 <div
                   className="flex items-center border border-slate-300 rounded h-9 flex-shrink-0 transition-[width] duration-150"
-                  style={{ width: getQtyWidth(item.quantity) }}
+                  style={{ width: getQtyWidth(shownQty) }}
                 >
                   <button
                     onClick={() => {
+                      if (usingAlt) { onQuantityChange(item.id, roundQty(item.quantity - altStep)); return; }
                       const step = 1;
                       const moq = Number(item.moq) || 1;
                       const currentQty = item.quantity || step;
@@ -824,20 +950,14 @@ export const GenericCartList = <T extends CartItem>({
                       const nextQty = currentQty - step;
                       onQuantityChange(item.id, Math.max(moq, nextQty));
                     }}
-                    disabled={item.quantity <= (Number(item.moq) || 1) || !item.isEditable}
+                    disabled={(usingAlt ? !canDecAlt : item.quantity <= (Number(item.moq) || 1)) || !item.isEditable}
                     className="text-gray-600 hover:bg-gray-100 disabled:text-gray-300 disabled:cursor-not-allowed text-lg leading-none flex items-center justify-center h-full w-6 flex-shrink-0 border-r border-slate-300"
                   >−</button>
                   <div className="flex-1 min-w-0 h-full flex items-center justify-center">
-                    <FloatingInput
-                      value={String(item.quantity)}
-                      onChange={(val) => {
-                        const num = parseFloat(val);
-                        onQuantityChange(item.id, isNaN(num) ? '' as any : num);
-                      }}
+                    <FloatingInput value={String(shownQty)} onChange={(val) => { const num = parseFloat(val); setShownQty(isNaN(num) ? '' as any : num); }}
                       onBlur={() => {
-                        const moq = Number(item.moq) || 1;
-                        if (!item.quantity || item.quantity < moq) {
-                          onQuantityChange(item.id, moq);
+                        if (!item.quantity || item.quantity < qr.minQty) {
+                          onQuantityChange(item.id, qr.resetTo);
                         }
                       }}
                       locked={!item.isEditable}
@@ -846,13 +966,14 @@ export const GenericCartList = <T extends CartItem>({
                   </div>
                   <button
                     onClick={() => {
-                      const step = 1;
-                      onQuantityChange(item.id, (item.quantity || step) + step);
+                      const step = usingAlt ? altStep : 1;
+                      onQuantityChange(item.id, roundQty((item.quantity || step) + step));
                     }}
                     disabled={!item.isEditable}
                     className="text-gray-600 hover:bg-gray-100 disabled:text-gray-300 disabled:cursor-not-allowed text-lg leading-none flex items-center justify-center h-full w-6 flex-shrink-0 border-l border-slate-300"
                   >+</button>
                 </div>
+                {qtyUnitSelect}
                 {/* Subtotal — label above amount, after Net Price */}
                 <div className="flex flex-col items-center flex-shrink-0 min-w-[64px]">
                   <span className="text-[10px] text-gray-500 leading-none mb-0.5">Subtotal</span>

@@ -43,6 +43,8 @@ interface ScanLogEntry {
 const FORMATS = [
     Html5QrcodeSupportedFormats.QR_CODE,
     Html5QrcodeSupportedFormats.CODE_128,
+    Html5QrcodeSupportedFormats.CODE_39,
+    Html5QrcodeSupportedFormats.ITF,
     Html5QrcodeSupportedFormats.EAN_13,
     Html5QrcodeSupportedFormats.EAN_8,
     Html5QrcodeSupportedFormats.UPC_A,
@@ -53,14 +55,10 @@ const FORMATS = [
 // finishes, so 25 fps = 40ms idle. On iOS the JS decoder itself is the slow
 // part, so a shorter idle gap means noticeably more attempts per second.
 const FPS = 25;
-// Zoom the camera starts at on devices that decode in JS (iPhone: Safari and
-// Chrome on iOS have no native BarcodeDetector). The JS decoder only sees a
-// scan-box-sized canvas (~300 CSS px), so a barcode has to fill the box, and
-// at 1x modern iPhones can't focus that close. At 2x the phone stays far
-// enough back to focus while the barcode still fills the box.
-const JS_DECODER_START_ZOOM = 2;
-const hasNativeBarcodeDetector = () =>
-    typeof window !== 'undefined' && 'BarcodeDetector' in window;
+// Zoom the camera starts at on every device. Small barcodes must fill the
+// scan box, and at 1x most phones cannot focus that close. At 2x the phone
+// stays far enough back to focus while the barcode still fills the box.
+const START_ZOOM = 2;
 // Codes are accepted on the first read. ZXing / BarcodeDetector already verify
 // the EAN/UPC check digit, and requiring two identical reads made slow decoders
 // (iOS has no native BarcodeDetector) miss most scans.
@@ -71,7 +69,7 @@ const REPEAT_GAP_MS = 1000;
 const REPEAT_MIN_MS = 1500;
 
 const zoomTarget = (range: { min: number; max: number }) =>
-    Math.min(range.max, Math.max(range.min, JS_DECODER_START_ZOOM));
+    Math.min(range.max, Math.max(range.min, START_ZOOM));
 
 const safeStop = async (scanner: Html5Qrcode) => {
     try {
@@ -214,10 +212,19 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
             if (busy) return;
 
             if (!continuousRef.current) {
-                // Single-shot: hand the code over once; parent closes us.
                 finished = true;
                 beep(true);
-                void onScanRef.current(code);
+                // If the parent did not accept the code, allow scanning again after a
+                // short pause so the scanner does not stay locked.
+                Promise.resolve(onScanRef.current(code))
+                    .then(outcome => {
+                        if (outcome && outcome.status !== 'added') {
+                            window.setTimeout(() => { finished = false; }, 1500);
+                        }
+                    })
+                    .catch(() => {
+                        window.setTimeout(() => { finished = false; }, 1500);
+                    });
                 return;
             }
 
@@ -231,22 +238,28 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
             // more pixels per bar; height is kept moderate because the JS
             // decoder (iOS) binarises the whole box on every frame for QR.
             : (vw: number, vh: number) => {
-                const width = Math.max(120, Math.floor(Math.min(vw * 0.9, 420)));
-                const height = Math.max(120, Math.floor(Math.min(vh * 0.85, width * 0.65)));
+                // Wide box: barcodes are horizontal, so width matters most for decoding.
+                const width = Math.max(120, Math.floor(Math.min(vw * 0.95, 600)));
+                const height = Math.max(120, Math.floor(Math.min(vh * 0.85, width * 0.5)));
                 return { width, height };
             };
 
         const scanConfig = {
             fps: FPS,
             qrbox,
-            // Camera images are never mirrored, so skip the second (flipped)
-            // decode attempt the library otherwise makes on every frame.
             disableFlip: true,
+            // Request a higher resolution stream so thin bars of small barcodes get
+            // more pixels. 4:3 keeps the preview height the same as before.
+            videoConstraints: {
+                facingMode: 'environment',
+                width: { ideal: 1280 },
+                height: { ideal: 960 },
+            },
         };
 
-        // Reads torch/zoom support. On JS-decoder devices (iPhone) it also
-        // starts at 2x zoom, see JS_DECODER_START_ZOOM. Focus/resolution are
-        // left alone (changing them after start hurt focus on some phones).
+        // Reads torch/zoom support and starts at 2x zoom on every device,
+        // see START_ZOOM. Focus/resolution are left alone here (changing
+        // them after start hurt focus on some phones).
         const afterStart = async (scanner: Html5Qrcode) => {
             try {
                 const camCaps = scanner.getRunningTrackCameraCapabilities();
@@ -255,13 +268,11 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
                 if (!cancelled && zoom.isSupported() && zoom.max() > zoom.min()) {
                     const range = { min: zoom.min(), max: zoom.max() };
                     setZoomRange(range);
-                    if (!hasNativeBarcodeDetector()) {
-                        try {
-                            await zoom.apply(zoomTarget(range));
-                            if (!cancelled) setZoomed(true);
-                        } catch (err) {
-                            console.error('Auto zoom failed:', err);
-                        }
+                    try {
+                        await zoom.apply(zoomTarget(range));
+                        if (!cancelled) setZoomed(true);
+                    } catch (err) {
+                        console.error('Auto zoom failed:', err);
                     }
                 }
             } catch {

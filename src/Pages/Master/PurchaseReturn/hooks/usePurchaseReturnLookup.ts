@@ -14,7 +14,7 @@ import {
 import { db } from '../../../../lib/Firebase';
 import { ROUTES } from '../../../../constants/routes.constants';
 import { useCatalogueData } from '../../../../context/CatalogueDataContext';
-import type { Item } from '../../../../constants/models';
+import { isLooseUnit, roundQty, type Item } from '../../../../constants/models';
 import { State } from '../../../../enums';
 import type { PurchaseData, TransactionItem, ReturnCartItem, Party } from '../purchaseReturn.types';
 
@@ -313,8 +313,9 @@ export const usePurchaseReturnLookup = ({
 
                 // --- VALIDATION LOGIC ---
                 if (field === 'quantity') {
-                    const maxQty = item.maxReturnQuantity || 0;
-                    const newQty = Number(value);
+                                       const maxQty = item.maxReturnQuantity || 0;
+                    const loose = isLooseUnit(item.unit);
+                    const newQty = loose ? roundQty(Number(value)) : Number(value);
 
                     if (newQty > maxQty) {
                         setModal({
@@ -322,8 +323,10 @@ export const usePurchaseReturnLookup = ({
                             type: State.ERROR
                         });
                         updatedValue = maxQty;
-                    } else if (newQty < 1) {
-                        updatedValue = 1;
+                    } else if (loose ? newQty <= 0 : newQty < 1) {
+                        updatedValue = loose ? Math.min(1, maxQty) : 1;
+                    } else if (loose) {
+                        updatedValue = newQty;
                     }
                 }
 

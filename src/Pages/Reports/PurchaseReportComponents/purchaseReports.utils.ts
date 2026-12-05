@@ -1,3 +1,5 @@
+import { roundQty } from '../../../constants/models';
+
 interface PurchaseItem {
   name: string;
   purchasePrice: number;
@@ -36,7 +38,7 @@ export const formatDate = (timestamp: number): string => {
 export { formatDateForInput } from '../SalesReportComponents/salesReport.utils';
 
 export const getPurchaseItemCount = (purchase: PurchaseRecord): number =>
-  (purchase.items || []).reduce((sum, i) => sum + (Number(i.quantity) || 0), 0);
+  roundQty((purchase.items || []).reduce((sum, i) => sum + (Number(i.quantity) || 0), 0));
 
 export const hasSupplier = (purchase: PurchaseRecord): boolean => {
   const name = (purchase.partyName || '').trim().toLowerCase();

@@ -12,7 +12,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../../../lib/Firebase';
 import { useCatalogueData } from '../../../../context/CatalogueDataContext';
-import type { Item } from '../../../../constants/models';
+import { isLooseUnit, roundQty, type Item } from '../../../../constants/models';
 import { State } from '../../../../enums';
 import { applyRounding } from '../../Sales';
 import { toCurrency } from '../salesReturn.calculations';
@@ -276,12 +276,16 @@ export const useSalesReturnLookup = ({
 
                 if (field === 'quantity' && (item as any).maxReturnQuantity !== undefined) {
                     const maxQty = (item as any).maxReturnQuantity;
-                    const newQty = Number(value);
+                    const loose = isLooseUnit((item as any).unit);
+                    const newQty = loose ? roundQty(Number(value)) : Number(value);
                     if (newQty > maxQty) {
                         setModal({ message: `Cannot return ${newQty} items. Only ${maxQty} were purchased.`, type: State.ERROR });
                         updatedValue = maxQty;
-                    } else if (newQty < 1) {
-                        updatedValue = 1;
+                    } else if (loose ? newQty <= 0 : newQty < 1) {
+                        // loose (kg/ltr...) me 1 se kam chalta hai, par bill ki quantity se zyada kabhi nahi
+                        updatedValue = loose ? Math.min(1, maxQty) : 1;
+                    } else if (loose) {
+                        updatedValue = newQty;
                     }
                 }
 

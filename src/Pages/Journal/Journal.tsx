@@ -326,6 +326,7 @@ const Journal: React.FC = () => {
     showQrModal, setShowQrModal,
     sendingPdf,
     showPrintSubMenu, setShowPrintSubMenu,
+    enableDuplicate,
     enableTriplicate,
     billType, setBillType,
     handlePdfAction,
@@ -406,7 +407,7 @@ const Journal: React.FC = () => {
   const handlePurchasePrint = async (invoice: Invoice) => {
     const purchase = await fetchPurchaseDoc(invoice);
     if (!purchase) {
-      setModal({ message: 'Purchase bill load nahi ho paya. Please try again.', type: State.ERROR });
+      setModal({ message: 'Could not load the purchase bill. Please try again.', type: State.ERROR });
       return;
     }
     await printPurchasePdf(purchase);
@@ -415,7 +416,7 @@ const Journal: React.FC = () => {
   const handlePurchaseShare = async (invoice: Invoice) => {
     const purchase = await fetchPurchaseDoc(invoice);
     if (!purchase) {
-      setModal({ message: 'Purchase bill load nahi ho paya. Please try again.', type: State.ERROR });
+      setModal({ message: 'Could not load the purchase bill. Please try again.', type: State.ERROR });
       return;
     }
     await sharePurchasePdf(purchase);
@@ -437,14 +438,14 @@ const Journal: React.FC = () => {
       .filter((e): e is NonNullable<typeof e> => e !== null);
 
     if (entries.length === 0) {
-      setModal({ message: 'Is bill ke kisi item ka barcode nahi mila, label print nahi ho sakta.', type: State.ERROR });
+      setModal({ message: 'None of the items on this bill have a barcode, so labels cannot be printed.', type: State.ERROR });
       return;
     }
 
     try {
       await printItemLabels(currentUser.companyId, entries);
     } catch (e: any) {
-      setModal({ message: e?.message || 'Label print nahi ho paya.', type: State.ERROR });
+      setModal({ message: e?.message || 'Could not print labels.', type: State.ERROR });
     }
   };
   const totalUnpaidAmount = useMemo(() => {
@@ -606,6 +607,7 @@ const Journal: React.FC = () => {
           setInvoiceToPrint={setInvoiceToPrint}
           setShowPrintSubMenu={setShowPrintSubMenu}
           isPosBasicPlan={isPosBasicPlan}
+          enableDuplicate={enableDuplicate}
           billType={billType}
           setBillType={setBillType}
           sendingPdf={sendingPdf}

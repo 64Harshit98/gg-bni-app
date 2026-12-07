@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import { fetchCataloguePreviousBalance } from '../../../lib/partyBalance';
@@ -75,7 +75,7 @@ const buildBillItems = async (
             base64Image = await convertImageUrlToBase64(catalogImageUrl, item.name);
         }
         if (!base64Image) {
-            console.warn(`⚠️ Item [${item.name}] ki image Order aur Catalog dono mein nahi mili.`);
+            console.warn(`⚠️ Item [${item.name}] has no image in either the order or the catalogue.`);
         }
 
         const basePriceForDiscount = mrp > 0 ? mrp : salesPrice;
@@ -293,13 +293,35 @@ export const useOrderCommunication = ({
     const navigate = useNavigate();
 
     const [selectedOrderForAction, setSelectedOrderForAction] = useState<Order | null>(null);
-       const [pdfLoadingOrderId, setPdfLoadingOrderId] = useState<string | null>(null);
+    const [pdfLoadingOrderId, setPdfLoadingOrderId] = useState<string | null>(null);
     // Share ka apna loading state, taaki Print button ke saath na ghume
     const [sharingOrderId, setSharingOrderId] = useState<string | null>(null);
     const [showQrModal, setShowQrModal] = useState<Order | null>(null);
     const [sendingPdf, setSendingPdf] = useState(false);
     const [showPrintSubMenu, setShowPrintSubMenu] = useState(false);
+    const [enableDuplicate, setEnableDuplicate] = useState(false);
+    const [enableTriplicate, setEnableTriplicate] = useState(false);
     const [billType, setBillType] = useState<'estimate' | 'bill'>('bill');
+
+    // Bill settings se duplicate / triplicate flags (shared doc: settings/bill)
+    useEffect(() => {
+        const fetchBillSettings = async () => {
+            if (!currentUser?.companyId) return;
+            try {
+                const snap = await getDoc(doc(db, 'companies', currentUser.companyId, 'settings', 'bill'));
+                if (snap.exists()) {
+                    const d = snap.data();
+                    // Purane docs mein enableDuplicate nahi hota: triplicate ON tha to duplicate ON maano
+                    const dup = d.enableDuplicate ?? !!d.enableTriplicate;
+                    setEnableDuplicate(dup);
+                    setEnableTriplicate(dup && !!d.enableTriplicate);
+                }
+            } catch (err) {
+                console.error('Error fetching bill settings for duplicate flag:', err);
+            }
+        };
+        fetchBillSettings();
+    }, [currentUser?.companyId]);
 
     const blobToBase64 = (blob: Blob): Promise<string> => {
         return new Promise((resolve, reject) => {
@@ -748,7 +770,7 @@ export const useOrderCommunication = ({
 
     // Opens the OS share sheet with the order bill PDF attached (Web Share API, files).
     const handleSharePdf = async (Order: Order) => {
-                if (!currentUser?.companyId) return;
+        if (!currentUser?.companyId) return;
 
         setSharingOrderId(Order.id);
 
@@ -820,7 +842,7 @@ export const useOrderCommunication = ({
             // User closed the share sheet: not an error
             if (err?.name !== 'AbortError') {
                 console.error('Share PDF Error:', err);
-                                setModal({ message: 'Failed to share order bill PDF.', type: State.ERROR });
+                setModal({ message: 'Failed to share order bill PDF.', type: State.ERROR });
             }
         } finally {
             setSharingOrderId(null);
@@ -829,11 +851,13 @@ export const useOrderCommunication = ({
 
     return {
         selectedOrderForAction, setSelectedOrderForAction,
-                pdfLoadingOrderId, setPdfLoadingOrderId,
+        pdfLoadingOrderId, setPdfLoadingOrderId,
         sharingOrderId,
         showQrModal, setShowQrModal,
         sendingPdf, setSendingPdf,
         showPrintSubMenu, setShowPrintSubMenu,
+        enableDuplicate,
+        enableTriplicate,
         billType, setBillType,
         handlePdfAction,
         handleSendWhatsapp,

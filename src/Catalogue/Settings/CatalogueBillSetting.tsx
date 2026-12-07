@@ -17,6 +17,7 @@ export interface BillSettingsData {
     termsAndConditions: string;
     signatureBase64?: string;
     whatsappExtraMessage?: string;
+    enableDuplicate?: boolean;
     enableTriplicate?: boolean;
     enableWatermark?: boolean;
     discountDisplayFormat?: 'amount' | 'percentage';
@@ -418,8 +419,10 @@ const BillPreview: React.FC<{
             <div className="bg-orange-50/60 p-3.5 grid gap-2.5">
                 <div className="flex items-center gap-2">
                     <b className="text-sm flex-1">Bill preview</b>
-                    {settings.enableTriplicate && (
-                        <span className="text-[11px] font-semibold tracking-wide px-2.5 py-0.5 bg-orange-50 text-slate-600 border border-orange-100 rounded-sm whitespace-nowrap">3 copies</span>
+                    {settings.enableDuplicate && (
+                        <span className="text-[11px] font-semibold tracking-wide px-2.5 py-0.5 bg-orange-50 text-slate-600 border border-orange-100 rounded-sm whitespace-nowrap">
+                            {settings.enableTriplicate ? '3 copies' : '2 copies'}
+                        </span>
                     )}
                     <span className="text-[11px] font-semibold tracking-wide px-2.5 py-0.5 bg-orange-100 text-orange-600 border border-orange-100 rounded-sm whitespace-nowrap">{fmt}</span>
                 </div>
@@ -479,6 +482,7 @@ const CatalogueBillSettings: React.FC = () => {
         termsAndConditions: DEFAULT_TERMS_AND_CONDITIONS,
         signatureBase64: '',
         whatsappExtraMessage: '',
+        enableDuplicate: false,
         enableTriplicate: false,
         enableWatermark: true,
         discountDisplayFormat: 'amount',
@@ -540,6 +544,7 @@ const CatalogueBillSettings: React.FC = () => {
                     termsAndConditions: sData.catalogueTermsAndConditions || DEFAULT_TERMS_AND_CONDITIONS,
                     signatureBase64: sData.signatureBase64 || '',
                     whatsappExtraMessage: sData.catalogueWhatsappExtraMessage || '',
+                    enableDuplicate: sData.enableDuplicate ?? !!sData.enableTriplicate,
                     enableTriplicate: sData.enableTriplicate || false,
                     enableWatermark: sData.enableWatermark ?? true,
                     discountDisplayFormat: sData.discountDisplayFormat || 'amount',
@@ -635,7 +640,8 @@ const CatalogueBillSettings: React.FC = () => {
                 // Editable settings (shared)
                 upiId: settings.upiId,
                 signatureBase64: currentSignature,
-                enableTriplicate: settings.enableTriplicate || false,
+                enableDuplicate: settings.enableDuplicate || false,
+                enableTriplicate: settings.enableDuplicate ? (settings.enableTriplicate || false) : false,
                 enableWatermark: settings.enableWatermark ?? true,
 
                 // Editable settings (independent per bill type)
@@ -709,7 +715,7 @@ const CatalogueBillSettings: React.FC = () => {
                 case 'bs-payment':
                     return { ...prev, upiId: '' };
                 case 'bs-print':
-                    return { ...prev, printFormat: 'A4', enableTriplicate: false, enableWatermark: true, discountDisplayFormat: 'amount' };
+                    return { ...prev, printFormat: 'A4', enableDuplicate: false, enableTriplicate: false, enableWatermark: true, discountDisplayFormat: 'amount' };
                 case 'bs-whatsapp':
                     return { ...prev, whatsappExtraMessage: '' };
                 case 'bs-terms':
@@ -796,6 +802,7 @@ const CatalogueBillSettings: React.FC = () => {
     const chg = {
         upi: !!base && (settings.upiId || '') !== (base.upiId || ''),
         size: !!base && settings.printFormat !== base.printFormat,
+        duplicate: !!base && !!settings.enableDuplicate !== !!base.enableDuplicate,
         triplicate: !!base && !!settings.enableTriplicate !== !!base.enableTriplicate,
         watermark: !!base && (settings.enableWatermark ?? true) !== (base.enableWatermark ?? true),
         discount: !!base && (settings.discountDisplayFormat ?? 'amount') !== (base.discountDisplayFormat ?? 'amount'),
@@ -806,6 +813,7 @@ const CatalogueBillSettings: React.FC = () => {
     const changeLabels: string[] = [];
     if (chg.upi) changeLabels.push('UPI ID');
     if (chg.size) changeLabels.push('Bill size');
+    if (chg.duplicate) changeLabels.push('Duplicate bill');
     if (chg.triplicate) changeLabels.push('Print 3 copies');
     if (chg.watermark) changeLabels.push('Watermark');
     if (chg.discount) changeLabels.push('Discount display');
@@ -1094,19 +1102,40 @@ const CatalogueBillSettings: React.FC = () => {
                             </div>
                         </div>
 
-                        {/* Triplicate toggle */}
-                        <div className={`${OPT} ${optBg(chg.triplicate)}`}>
+                        {/* Duplicate toggle */}
+                        <div className={`${OPT} ${optBg(chg.duplicate)}`}>
                             <div>
-                                <div className={OPT_T}><Icon name="copy" />Print 3 copies{chg.triplicate && <ChangedTag />}</div>
+                                <div className={OPT_T}><Icon name="copy" />Enable duplicate bill{chg.duplicate && <ChangedTag />}</div>
                                 <div className={OPT_D}>
-                                    1 original + 2 copies stamped &ldquo;DUPLICATE&rdquo; — for transporter and your records.
+                                    Ask &ldquo;Bill only&rdquo; or &ldquo;Bill + Duplicate&rdquo; when you press Print. When off, Print goes straight to printing.
                                 </div>
                             </div>
                             <Toggle
-                                checked={!!settings.enableTriplicate}
-                                onChange={v => setSettings(prev => ({ ...prev, enableTriplicate: v }))}
+                                checked={!!settings.enableDuplicate}
+                                onChange={v => setSettings(prev => ({
+                                    ...prev,
+                                    enableDuplicate: v,
+                                    // duplicate band to triplicate bhi band
+                                    enableTriplicate: v ? prev.enableTriplicate : false,
+                                }))}
                             />
                         </div>
+
+                        {/* Triplicate toggle: duplicate ke andar nested */}
+                        {settings.enableDuplicate && (
+                            <div className={`${OPT} ${optBg(chg.triplicate)} bg-orange-50/40 pl-8 lg:pl-10 border-l-2 border-l-orange-600`}>
+                                <div>
+                                    <div className={OPT_T}><Icon name="copy" />Print 3 copies{chg.triplicate && <ChangedTag />}</div>
+                                    <div className={OPT_D}>
+                                        1 original + 2 copies stamped &ldquo;DUPLICATE&rdquo; — for transporter and your records.
+                                    </div>
+                                </div>
+                                <Toggle
+                                    checked={!!settings.enableTriplicate}
+                                    onChange={v => setSettings(prev => ({ ...prev, enableTriplicate: v }))}
+                                />
+                            </div>
+                        )}
 
                         {/* Watermark toggle */}
                         <div className={`${OPT} ${optBg(chg.watermark)}`}>

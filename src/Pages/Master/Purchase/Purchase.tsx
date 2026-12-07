@@ -10,7 +10,7 @@ import { Permissions, State } from '../../../enums';
 import SearchableItemInput from '../../../UseComponents/SearchIteminput';
 import { Spinner } from '../../../constants/Spinner';
 import {
-  FiTrash2, FiEdit, FiCamera, FiX, FiSearch, FiMoreHorizontal,
+  FiTrash2, FiEdit, FiCamera, FiX, FiSearch, FiMoreVertical,
   FiFileText, FiMaximize, FiAlertTriangle, FiCheckCircle, FiInfo, FiPackage, FiPlus,
   FiChevronUp, FiChevronRight, FiMinus, FiSliders, FiTrendingUp,
   FiCheck, FiShare2,
@@ -156,8 +156,24 @@ const PurchasePage: React.FC = () => {
   const [isTabletBreakdownOpen, setIsTabletBreakdownOpen] = useState(false);
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+  //const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [showPhotos, setShowPhotos] = useState<boolean | null>(null);
+
+  // Category images for the phone category rail (group id → compressed data URL)
+  const [groupImageMap, setGroupImageMap] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!dbOperations) return;
+    let cancelled = false;
+    dbOperations.getItemGroups()
+      .then((groups) => {
+        if (cancelled) return;
+        const map: Record<string, string> = {};
+        groups.forEach((g) => { if (g.id && g.imageUrl) map[g.id] = g.imageUrl; });
+        setGroupImageMap(map);
+      })
+      .catch((err) => console.error('Failed to load category images:', err));
+    return () => { cancelled = true; };
+  }, [dbOperations]);
 
   // Tutorial state — declared early so sample data can drive the totals below
   const [tutorialStep, setTutorialStep] = useState(0);
@@ -1139,39 +1155,109 @@ const PurchasePage: React.FC = () => {
   const renderHeader = () => (
     <header className="flex-shrink-0 bg-[#ffffff] border-b border-[#dfe6fb]">
       {/* MOBILE */}
-      <div className="md:hidden flex items-center gap-2 h-14 px-2">
-        <div className="flex-shrink-0">
-          <BackButton />
-        </div>
-        <h1 className="m-0 flex-1 min-w-0 text-lg font-semibold leading-tight text-[#0f172b]">
-          <span className="block truncate">{pageTitle}</span>
-          <span className="block text-xs font-normal text-[#5b6b86] truncate">
-            {invoiceNumber}{invoiceDate ? ` · ${new Date(`${invoiceDate}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}
-          </span>
-        </h1>
-        {/* Supplier pill — tap = supplier popup */}
-        <TutorialStep step={1} {...tour} text="Tap here to add the supplier for this purchase." onNext={() => nextStep(2)}>
-          <button
-            type="button"
-            onClick={openSupplierModal}
-            disabled={!!editModeData}
-            aria-label="Supplier"
-            className="inline-flex items-center gap-1.5 h-9 max-w-[130px] pl-1.5 pr-3 rounded-full bg-[#e9faef] text-[#008236] text-[13px] font-semibold flex-shrink-0"
-          >
-            <span className="relative w-6 h-6 rounded-full bg-white flex items-center justify-center flex-shrink-0">
-              <FiPackage size={14} />
-              {!(supplierDisplayName || supplierDisplayPhone) && (
-                <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#008236] text-white flex items-center justify-center">
-                  <FiPlus size={9} />
-                </span>
-              )}
+      <div className="md:hidden">
+        {/* Row 1: back + title + supplier */}
+        <div className="flex items-center gap-2 h-14 px-2">
+          <div className="flex-shrink-0">
+            <BackButton />
+          </div>
+          <h1 className="m-0 flex-1 min-w-0 text-lg font-semibold leading-tight text-[#0f172b]">
+            <span className="block truncate">{pageTitle}</span>
+            <span className="block text-xs font-normal text-[#5b6b86] truncate">
+              {invoiceNumber}{invoiceDate ? ` · ${new Date(`${invoiceDate}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}
             </span>
-            <span className="truncate">{supplierDisplayName || supplierDisplayPhone || 'Supplier'}</span>
-          </button>
-        </TutorialStep>
-        <button type="button" onClick={() => setIsMoreOpen(true)} aria-label="More" className={ICON_BTN_CLS}>
-          <FiMoreHorizontal size={20} />
-        </button>
+          </h1>
+          {/* Supplier pill — tap = supplier popup */}
+          <TutorialStep step={1} {...tour} text="Tap here to add the supplier for this purchase." onNext={() => nextStep(2)}>
+            <button
+              type="button"
+              onClick={openSupplierModal}
+              disabled={!!editModeData}
+              aria-label="Supplier"
+              className="inline-flex items-center gap-1.5 h-9 max-w-[130px] pl-1.5 pr-3 rounded-full bg-[#e9faef] text-[#008236] text-[13px] font-semibold flex-shrink-0"
+            >
+              <span className="relative w-6 h-6 rounded-full bg-white flex items-center justify-center flex-shrink-0">
+                <FiPackage size={14} />
+                {!(supplierDisplayName || supplierDisplayPhone) && (
+                  <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#008236] text-white flex items-center justify-center">
+                    <FiPlus size={9} />
+                  </span>
+                )}
+              </span>
+              <span className="truncate">{supplierDisplayName || supplierDisplayPhone || 'Supplier'}</span>
+            </button>
+          </TutorialStep>
+          {/* List view has no second row, so the three dots stay here */}
+          {!isCardView && (
+            <button type="button" onClick={() => setIsMoreOpen(true)} aria-label="More" className={ICON_BTN_CLS}>
+              <FiMoreVertical size={20} />
+            </button>
+          )}
+        </div>
+
+        {/* Row 2 (card view): filter | search + scan | clear cart | three dots */}
+        {isCardView && (
+          <TutorialStep step={2} {...tour} text="Search for items by name or scan a barcode to add them to this purchase." onNext={() => nextStep(3)} mobileArrowAlign="left">
+            <div className="flex items-center gap-2 px-2 pb-3">
+              <button
+                type="button"
+                aria-label="View options"
+                onClick={() => setIsFilterOpen(true)}
+                className="relative inline-flex items-center justify-center w-10 h-10 flex-shrink-0 rounded-sm border border-[#7a8aa3] bg-white text-[#0f172b]"
+              >
+                <FiSliders size={18} />
+                {hasViewChanges && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[#155dfc] ring-2 ring-white" />}
+              </button>
+
+              <div className="flex flex-1 min-w-0 items-center h-10 rounded-sm border border-[#7a8aa3] bg-white overflow-hidden transition-all focus-within:border-[#155dfc] focus-within:ring-4 focus-within:ring-[#e6eeff]">
+                <FiSearch size={18} className="ml-3 text-[#5b6b86] flex-shrink-0" />
+                <input
+                  type="text"
+                  value={gridSearchQuery}
+                  onChange={(e) => setGridSearchQuery(e.target.value)}
+                  onKeyDown={handleGridSearchKeyDown}
+                  enterKeyHint="search"
+                  placeholder="Search item name or barcode"
+                  className="flex-1 min-w-0 h-full px-2.5 bg-transparent border-0 outline-none text-[14px] font-medium text-[#0f172b] placeholder:text-[#5b6b86]"
+                  autoComplete="off"
+                />
+                {gridSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setGridSearchQuery('')}
+                    aria-label="Clear search"
+                    className="p-1 mr-1 rounded-full text-[#5b6b86] hover:text-[#0f172b] hover:bg-[#f5f7ff] flex-shrink-0"
+                  >
+                    <FiX size={16} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Scan item or upload bill"
+                  onClick={() => setShowScannerModal(true)}
+                  className="h-full w-11 flex-shrink-0 inline-flex items-center justify-center bg-[#155dfc] text-white hover:bg-[#1447e6] transition-colors"
+                >
+                  <IconScanCircle width={20} height={20} />
+                </button>
+              </div>
+
+              {items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearCart}
+                  aria-label="Clear cart"
+                  className="inline-flex items-center justify-center w-10 h-10 flex-shrink-0 rounded-sm text-[#d5000c] bg-[#ffeef0] hover:bg-[#ffdde1] transition-colors"
+                >
+                  <FiTrash2 size={18} />
+                </button>
+              )}
+
+              <button type="button" onClick={() => setIsMoreOpen(true)} aria-label="More" className={ICON_BTN_CLS}>
+                <FiMoreVertical size={20} />
+              </button>
+            </div>
+          </TutorialStep>
+        )}
       </div>
 
       {/* DESKTOP / TABLET */}
@@ -1317,65 +1403,37 @@ const PurchasePage: React.FC = () => {
     </div>
   );
 
-  // Phone only: [search icon] [category scroll] [camera]  →  tap icon = full search bar
-  const renderMobileToolbar = () =>
-    isMobileSearchOpen ? (
-      <div className="flex gap-2 items-center">
-        {/* Search bar: icon + input + clear + blue scan segment */}
-        <div className="flex flex-1 min-w-0 items-center h-12 rounded-sm border border-[#7a8aa3] bg-white overflow-hidden transition-all focus-within:border-[#155dfc] focus-within:ring-4 focus-within:ring-[#e6eeff]">
-          <FiSearch size={18} className="ml-3.5 text-[#5b6b86] flex-shrink-0" />
-          <input
-            type="text"
-            value={gridSearchQuery}
-            onChange={(e) => setGridSearchQuery(e.target.value)}
-            onKeyDown={handleGridSearchKeyDown}
-            enterKeyHint="search"
-            placeholder="Search item name or barcode"
-            className="flex-1 min-w-0 h-full px-2.5 bg-transparent border-0 outline-none text-[15px] font-medium text-[#0f172b] placeholder:text-[#5b6b86]"
-            autoComplete="off"
-            autoFocus
-          />
-          {gridSearchQuery && (
-            <button type="button" onClick={() => setGridSearchQuery('')} aria-label="Clear search"
-              className="p-1 mr-1 rounded-full text-[#5b6b86] hover:text-[#0f172b] hover:bg-[#f5f7ff] transition-colors flex-shrink-0">
-              <FiX size={16} />
-            </button>
-          )}
-          <button type="button" aria-label="Scan item or upload bill" onClick={() => setShowScannerModal(true)}
-            className="h-full w-12 flex-shrink-0 inline-flex items-center justify-center bg-[#155dfc] text-white hover:bg-[#1447e6] transition-colors">
-            <IconScanCircle width={20} height={20} />
+  // Phone only: vertical category rail (same as Sales card view)
+  const renderCategoryRail = () => (
+    <nav
+      aria-label="Categories"
+      className="md:hidden w-[88px] flex-shrink-0 overflow-y-auto bg-white border-r border-[#dfe6fb] scrollbar-hide"
+    >
+      {categories.map((cat) => {
+        const label = cat === 'All' ? 'All' : (itemGroupMap[cat] || 'uncategorized');
+        const imageUrl = cat === 'All' ? undefined : groupImageMap[cat];
+        const active = selectedCategory === cat;
+        return (
+          <button
+            key={cat}
+            type="button"
+            onClick={() => setSelectedCategory(cat)}
+            className={`relative w-full flex flex-col items-center gap-1 px-1 py-3 text-center border-0 cursor-pointer transition-colors ${active ? 'bg-[#e6eeff]' : 'bg-white hover:bg-[#f5f7ff]'}`}
+          >
+            {active && <span className="absolute left-0 top-0 bottom-0 w-1 rounded-r-full bg-[#155dfc]" />}
+            <span className={`w-11 h-11 rounded-sm overflow-hidden flex items-center justify-center text-base font-semibold ${active ? 'bg-white text-[#155dfc]' : 'bg-[#f5f7ff] text-[#45556c]'}`}>
+              {imageUrl
+                ? <img src={imageUrl} alt="" loading="lazy" className="w-full h-full object-cover" />
+                : label.charAt(0).toUpperCase()}
+            </span>
+            <span className={`text-[11px] leading-[14px] [overflow-wrap:anywhere] line-clamp-2 ${active ? 'font-semibold text-[#155dfc]' : 'font-medium text-[#45556c]'}`}>
+              {label}
+            </span>
           </button>
-        </div>
-        <button type="button" aria-label="Close search"
-          onClick={() => { setIsMobileSearchOpen(false); setGridSearchQuery(''); }}
-          className="inline-flex items-center justify-center w-10 h-10 flex-shrink-0 rounded-sm border border-[#7a8aa3] bg-white text-[#45556c]">
-          <FiX size={18} />
-        </button>
-      </div>
-    ) : (
-      <div className="flex items-center gap-2">
-        {/* Left-most: search icon */}
-        <button type="button" aria-label="Search" onClick={() => setIsMobileSearchOpen(true)}
-          className="inline-flex items-center justify-center w-10 h-10 flex-shrink-0 rounded-sm border border-[#7a8aa3] bg-white text-[#0f172b]">
-          <FiSearch size={18} />
-        </button>
-        <div className="flex gap-1.5 overflow-x-auto flex-1 min-w-0 scrollbar-hide">
-          {categories.map((cat) => (
-            <button key={cat} type="button" onClick={() => setSelectedCategory(cat)} className={chipCls(selectedCategory === cat)}>
-              {cat === 'All' ? (
-                <>All <span className="ml-1.5 text-xs opacity-60">{availableItems.length}</span></>
-              ) : (itemGroupMap[cat] || 'uncategorized')}
-            </button>
-          ))}
-        </div>
-        {/* Filter / View options */}
-        <button type="button" aria-label="View options" onClick={() => setIsFilterOpen(true)}
-          className="relative inline-flex items-center justify-center w-10 h-10 flex-shrink-0 rounded-sm border border-[#7a8aa3] bg-white text-[#0f172b]">
-          <FiSliders size={18} />
-          {hasViewChanges && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[#155dfc] ring-2 ring-white" />}
-        </button>
-      </div>
-    );
+        );
+      })}
+    </nav>
+  );
 
   // ── Shared dialogs ────────────────────────────────────────────────────────
   const renderModal = () =>
@@ -2043,8 +2101,8 @@ const PurchasePage: React.FC = () => {
               <TutorialStep step={2} {...tour} text="Search for items by name or scan a barcode to add them to this purchase." onNext={() => nextStep(3)}>
                 <div className="hidden md:block px-5 pt-4">{renderGridSearch()}</div>
               </TutorialStep>
-              <div className="hidden md:flex items-center gap-2 px-5 py-3">
-                <div className="flex gap-1.5 overflow-x-auto flex-1 scrollbar-hide">
+              <div className="hidden md:flex items-center gap-2 px-5 py-3 min-h-[58px] flex-shrink-0">
+                <div className="flex items-center gap-1.5 overflow-x-auto overflow-y-hidden flex-1 min-w-0 py-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
                   {categories.map((cat) => (
                     <button key={cat} type="button" onClick={() => setSelectedCategory(cat)} className={chipCls(selectedCategory === cat)}>
                       {cat === 'All' ? 'All' : itemGroupMap[cat] || 'uncategorized'}
@@ -2053,8 +2111,7 @@ const PurchasePage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Phone: ek compact row */}
-              <div className="md:hidden px-4 py-3">{renderMobileToolbar()}</div>
+              {/* (phone toolbar removed: search/filter/clear/more are in the header, categories are in the rail) */}
 
               {/* Items count + sort + Clear — tablet/desktop only (phone par sab filter sheet mein hai) */}
               <div className="hidden md:flex items-center gap-2 px-5 pb-3">
@@ -2076,214 +2133,330 @@ const PurchasePage: React.FC = () => {
                 )}
               </div>
             </div>
-            <TutorialStep step={3} {...tour} text="Tap an item to add it. Tap again to increase the quantity, or use − to reduce it." onNext={() => nextStep(4)} mobileArrowAlign="left">
-              <div ref={gridScrollRef} className="flex-1 overflow-y-auto grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] md:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] auto-rows-max content-start gap-2 bg-[#eef2ff] px-2 pt-2.5 pb-6 md:px-3">
-                {renderPendingNewTiles()}
-                {renderGridQuickAddTile()}
-                {!isTutorialActive && sortedGridItems.length === 0 ? (
-                  <div className="col-span-full text-center text-gray-500 mt-10 py-10 bg-white rounded-sm">
-                    {gridSearchQuery ? (
-                      <>
-                        <p className="text-lg">No items found for "<span className="font-semibold">{gridSearchQuery}</span>"</p>
-                        <p className="text-sm mt-2">{canGridQuickAdd ? 'Tap the tile above to add it as a new item' : 'Try searching with different keywords or scan barcode'}</p>
-                      </>
-                    ) : (
-                      <>
-                        <p className="text-lg">🔍 Start typing to search items</p>
-                        <p className="text-sm mt-2">Search by name or scan barcode to add items</p>
-                      </>
-                    )}
-                  </div>
-                ) : (
-                  gridItemsToShow.map(item => {
-                    const matchingCartItems = displayItems.filter(i => i.productId === item.id);
-                    const lastAddedCartItem = matchingCartItems[matchingCartItems.length - 1];
-                    const isSelected = matchingCartItems.length > 0;
-                    const quantity = lastAddedCartItem?.quantity || 0;
-                    const mrp = item.mrp || 0;
-                    const masterPurchasePrice = Number(item.purchasePrice || 0);
-                    const masterPurchaseDiscount = (item as any).purchasediscount || 0;
-                    const globalDefaultDiscount = purchaseSettings?.defaultDiscount ?? 0;
+            {/* Rail (left, phone) + card grid (right) */}
+            <div className="flex-1 flex min-h-0 overflow-hidden">
+              {renderCategoryRail()}
 
-                    const salesPriceBase = Number((item as any).salesPrice || 0);
-                    // const baseForCalc = masterPurchasePrice > 0 ? masterPurchasePrice
-                    //   : mrp > 0 ? mrp
-                    //   : salesPriceBase;
+              <TutorialStep step={3} {...tour} text="Tap an item to add it. Tap again to increase the quantity, or use − to reduce it." onNext={() => nextStep(4)} mobileArrowAlign="left">
+                <div ref={gridScrollRef} className="flex-1 min-w-0 overflow-y-auto grid grid-cols-2 md:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] auto-rows-max content-start items-start gap-2 bg-[#eef2ff] px-2 pt-2.5 pb-6 md:px-3">
+                  {renderPendingNewTiles()}
+                  {renderGridQuickAddTile()}
+                  {!isTutorialActive && sortedGridItems.length === 0 ? (
+                    <div className="col-span-full text-center text-gray-500 mt-10 py-10 bg-white rounded-sm">
+                      {gridSearchQuery ? (
+                        <>
+                          <p className="text-lg">No items found for "<span className="font-semibold">{gridSearchQuery}</span>"</p>
+                          <p className="text-sm mt-2">{canGridQuickAdd ? 'Tap the tile above to add it as a new item' : 'Try searching with different keywords or scan barcode'}</p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-lg">🔍 Start typing to search items</p>
+                          <p className="text-sm mt-2">Search by name or scan barcode to add items</p>
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    gridItemsToShow.map(item => {
+                      const matchingCartItems = displayItems.filter(i => i.productId === item.id);
+                      const lastAddedCartItem = matchingCartItems[matchingCartItems.length - 1];
+                      const isSelected = matchingCartItems.length > 0;
+                      const quantity = lastAddedCartItem?.quantity || 0;
+                      const mrp = item.mrp || 0;
+                      const masterPurchasePrice = Number(item.purchasePrice || 0);
+                      const masterPurchaseDiscount = (item as any).purchasediscount || 0;
+                      const globalDefaultDiscount = purchaseSettings?.defaultDiscount ?? 0;
 
-                    let effectiveDisplayPrice = 0;
-                    let effectiveDiscPct = 0;
+                      const salesPriceBase = Number((item as any).salesPrice || 0);
+                      // const baseForCalc = masterPurchasePrice > 0 ? masterPurchasePrice
+                      //   : mrp > 0 ? mrp
+                      //   : salesPriceBase;
 
-                    if (lastAddedCartItem) {
-                      // Selected: show cart price and badge vs MRP or salesPrice
-                      effectiveDisplayPrice = Number(lastAddedCartItem.purchasePrice ?? 0);
-                      const badgeBase = mrp > 0 ? mrp : salesPriceBase;
-                      effectiveDiscPct = badgeBase > 0 && effectiveDisplayPrice < badgeBase
-                        ? Math.round(((badgeBase - effectiveDisplayPrice) / badgeBase) * 100)
-                        : 0;
-                    } else if (masterPurchasePrice > 0) {
-                      effectiveDisplayPrice = masterPurchasePrice;
-                      const badgeBase = mrp > 0 ? mrp : salesPriceBase;
-                      effectiveDiscPct = badgeBase > 0 && masterPurchasePrice < badgeBase
-                        ? Math.round(((badgeBase - masterPurchasePrice) / badgeBase) * 100)
-                        : 0;
-                    } else if (mrp > 0) {
-                      if (masterPurchaseDiscount > 0) {
-                        effectiveDisplayPrice = mrp * (1 - masterPurchaseDiscount / 100);
-                        effectiveDiscPct = masterPurchaseDiscount;
-                      } else if (globalDefaultDiscount > 0) {
-                        effectiveDisplayPrice = mrp * (1 - globalDefaultDiscount / 100);
-                        effectiveDiscPct = globalDefaultDiscount;
-                      } else {
-                        effectiveDisplayPrice = mrp;
-                        effectiveDiscPct = 0;
+                      let effectiveDisplayPrice = 0;
+                      let effectiveDiscPct = 0;
+
+                      if (lastAddedCartItem) {
+                        // Selected: show cart price and badge vs MRP or salesPrice
+                        effectiveDisplayPrice = Number(lastAddedCartItem.purchasePrice ?? 0);
+                        const badgeBase = mrp > 0 ? mrp : salesPriceBase;
+                        effectiveDiscPct = badgeBase > 0 && effectiveDisplayPrice < badgeBase
+                          ? Math.round(((badgeBase - effectiveDisplayPrice) / badgeBase) * 100)
+                          : 0;
+                      } else if (masterPurchasePrice > 0) {
+                        effectiveDisplayPrice = masterPurchasePrice;
+                        const badgeBase = mrp > 0 ? mrp : salesPriceBase;
+                        effectiveDiscPct = badgeBase > 0 && masterPurchasePrice < badgeBase
+                          ? Math.round(((badgeBase - masterPurchasePrice) / badgeBase) * 100)
+                          : 0;
+                      } else if (mrp > 0) {
+                        if (masterPurchaseDiscount > 0) {
+                          effectiveDisplayPrice = mrp * (1 - masterPurchaseDiscount / 100);
+                          effectiveDiscPct = masterPurchaseDiscount;
+                        } else if (globalDefaultDiscount > 0) {
+                          effectiveDisplayPrice = mrp * (1 - globalDefaultDiscount / 100);
+                          effectiveDiscPct = globalDefaultDiscount;
+                        } else {
+                          effectiveDisplayPrice = mrp;
+                          effectiveDiscPct = 0;
+                        }
+                      } else if (salesPriceBase > 0) {
+                        // No MRP, no master purchase price — use salesPrice as base
+                        if (masterPurchaseDiscount > 0) {
+                          effectiveDisplayPrice = salesPriceBase * (1 - masterPurchaseDiscount / 100);
+                          effectiveDiscPct = masterPurchaseDiscount;
+                        } else if (globalDefaultDiscount > 0) {
+                          effectiveDisplayPrice = salesPriceBase * (1 - globalDefaultDiscount / 100);
+                          effectiveDiscPct = globalDefaultDiscount;
+                        } else {
+                          effectiveDisplayPrice = salesPriceBase;
+                          effectiveDiscPct = 0;
+                        }
                       }
-                    } else if (salesPriceBase > 0) {
-                      // No MRP, no master purchase price — use salesPrice as base
-                      if (masterPurchaseDiscount > 0) {
-                        effectiveDisplayPrice = salesPriceBase * (1 - masterPurchaseDiscount / 100);
-                        effectiveDiscPct = masterPurchaseDiscount;
-                      } else if (globalDefaultDiscount > 0) {
-                        effectiveDisplayPrice = salesPriceBase * (1 - globalDefaultDiscount / 100);
-                        effectiveDiscPct = globalDefaultDiscount;
-                      } else {
-                        effectiveDisplayPrice = salesPriceBase;
-                        effectiveDiscPct = 0;
-                      }
-                    }
 
-                    const cp = effectiveDisplayPrice;
-                    const discPct = effectiveDiscPct;
-                    const lineSubtotal = Math.round((Number(cp) * quantity) * 100) / 100;
+                      const cp = effectiveDisplayPrice;
+                      const discPct = effectiveDiscPct;
+                      const lineSubtotal = Math.round((Number(cp) * quantity) * 100) / 100;
 
-                    // ── CARD WITH IMAGE ────────────────────────────────────────────────────
-                    const photoUrl: string | undefined = isCardImageView
-                      ? ((item as any).image || (item as any).imageUrl || (item as any).thumbnail || (item as any).imageURL)
-                      : undefined;
-                    const atMin = isSelected && quantity <= 1;
+                      // ── CARD WITH IMAGE ────────────────────────────────────────────────────
+                      const photoUrl: string | undefined = isCardImageView
+                        ? ((item as any).image || (item as any).imageUrl || (item as any).thumbnail || (item as any).imageURL)
+                        : undefined;
+                      const atMin = isSelected && quantity <= 1;
 
-                    const openEdit = () => {
-                      const orig = availableItems.find(a => a.id === item.id);
-                      if (orig) handleOpenEditDrawer(orig);
-                    };
-                    const handleTileTap = () => {
-                      if (isTutorialActive) return; // sample tiles must never touch the real cart
-                      if (tileHoldFired.current) { tileHoldFired.current = false; return; }
-                      if (isSelected) handleQuantityChange(lastAddedCartItem.id, quantity + 1);
-                      else handleAddOrPickTier(item);
-                    };
+                      const openEdit = () => {
+                        const orig = availableItems.find(a => a.id === item.id);
+                        if (orig) handleOpenEditDrawer(orig);
+                      };
+                      // Add one: tile tap, ADD button and "+" all use this
+                      const handleAddOne = () => {
+                        if (isTutorialActive) return; // sample tiles must never touch the real cart
+                        if (isSelected) handleQuantityChange(lastAddedCartItem.id, quantity + 1);
+                        else handleAddOrPickTier(item);
+                      };
+                      const handleTileTap = () => {
+                        if (isTutorialActive) return;
+                        if (tileHoldFired.current) { tileHoldFired.current = false; return; }
+                        handleAddOne();
+                      };
+                      // "−" button: reduce down to 1, at 1 the line is removed (same as before)
+                      const handleMinusOne = () => {
+                        if (isTutorialActive) return;
+                        if (quantity > 1) handleQuantityChange(lastAddedCartItem.id, quantity - 1);
+                        else handleDeleteItem(lastAddedCartItem.id);
+                      };
 
-                    return (
-                      <div key={item.id} className="relative min-w-0">
-                        <button
-                          type="button"
-                          aria-label={`Add one ${item.name}${isSelected ? `, ${quantity} in bill` : ''}`}
-                          onClick={handleTileTap}
-                          onPointerDown={(e) => {
-                            if (e.pointerType !== 'touch' || !canEditItems) return;
-                            tileHoldFired.current = false;
-                            clearTimeout(tileHoldTimer.current);
-                            tileHoldTimer.current = setTimeout(() => { tileHoldFired.current = true; openEdit(); }, 450);
-                          }}
-                          onPointerUp={() => clearTimeout(tileHoldTimer.current)}
-                          onPointerLeave={() => clearTimeout(tileHoldTimer.current)}
-                          onPointerCancel={() => clearTimeout(tileHoldTimer.current)}
-                          onContextMenu={(e) => e.preventDefault()}
-                          className={`relative flex flex-col w-full overflow-hidden p-0 text-left rounded-sm border-2 select-none cursor-pointer transition active:scale-[0.97] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]
-        ${isCardImageView ? 'h-[136px] md:h-[164px]' : 'h-[100px]'}
+                      // ───────── PHOTO CARD ─────────
+                      if (isCardImageView) {
+                        return (
+                          <div
+                            key={item.id}
+                            className={`relative flex flex-col min-w-0 overflow-hidden rounded-sm border-2
         ${isSelected ? 'bg-blue-50 border-blue-600' : 'bg-white border-transparent ring-1 ring-gray-200 hover:ring-gray-300'}`}
-                        >
-                          {/* Photo strip (photo mode only) */}
-                          {isCardImageView && (
-                            <span className={`relative flex items-center justify-center w-full h-[60px] md:h-[88px] p-1 shrink-0 overflow-hidden ${isSelected ? 'bg-white' : 'bg-gray-50'}`}>
-                              {photoUrl && (
-                                <img
-                                  src={photoUrl}
-                                  alt=""
-                                  loading="lazy"
-                                  className="max-w-full max-h-full object-contain block"
-                                  onError={(e) => {
-                                    (e.currentTarget as HTMLImageElement).style.display = 'none';
-                                    const ph = (e.currentTarget as HTMLImageElement).parentElement?.querySelector<HTMLElement>('[data-no-image]');
-                                    if (ph) ph.style.display = 'flex';
-                                  }}
-                                />
-                              )}
-                              <span data-no-image className="absolute inset-0 items-center justify-center" style={{ display: photoUrl ? 'none' : 'flex' }}>
-                                <FiCamera size={20} strokeWidth={1.5} className="text-gray-300" />
-                              </span>
-                              {discPct > 0 && (
-                                <span className="absolute top-1 left-1 inline-flex items-center h-4 px-1 rounded-sm bg-blue-600 text-white text-[10px] leading-[14px] font-bold whitespace-nowrap">
-                                  {discPct}% OFF
+                          >
+                            <button
+                              type="button"
+                              aria-label={`Add one ${item.name}${isSelected ? `, ${quantity} in bill` : ''}`}
+                              onClick={handleTileTap}
+                              onPointerDown={(e) => {
+                                if (e.pointerType !== 'touch' || !canEditItems) return;
+                                tileHoldFired.current = false;
+                                clearTimeout(tileHoldTimer.current);
+                                tileHoldTimer.current = setTimeout(() => { tileHoldFired.current = true; openEdit(); }, 450);
+                              }}
+                              onPointerUp={() => clearTimeout(tileHoldTimer.current)}
+                              onPointerLeave={() => clearTimeout(tileHoldTimer.current)}
+                              onPointerCancel={() => clearTimeout(tileHoldTimer.current)}
+                              onContextMenu={(e) => e.preventDefault()}
+                              className="flex flex-col w-full p-0 text-left bg-transparent border-0 select-none cursor-pointer [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]"
+                            >
+                              {/* Square photo box */}
+                              <span className="relative block w-full px-1.5 pt-1.5 shrink-0">
+                                <span className="relative flex items-center justify-center w-full aspect-square overflow-hidden rounded-sm border border-gray-200 p-2 bg-white">
+                                  {photoUrl && (
+                                    <img
+                                      src={photoUrl}
+                                      alt=""
+                                      loading="lazy"
+                                      className="w-full h-full object-contain block"
+                                      onError={(e) => {
+                                        (e.currentTarget as HTMLImageElement).style.display = 'none';
+                                        const ph = (e.currentTarget as HTMLImageElement).parentElement?.querySelector<HTMLElement>('[data-no-image]');
+                                        if (ph) ph.style.display = 'flex';
+                                      }}
+                                    />
+                                  )}
+                                  <span data-no-image className="absolute inset-0 items-center justify-center bg-gray-50" style={{ display: photoUrl ? 'none' : 'flex' }}>
+                                    <FiCamera size={22} strokeWidth={1.5} className="text-gray-300" />
+                                  </span>
                                 </span>
+                                {/* Discount ribbon: outside the photo box so it doesn't clip */}
+                                {discPct > 0 && (
+                                  <span className="absolute top-0 left-3 px-1.5 pt-[3px] pb-[7px] bg-blue-600 text-white text-[10px] leading-[12px] font-bold text-center whitespace-nowrap [clip-path:polygon(0_0,100%_0,100%_100%,50%_82%,0_100%)]">
+                                    {discPct}%<br />OFF
+                                  </span>
+                                )}
+                              </span>
+
+                              {/* Name */}
+                              <span className="block w-full px-1.5 pt-1.5 pb-1">
+                                <span
+                                  className="block overflow-hidden text-[12px] leading-4 font-semibold text-gray-900 break-words [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] h-8"
+                                  title={item.name}
+                                >
+                                  {item.name}
+                                </span>
+                              </span>
+                            </button>
+
+                            {/* Footer: price (left) + ADD / stepper (right) */}
+                            <div className="flex items-end justify-between gap-1 min-h-[30px] px-1.5 pb-1.5 mt-auto">
+                              <span className="flex flex-col min-w-0 tabular-nums leading-[1.15]">
+                                {isSelected ? (
+                                  <span className="text-xs font-bold text-blue-600 whitespace-nowrap">
+                                    ₹{lineSubtotal.toLocaleString('en-IN')}
+                                  </span>
+                                ) : (
+                                  <>
+                                    <span className="text-[13px] font-bold text-gray-900 whitespace-nowrap">₹{Number(cp).toLocaleString('en-IN')}</span>
+                                    {discPct > 0 && mrp > 0 && Number(cp) < mrp && (
+                                      <span className="truncate text-[10px] text-gray-500 line-through whitespace-nowrap">₹{mrp.toLocaleString('en-IN')}</span>
+                                    )}
+                                  </>
+                                )}
+                              </span>
+
+                              {isSelected ? (
+                                <span className="flex items-center h-7 flex-shrink-0 rounded-sm bg-blue-600 text-white">
+                                  <button
+                                    type="button"
+                                    aria-label={`${atMin ? 'Remove' : 'One less'} ${item.name}`}
+                                    onClick={handleMinusOne}
+                                    className="grid place-items-center w-6 h-full rounded-l-sm hover:bg-white/20 transition-colors"
+                                  >
+                                    <FiMinus size={14} />
+                                  </button>
+                                  <span className="min-w-[18px] text-center text-xs font-bold tabular-nums">{quantity}</span>
+                                  <button
+                                    type="button"
+                                    aria-label={`One more ${item.name}`}
+                                    onClick={handleAddOne}
+                                    className="grid place-items-center w-6 h-full rounded-r-sm hover:bg-white/20 transition-colors"
+                                  >
+                                    <FiPlus size={14} />
+                                  </button>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  aria-label={`Add ${item.name}`}
+                                  onClick={handleAddOne}
+                                  className="h-7 min-w-[56px] px-2 flex-shrink-0 rounded-sm border-[1.5px] border-blue-600 bg-blue-50 text-blue-600 text-xs font-bold hover:bg-blue-600 hover:text-white transition-colors"
+                                >
+                                  ADD
+                                </button>
                               )}
+                            </div>
+
+                            {/* Edit: always visible (phone too) */}
+                            {canEditItems && (
+                              <button
+                                type="button"
+                                aria-label={`Edit ${item.name}`}
+                                onClick={openEdit}
+                                className="absolute top-2 right-2 z-[1] grid place-items-center w-[26px] h-[26px] rounded-sm bg-white text-gray-600 border border-gray-200 hover:text-blue-600 hover:border-blue-600 transition-colors"
+                              >
+                                <FiEdit size={14} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      }
+                      // ───────── COMPACT CARD (no photo) ─────────
+                      return (
+                        <div key={item.id} className="relative min-w-0 h-[100px]">
+                          <button
+                            type="button"
+                            aria-label={`Add one ${item.name}${isSelected ? `, ${quantity} in bill` : ''}`}
+                            onClick={handleTileTap}
+                            onPointerDown={(e) => {
+                              if (e.pointerType !== 'touch' || !canEditItems) return;
+                              tileHoldFired.current = false;
+                              clearTimeout(tileHoldTimer.current);
+                              tileHoldTimer.current = setTimeout(() => { tileHoldFired.current = true; openEdit(); }, 450);
+                            }}
+                            onPointerUp={() => clearTimeout(tileHoldTimer.current)}
+                            onPointerLeave={() => clearTimeout(tileHoldTimer.current)}
+                            onPointerCancel={() => clearTimeout(tileHoldTimer.current)}
+                            onContextMenu={(e) => e.preventDefault()}
+                            className={`relative flex flex-col w-full overflow-hidden p-0 text-left rounded-sm border-2 select-none cursor-pointer transition active:scale-[0.97] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]
+        h-[100px]
+        ${isSelected ? 'bg-blue-50 border-blue-600' : 'bg-white border-transparent ring-1 ring-gray-200 hover:ring-gray-300'}`}
+                          >
+                            {/* Name + price row */}
+                            <span className="flex flex-col flex-1 min-w-0 gap-1 p-1.5">
+                              <span
+                                className={`block overflow-hidden text-[12px] leading-4 font-semibold text-gray-900 break-words [display:-webkit-box] [-webkit-box-orient:vertical] ${isSelected ? 'pr-7 [-webkit-line-clamp:2] h-8' : 'pr-7 [-webkit-line-clamp:3] h-12'}`}
+                                title={item.name}
+                              >
+                                {item.name}
+                              </span>
+                              <span className="flex items-center gap-1 mt-auto min-w-0 tabular-nums h-8">
+                                {isSelected ? (
+                                  <span className="max-w-[calc(100%-72px)] md:max-w-none truncate text-[11px] md:text-xs leading-4 font-bold text-blue-600 whitespace-nowrap">
+                                    ₹{lineSubtotal.toLocaleString('en-IN')}
+                                  </span>
+                                ) : (
+                                  <>
+                                    <span className="text-[13px] leading-4 font-bold text-gray-900 whitespace-nowrap">₹{Number(cp).toLocaleString('en-IN')}</span>
+                                    {discPct > 0 && mrp > 0 && Number(cp) < mrp && (
+                                      <span className="min-w-0 truncate text-[11px] leading-[14px] text-gray-500 line-through whitespace-nowrap">₹{mrp.toLocaleString('en-IN')}</span>
+                                    )}
+                                  </>
+                                )}
+                              </span>
+                            </span>
+                          </button>
+
+                          {/* Qty stepper: bottom-right */}
+                          {isSelected && (
+                            <span className="absolute z-[1] bottom-2 right-1.5 h-7 flex items-center rounded-sm bg-blue-600 text-white">
+                              <button
+                                type="button"
+                                aria-label={`${atMin ? 'Remove' : 'One less'} ${item.name}`}
+                                onClick={handleMinusOne}
+                                className="grid place-items-center w-6 md:w-9 h-full rounded-l-sm hover:bg-white/20 transition-colors"
+                              >
+                                <FiMinus size={14} />
+                              </button>
+                              <span className="min-w-[20px] md:min-w-[32px] text-center text-xs md:text-sm font-bold tabular-nums">{quantity}</span>
+                              <button
+                                type="button"
+                                aria-label={`One more ${item.name}`}
+                                onClick={handleAddOne}
+                                className="grid place-items-center w-6 md:w-9 h-full rounded-r-sm hover:bg-white/20 transition-colors"
+                              >
+                                <FiPlus size={14} />
+                              </button>
                             </span>
                           )}
 
-                          {/* Name + price row */}
-                          <span className={`flex flex-col flex-1 min-w-0 gap-1 ${isCardImageView ? 'px-1.5 py-1' : 'p-1.5'}`}>
-                            <span
-                              className={`block overflow-hidden pr-2 text-[12px] leading-4 font-semibold text-gray-900 break-words [display:-webkit-box] [-webkit-box-orient:vertical] ${isCardImageView ? '[-webkit-line-clamp:2] h-8' : '[-webkit-line-clamp:3] h-12'}`}
-                              title={item.name}
+                          {/* Edit: top-right, always visible (phone too) */}
+                          {canEditItems && (
+                            <button
+                              type="button"
+                              aria-label={`Edit ${item.name}`}
+                              onClick={openEdit}
+                              className="grid absolute top-1 right-1 z-[1] place-items-center w-6 h-6 rounded-sm bg-white text-gray-600 border border-gray-200 hover:text-blue-600 hover:border-blue-600 transition-colors"
                             >
-                              {item.name}
-                            </span>
-                            <span className={`flex items-center gap-1 mt-auto min-w-0 tabular-nums ${isCardImageView ? 'h-7' : 'h-8'}`}>
-                              {isSelected ? (
-                                <span className="ml-auto text-xs leading-4 font-bold text-blue-600 whitespace-nowrap md:mr-[34px]">
-                                  ₹{lineSubtotal.toLocaleString('en-IN')}
-                                </span>
-                              ) : (
-                                <>
-                                  <span className="text-[13px] leading-4 font-bold text-gray-900 whitespace-nowrap">₹{Number(cp).toLocaleString('en-IN')}</span>
-                                  {discPct > 0 && mrp > 0 && Number(cp) < mrp && (
-                                    <span className="min-w-0 truncate text-[11px] leading-[14px] text-gray-500 line-through whitespace-nowrap">₹{mrp.toLocaleString('en-IN')}</span>
-                                  )}
-                                </>
-                              )}
-                            </span>
-                          </span>
-                        </button>
-
-                        {/* Qty badge */}
-                        {isSelected && (
-                          <span aria-hidden="true" className="absolute -top-[7px] -right-[7px] z-[2] min-w-[22px] h-[22px] px-1.5 grid place-items-center rounded-full bg-blue-600 text-white text-[11px] leading-[14px] font-bold tabular-nums ring-2 ring-[#eef2ff] pointer-events-none">
-                            {quantity}
-                          </span>
-                        )}
-
-                        {/* Minus (trash at qty 1) */}
-                        {isSelected && (
-                          <button
-                            type="button"
-                            aria-label={`${atMin ? 'Remove' : 'One less'} ${item.name}`}
-                            onClick={() => {
-                              if (quantity > 1) handleQuantityChange(lastAddedCartItem.id, quantity - 1);
-                              else handleDeleteItem(lastAddedCartItem.id);
-                            }}
-                            className={`absolute z-[1] grid place-items-center rounded-sm bg-white text-blue-600 border-[1.5px] border-blue-600 hover:bg-blue-600 hover:text-white transition-colors
-          ${isCardImageView ? 'bottom-1.5 left-1.5 w-7 h-7' : 'bottom-2 left-2 w-8 h-8'}`}
-                          >
-                            {atMin ? <FiTrash2 size={16} /> : <FiMinus size={16} />}
-                          </button>
-                        )}
-
-                        {/* Edit (md and up; touch uses long-press) */}
-                        {canEditItems && <button
-                          type="button"
-                          aria-label={`Edit ${item.name}`}
-                          onClick={openEdit}
-                          className={`hidden md:grid absolute z-[1] place-items-center rounded-sm bg-transparent text-gray-500 border border-transparent hover:text-blue-600 hover:border-gray-200 hover:bg-white transition-colors
-        ${isCardImageView ? 'bottom-1.5 right-1.5 w-7 h-7' : 'bottom-2 right-2 w-8 h-8'}`}
-                        >
-                          <FiEdit size={15} />
-                        </button>}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </TutorialStep>
-
+                              <FiEdit size={14} />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </TutorialStep>
+            </div>
             {/* Mobile footer */}
             <TutorialStep step={4} {...tour} text="Check the total here, then record the purchase." onNext={finishTutorial} isLast position="top">
               <div className="md:hidden flex-shrink-0">

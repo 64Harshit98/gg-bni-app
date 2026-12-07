@@ -695,6 +695,7 @@ const Sales: React.FC = () => {
         printingPdf,
         sharingPdf,
         showPrintSubMenu, setShowPrintSubMenu,
+        enableDuplicate,
         enableTriplicate,
         upiPayee,
         isDrawerOpen, setIsDrawerOpen,
@@ -1984,7 +1985,11 @@ const Sales: React.FC = () => {
 
                             <div className="grid grid-cols-3 gap-2.5">
                                 <button
-                                    onClick={() => setShowPrintSubMenu(true)}
+                                    onClick={() => {
+                                        // Duplicate setting ON -> options poochho, OFF -> seedha print
+                                        if (enableDuplicate) setShowPrintSubMenu(true);
+                                        else handlePrintAction(savedBillData.invoiceData, false);
+                                    }}
                                     disabled={printingPdf}
                                     className="h-11 rounded-sm bg-white border border-[#7a8aa3] text-[#0f172b] font-medium hover:bg-[#f5f7ff] transition-colors flex items-center justify-center gap-2 disabled:opacity-[.45]"
                                 >
@@ -2009,7 +2014,7 @@ const Sales: React.FC = () => {
                 </div>
             )}
 
-            {showPrintSubMenu && savedBillData && (
+            {enableDuplicate && showPrintSubMenu && savedBillData && (
                 <div className="fixed inset-0 z-[2010] flex items-center justify-center bg-[#020618]/45" onClick={() => setShowPrintSubMenu(false)}>
                     <div className={`bg-white border border-[#dfe6fb] rounded-sm p-6 w-full max-w-xs mx-4 ${SHADOW_FLOAT}`} onClick={e => e.stopPropagation()}>
                         <h3 className={`${LABEL_CLS} mb-4 text-center`}>Print options</h3>

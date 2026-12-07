@@ -217,6 +217,7 @@ const CatalogueProfitLossReport: React.FC = () => {
     showQrModal, setShowQrModal,
     sendingPdf,
     showPrintSubMenu, setShowPrintSubMenu,
+    enableDuplicate,
     billType, setBillType,
     handlePdfAction,
     handleSendWhatsapp,
@@ -1937,6 +1938,7 @@ const CatalogueProfitLossReport: React.FC = () => {
           selectedOrderForAction={selectedOrderForAction}
           setSelectedOrderForAction={setSelectedOrderForAction}
           setShowPrintSubMenu={setShowPrintSubMenu}
+          enableDuplicate={enableDuplicate}
           billType={billType}
           setBillType={setBillType}
           handleSendWhatsapp={handleSendWhatsapp}
@@ -1949,7 +1951,7 @@ const CatalogueProfitLossReport: React.FC = () => {
           setShowQrModal={setShowQrModal}
         />
       )}
-      {showPrintSubMenu && selectedOrderForAction && (
+      {enableDuplicate && showPrintSubMenu && selectedOrderForAction && (
         <PrintSubMenuModal
           selectedOrderForAction={selectedOrderForAction}
           setSelectedOrderForAction={setSelectedOrderForAction}

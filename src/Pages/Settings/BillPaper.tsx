@@ -10,6 +10,7 @@ export interface BillSettingsData {
     signatureBase64?: string;
     printFormat?: 'A4' | 'A5' | 'THERMAL58' | 'THERMAL80';
     whatsappExtraMessage?: string;
+    enableDuplicate?: boolean;
     enableTriplicate?: boolean;
     discountDisplayFormat?: 'amount' | 'percentage';
     enableItemImages?: boolean;

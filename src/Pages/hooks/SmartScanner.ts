@@ -96,7 +96,11 @@ const renderPageToJpeg = async (pdf: pdfjsLib.PDFDocumentProxy, pageNo: number):
 const buildExtractedData = (text: string, backendItems: BackendScanItem[]): ParsedData | null => {
     if (!text) return null;
     let data = parseRawText(text);
-    if (backendItems.length > 0) data = { ...data, items: backendItemsToParsedItems(backendItems) };
+    // Sellar-layout bills are read exactly by the fixed-column parser (Subtotal + GST %).
+    // Every other format keeps using the backend's items, as before.
+    if (backendItems.length > 0 && data.strategy !== 'salesStyle') {
+        data = { ...data, items: backendItemsToParsedItems(backendItems) };
+    }
     // No "Total" printed/detected? Fall back to the sum of the line amounts.
     if (!data.amount && data.items.length > 0) {
         data = { ...data, amount: data.items.reduce((s, i) => s + i.totalAmount, 0).toFixed(2) };

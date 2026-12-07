@@ -16,6 +16,7 @@ export interface ParsedData {
     referenceNumber: string;
     items: ParsedItem[];
     rawText: string;
+    strategy?: string;   // which parser produced the items
 }
 
 const UNIT_WORDS = [
@@ -39,7 +40,16 @@ const normalizeNumberString = (raw: string): number => {
 // Only fixes OCR's l/|/I -> 1 confusion inside number-like tokens.
 // Never applied to item names, so "Milk", "Oil", "Bulb" etc. stay intact.
 const fixNumericOcrNoise = (token: string): string => token.replace(/[|lI]/g, '1');
-
+const GST_SLABS = [0.25, 3, 5, 12, 18, 28];
+const splitInclusiveGst = (rowText: string, finalAmount: number, numbers: number[]) => {
+    const rates = [...rowText.matchAll(/(\d{1,2}(?:\.\d+)?)\s*%/g)].map(m => parseFloat(m[1]));
+    for (const rate of rates.filter(r => GST_SLABS.includes(r))) {
+        const expected = finalAmount / (1 + rate / 100);
+        const hit = numbers.find(n => n < finalAmount && Math.abs(n - expected) <= 0.06);
+        if (hit !== undefined) return { taxRate: rate, amount: hit };
+    }
+    return undefined;
+};
 type ColumnKey = 'SLNO' | 'DESCRIPTION' | 'HSN' | 'QTY' | 'RATE' | 'DISCOUNT' | 'DISCOUNT2' | 'TAX' | 'AMOUNT';
 
 const COLUMN_DEFS: { key: ColumnKey; regex: RegExp }[] = [
@@ -82,7 +92,7 @@ const detectHeaderMap = (lines: string[]): HeaderMap | null => {
             // downstream — requiring a numeric token for it was causing rows with
             // missing HSN to be skipped entirely. Drop it from the count-matching set.
             const leading = found.filter(f => f.index < descIndex && f.key !== 'HSN').map(f => f.key);
-                        const trailing = found.filter(f => f.index > descIndex && f.key !== 'HSN').map(f => f.key);
+            const trailing = found.filter(f => f.index > descIndex && f.key !== 'HSN').map(f => f.key);
             return { leading, trailing, headerRawLine: rawLine };
         }
     }
@@ -282,7 +292,9 @@ const parseItemsWithFixedPatterns = (lines: string[]): ParsedItem[] => {
 
         const trailingNumbers = trailingNumberTokens.map(t => normalizeNumberString(fixNumericOcrNoise(t)));
         const purchasePrice = trailingNumbers[0];
-        const finalAmount = trailingNumbers[trailingNumbers.length - 1];
+        const printedAmount = trailingNumbers[trailingNumbers.length - 1];
+        const gst = splitInclusiveGst(trailingText, printedAmount, trailingNumbers);
+        const finalAmount = gst?.amount ?? printedAmount;
 
         if (purchasePrice <= 0) return;
 
@@ -401,7 +413,51 @@ const mergeWrappedItemLines = (rawLines: string[]): string[] => {
     }
     return merged;
 };
+// Layout: S.N. | Items | HSN | Qty | Unit | MRP | Discount | Subtotal | GST % | GST Amt | Amount
+// (Sellar's own sales/purchase PDF). Columns are read by position, so "5 kg" in a name,
+// a numeric name like "1984", or an address line can't be mistaken for an item.
+const parseSalesStyleRows = (lines: string[]): ParsedItem[] => {
+    const hasHeader = lines.some(l => {
+        const h = normalizeHeaderLine(l);
+        return /\bITEMS?\b/i.test(h) && /\bQTY\b/i.test(h) && /\bMRP\b/i.test(h)
+            && /\bSUBTOTAL\b/i.test(h) && /\bAMOUNT\b/i.test(h);
+    });
+    if (!hasHeader) return [];
 
+    const num = '([0-9][0-9,]*\\.[0-9]{2})';
+    const rowRe = new RegExp(
+        `^\\s*\\d+\\s+(.+?)(?:\\s+(?:\\d{4,8}|-))?\\s+([0-9]+(?:\\.[0-9]+)?)\\s+([A-Za-z]+)\\.?` +
+        `\\s+${num}\\s+${num}\\s+${num}\\s+([0-9]+(?:\\.[0-9]+)?)\\s*%\\s+${num}\\s+${num}\\s*$`
+    );
+
+    const items: ParsedItem[] = [];
+    for (const line of lines) {
+        const m = line.match(rowRe);
+        if (!m) continue;
+        const name = m[1].trim();
+        const quantity = normalizeNumberString(m[2]);
+        const mrp = normalizeNumberString(m[4]);
+        const subtotal = normalizeNumberString(m[6]);   // taxable value, GST not included
+        const gstPercent = parseFloat(m[7]);
+        if (!name || quantity <= 0 || mrp <= 0) continue;
+
+        let discount = Math.round((1 - subtotal / (quantity * mrp)) * 1000000) / 10000;
+        if (!isFinite(discount) || discount < 0 || discount > 95) discount = 0;
+
+        items.push({
+            id: crypto.randomUUID(),
+            name,
+            quantity,
+            unit: m[3].toUpperCase(),
+            purchasePrice: mrp,
+            discountPercentage: discount,
+            totalAmount: subtotal,
+            mrp,
+            taxRate: gstPercent,
+        });
+    }
+    return items;
+};
 export const parseRawText = (text: string): ParsedData => {
     const cleanTextForSummary = text.replace(/[^a-zA-Z0-9\s/$.:₹-]/g, '');
 
@@ -437,18 +493,31 @@ export const parseRawText = (text: string): ParsedData => {
 
     const lines = mergeWrappedItemLines(text.split('\n').map(l => l.trim()).filter(Boolean));
 
-    // STRATEGY 1: try to learn the column layout from the bill's own header row
-    const headerMap = detectHeaderMap(lines);
-    let extractedItems: ParsedItem[] = headerMap ? parseItemsWithHeaderMap(lines, headerMap) : [];
+    let strategy = 'none';
 
-    // STRATEGY 2: no header found, or header-driven parsing found nothing usable
-        if (extractedItems.length === 0) {
-        extractedItems = parseItemsWithFixedPatterns(lines);
+    // STRATEGY 0: Sellar's own fixed-column layout
+    let extractedItems: ParsedItem[] = parseSalesStyleRows(lines);
+    if (extractedItems.length > 0) strategy = 'salesStyle';
+
+    // STRATEGY 1: learn the column layout from the bill's header row
+    if (extractedItems.length === 0) {
+        const headerMap = detectHeaderMap(lines);
+        if (headerMap) {
+            extractedItems = parseItemsWithHeaderMap(lines, headerMap);
+            if (extractedItems.length > 0) strategy = 'header';
+        }
     }
 
-    // STRATEGY 3: last resort, column-block reconstruction
-        if (extractedItems.length === 0) {
+    // STRATEGY 2: fixed patterns
+    if (extractedItems.length === 0) {
+        extractedItems = parseItemsWithFixedPatterns(lines);
+        if (extractedItems.length > 0) strategy = 'fixedPatterns';
+    }
+
+    // STRATEGY 3: column-block reconstruction
+    if (extractedItems.length === 0) {
         extractedItems = reconstructFromColumnBlocks(lines);
+        if (extractedItems.length > 0) strategy = 'columnBlocks';
     }
 
     return {
@@ -456,6 +525,7 @@ export const parseRawText = (text: string): ParsedData => {
         date: formattedDate,
         referenceNumber: refMatch ? refMatch[1] : '',
         items: extractedItems,
-        rawText: text
+        rawText: text,
+        strategy,
     };
 };

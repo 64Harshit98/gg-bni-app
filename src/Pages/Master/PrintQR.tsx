@@ -131,7 +131,7 @@ const LabelPreview: React.FC<{
     if (labelFormat === 'barcode_only' || labelFormat === 'both') {
       const canvas = document.createElement('canvas');
       try {
-                JsBarcode(canvas, item.barcode, {
+        JsBarcode(canvas, item.barcode, {
           format: 'CODE128',
           displayValue: false,
           ...getBarcodeOptions(labelSize === '14x28', labelFormat, labelSize === '14x28' ? 60 : 40),
@@ -144,7 +144,7 @@ const LabelPreview: React.FC<{
     } else {
       setBarcodeDataUrl('');
     }
-   }, [item.barcode, labelFormat, labelSize]);
+  }, [item.barcode, labelFormat, labelSize]);
 
   const isBoth = barcodeDataUrl && qrDataUrl;
 
@@ -199,7 +199,7 @@ const LabelPreview: React.FC<{
           {showSalePrice && item.mrp && item.mrp > 0 && (
             <div className="text-[6px] leading-tight font-semibold text-center">Sale: ₹{item.salesPrice}</div>
           )}
-                    {barcodeDataUrl && (
+          {barcodeDataUrl && (
             <img src={barcodeDataUrl} alt="Barcode Preview" className="w-full h-[26px] shrink-0" style={{ objectFit: 'fill', imageRendering: 'pixelated' }} />
           )}
           {showBarcodeNumber && <div className="text-[5px] leading-tight tracking-[0.05em] text-center">{item.barcode}</div>}
@@ -533,7 +533,7 @@ const QRCodeGeneratorPage: React.FC = () => {
 
         if (labelFormat === 'barcode_only' || labelFormat === 'both') {
           try {
-                       JsBarcode(canvas, item.barcode, { format: 'CODE128', displayValue: false, ...getBarcodeOptions(isCompact, labelFormat, 60) });
+            JsBarcode(canvas, item.barcode, { format: 'CODE128', displayValue: false, ...getBarcodeOptions(isCompact, labelFormat, 60) });
             barcodeDataUrl = canvas.toDataURL('image/png');
           } catch (e) {
             console.warn(`Could not generate barcode for ${item.name}`, e);
@@ -826,7 +826,7 @@ const QRCodeGeneratorPage: React.FC = () => {
     }
 
     return (
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-5 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-5 items-start lg:pt-5 lg:pb-4">
 
         {/* ───────── LEFT: format, search, print list ───────── */}
         <div className="flex flex-col gap-4 min-w-0">
@@ -1005,7 +1005,7 @@ const QRCodeGeneratorPage: React.FC = () => {
         </div>
 
         {/* ───────── RIGHT: preview + print ───────── */}
-        <aside className="flex flex-col gap-3 rounded-sm border border-[#dfe6fb] bg-white p-3 min-w-0 shadow-[0_1px_2px_rgba(21,48,140,0.05),0_2px_6px_rgba(21,48,140,0.06)] lg:sticky lg:top-4">
+        <aside className="flex flex-col gap-3 rounded-sm border border-[#dfe6fb] bg-white p-3 min-w-0 shadow-[0_1px_2px_rgba(21,48,140,0.05),0_2px_6px_rgba(21,48,140,0.06)] lg:sticky lg:top-5 lg:max-h-[calc(100dvh-7.5rem)] lg:overflow-y-auto">
           <button
             onClick={() => setIsPreviewOpen(!isPreviewOpen)}
             className="w-full flex items-start justify-between gap-3 text-left"
@@ -1147,11 +1147,11 @@ const QRCodeGeneratorPage: React.FC = () => {
 
   return (
     <div
-      className="w-full min-h-full lg:h-full bg-[#eef2ff] pb-28 lg:pb-0 sm:rounded-sm overflow-hidden lg:overflow-y-auto"
+      className="w-full min-h-full lg:h-full lg:flex lg:flex-col bg-[#eef2ff] pb-28 lg:pb-0 sm:rounded-sm overflow-hidden"
       style={{ fontFamily: FONT_STACK }}
     >
       {/* Header: flush to the very top, full width */}
-      <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-[#dfe6fb] bg-white px-2 h-14 sm:px-6 sm:h-auto sm:py-4">
+      <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-[#dfe6fb] bg-white px-2 h-14 sm:px-6 sm:h-auto sm:py-4 lg:shrink-0">
         <div className="flex-shrink-0">
           <BackButton />
         </div>
@@ -1161,7 +1161,9 @@ const QRCodeGeneratorPage: React.FC = () => {
         </div>
       </div>
 
-      <div className="p-3 sm:px-5 sm:pt-5 sm:pb-3">{renderContent()}</div>
+      <div className="p-3 sm:px-5 sm:pt-5 sm:pb-3 lg:pt-0 lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
+        {renderContent()}
+      </div>
 
       <ItemEditDrawer
         item={itemToEdit}

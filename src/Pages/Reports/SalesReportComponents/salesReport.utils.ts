@@ -25,6 +25,17 @@ interface SalesItem {
 interface PaymentMethods {
   [key: string]: number;
 }
+/** One return / exchange done against a bill (already plain: dates in ms). */
+export interface ReturnEntry {
+  /** e.g. "Credit Note", "Exchange", "Cash Refund" (as saved in returnHistory). */
+  modeOfReturn: string;
+  /** ms, 0 if the date is missing. */
+  returnedAt: number;
+  /** Sum of the returned items' amount. */
+  amount: number;
+  items: { name: string; quantity: number; amount: number }[];
+}
+
 export interface SaleRecord {
   id: string;
   partyName: string;
@@ -36,6 +47,7 @@ export interface SaleRecord {
   dueAmount?: number;
   createdAt: number;
   items: SalesItem[];
+  returnHistory?: ReturnEntry[];
   [key: string]: any;
 }
 

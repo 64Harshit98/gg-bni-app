@@ -11,6 +11,7 @@ interface OrderActionSheetProps {
     selectedOrderForAction: Order;
     setSelectedOrderForAction: (order: Order | null) => void;
     setShowPrintSubMenu: (v: boolean) => void;
+    enableDuplicate: boolean;
     billType: 'estimate' | 'bill';
     setBillType: (v: 'estimate' | 'bill') => void;
     handleSendWhatsapp: (order: Order) => void;
@@ -29,6 +30,7 @@ export const OrderActionSheet: React.FC<OrderActionSheetProps> = ({
     selectedOrderForAction,
     setSelectedOrderForAction,
     setShowPrintSubMenu,
+    enableDuplicate,
     billType,
     setBillType,
     handleSendWhatsapp,
@@ -116,7 +118,14 @@ export const OrderActionSheet: React.FC<OrderActionSheetProps> = ({
                     </button>
                     <button
                         onClick={() => {
-                            setShowPrintSubMenu(true);
+                            // Duplicate ON -> options poochho, OFF -> seedha print
+                            if (enableDuplicate) {
+                                setShowPrintSubMenu(true);
+                            } else {
+                                const order = selectedOrderForAction;
+                                setSelectedOrderForAction(null);
+                                handlePdfAction(order, ACTION.PRINT, false);
+                            }
                         }}
                         className="w-full border py-2.5 rounded-sm font-bold"
                     >

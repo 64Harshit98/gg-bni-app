@@ -27,7 +27,7 @@ import { findBarcodeConflict } from '../lib/barcodeConflicts';
 import { ItemStockLocations } from './ItemStockLocation';
 import SearchableSelect from './SearchableSelect';
 import { UnitConversionModal } from './UnitConversionModal';
-import { validateUnitConversion, alternateUnitsFor, LOOSE_UNITS, isLooseUnit, roundQty,describeConversion, type UnitConversion } from '../constants/models';
+import { validateUnitConversion, alternateUnitsFor, LOOSE_UNITS, isLooseUnit, roundQty, describeConversion, type UnitConversion } from '../constants/models';
 
 interface ItemEditDrawerProps {
     item: Item | null;
@@ -1190,6 +1190,9 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
         return '1 pcs';
     };
 
+    // Unit shown next to stock quantities. Falls back to 'pcs' when no unit is selected.
+    const stockUnit = formData.unit || 'pcs';
+
     const fmtINR = (n: number) =>
         `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -1329,7 +1332,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                     className={`inline-flex h-[22px] items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold uppercase ${uiStock < 0 ? 'bg-[#ffeef0] text-[#d5000c]' : 'bg-(--dr-sunken) text-[#45556c] border border-(--dr-line)'}`}
                                 >
                                     <span className={`h-1.5 w-1.5 rounded-full ${uiStock < 0 ? 'bg-[#d5000c]' : 'bg-[#5b6b86]'}`} />
-                                    {uiStock} in stock
+                                    {uiStock} {stockUnit} in stock
                                 </span>
                             ) : null}
                         </div>
@@ -1545,7 +1548,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                 {uiProfit === null ? (uiBase <= 0 ? 'needs price' : 'needs cost') : fmtINR(uiProfit)}
                                             </dd>
                                             <dt className="text-[#45556c]">In stock</dt>
-                                            <dd className={`m-0 text-right font-semibold tabular-nums ${uiStock < 0 ? 'text-[#d5000c]' : ''}`}>{uiStock} pcs</dd>
+                                            <dd className={`m-0 text-right font-semibold tabular-nums ${uiStock < 0 ? 'text-[#d5000c]' : ''}`}>{uiStock} {stockUnit}</dd>
                                         </dl>
                                     </div>
 
@@ -1935,7 +1938,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                     {/* ---------- STOCK ---------- */}
                                     <SectionCard
                                         icon={<FiBox size={16} />} tone="amber" title="Stock"
-                                        hint={`${uiStock} pcs`}
+                                        hint={`${uiStock} ${stockUnit}`}
                                         badge={stockWarn
                                             ? '1 to check'
                                             : (itemSettings as any)?.requireRestockQuantity && String(formData.restockQuantity ?? '').trim() === ''
@@ -1956,7 +1959,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                         className={`${INPUT_CLS} pr-10 font-semibold ${uiStock < 0 ? 'text-[#d5000c] ' + INPUT_WARN_CLS : ''}`}
                                                         disabled={isSaving}
                                                     />
-                                                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">pcs</span>
+                                                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">{stockUnit}</span>
                                                 </div>
                                             </FieldWrap>
                                             <FieldWrap
@@ -1975,7 +1978,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                         className={`${INPUT_CLS} pr-10`}
                                                         disabled={isSaving}
                                                     />
-                                                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">pcs</span>
+                                                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">{stockUnit}</span>
                                                 </div>
                                             </FieldWrap>
 
@@ -1991,7 +1994,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                         className={`${INPUT_CLS} pr-10`}
                                                         disabled={isSaving}
                                                     />
-                                                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">pcs</span>
+                                                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">{stockUnit}</span>
                                                 </div>
                                             </FieldWrap>
                                         </div>

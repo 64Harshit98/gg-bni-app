@@ -6,6 +6,7 @@ import { formatDateForInput, getPresetRange } from '../../Pages/Reports/SalesRep
 import { collection, onSnapshot, query, where, Timestamp, limit } from 'firebase/firestore';
 import { db } from '../../lib/Firebase';
 import { type Sale } from '../../Pages/Reports/CustomerReportComponents/customerReport.utils';
+import { mapReturnHistory } from '../../Pages/Reports/SalesReportComponents/salesReportCache';
 import { loadAliases, type AliasMap } from '../../Pages/Reports/CustomerReportComponents/customerAliases';
 
 export default function useCustomerReport() {
@@ -94,10 +95,11 @@ export default function useCustomerReport() {
               totalAmount: total,
               dueAmount: Math.max(0, total - paid),
               creditNoteAmount: 0,
-              createdAt:
+                            createdAt:
                 data.createdAt instanceof Timestamp
                   ? data.createdAt.toDate()
                   : new Date(),
+              returnHistory: mapReturnHistory(data.returnHistory),
               isOpeningBalance: false,
             };
           });

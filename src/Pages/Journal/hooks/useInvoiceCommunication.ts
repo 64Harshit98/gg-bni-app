@@ -36,13 +36,14 @@ export const useInvoiceCommunication = ({
   const navigate = useNavigate();
   const loyaltySettings = useOptionalLoyaltySettings();
 
-    const [pdfGenerating, setPdfGenerating] = useState<string | null>(null);
+  const [pdfGenerating, setPdfGenerating] = useState<string | null>(null);
   // Share ka apna loading state, taaki Print button ke saath na ghume
   const [sharingPdfId, setSharingPdfId] = useState<string | null>(null);
   const [invoiceToPrint, setInvoiceToPrint] = useState<Invoice | null>(null);
   const [showQrModal, setShowQrModal] = useState<Invoice | null>(null);
   const [sendingPdf, setSendingPdf] = useState(false);
   const [showPrintSubMenu, setShowPrintSubMenu] = useState(false);
+  const [enableDuplicate, setEnableDuplicate] = useState(false);
   const [enableTriplicate, setEnableTriplicate] = useState(false);
   // Bill type toggle for action modal
   const [billType, setBillType] = useState<'estimate' | 'bill'>('bill');
@@ -55,7 +56,11 @@ export const useInvoiceCommunication = ({
         const billSettingsRef = doc(db, 'companies', currentUser.companyId, 'settings', 'bill');
         const snap = await getDoc(billSettingsRef);
         if (snap.exists()) {
-          setEnableTriplicate(!!snap.data().enableTriplicate); // FIXED: field is 'enableTriplicate', not 'posEnableTriplicate'
+          const d = snap.data();
+          // Purane docs mein enableDuplicate nahi hota: triplicate ON tha to duplicate ON maano
+          const dup = d.enableDuplicate ?? !!d.enableTriplicate;
+          setEnableDuplicate(dup);
+          setEnableTriplicate(dup && !!d.enableTriplicate);
         }
       } catch (err) {
         console.error('Error fetching bill settings for triplicate flag:', err);
@@ -603,7 +608,7 @@ export const useInvoiceCommunication = ({
 
   // Opens the OS share sheet with the bill PDF attached (Web Share API, files).
   const handleSharePdf = async (invoice: Invoice) => {
-        if (!currentUser?.companyId) return;
+    if (!currentUser?.companyId) return;
 
     setSharingPdfId(invoice.id);
     try {
@@ -638,7 +643,7 @@ export const useInvoiceCommunication = ({
       // User closed the share sheet: not an error
       if (err?.name !== 'AbortError') {
         console.error('Share PDF Error:', err);
-                setModal({ message: 'Failed to share bill PDF.', type: State.ERROR });
+        setModal({ message: 'Failed to share bill PDF.', type: State.ERROR });
       }
     } finally {
       setSharingPdfId(null);
@@ -669,13 +674,14 @@ export const useInvoiceCommunication = ({
     });
   };
 
-    return {
+  return {
     pdfGenerating, setPdfGenerating,
     sharingPdfId,
     invoiceToPrint, setInvoiceToPrint,
     showQrModal, setShowQrModal,
     sendingPdf, setSendingPdf,
     showPrintSubMenu, setShowPrintSubMenu,
+    enableDuplicate,
     enableTriplicate,
     billType, setBillType,
     preparePdfData,

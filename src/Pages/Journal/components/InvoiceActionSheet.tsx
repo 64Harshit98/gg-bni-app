@@ -15,6 +15,7 @@ interface InvoiceActionSheetProps {
   setInvoiceToPrint: (invoice: Invoice | null) => void;
   setShowPrintSubMenu: (v: boolean) => void;
   isPosBasicPlan: boolean;
+  enableDuplicate: boolean;
   billType: 'estimate' | 'bill';
   setBillType: (v: 'estimate' | 'bill') => void;
   sendingPdf: boolean;
@@ -32,6 +33,7 @@ export const InvoiceActionSheet: React.FC<InvoiceActionSheetProps> = ({
   setInvoiceToPrint,
   setShowPrintSubMenu,
   isPosBasicPlan,
+  enableDuplicate,
   billType,
   setBillType,
   sendingPdf,
@@ -120,7 +122,7 @@ export const InvoiceActionSheet: React.FC<InvoiceActionSheetProps> = ({
           >
             <IconDownload /> Download PDF
           </button>
-          {isPosBasicPlan ? (
+          {isPosBasicPlan || !enableDuplicate ? (
             <button
               onClick={() => {
                 const inv = invoiceToPrint;

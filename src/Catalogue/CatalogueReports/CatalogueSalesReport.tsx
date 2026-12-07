@@ -211,6 +211,7 @@ const OrdersReport: React.FC = () => {
     showQrModal, setShowQrModal,
     sendingPdf,
     showPrintSubMenu, setShowPrintSubMenu,
+    enableDuplicate,
     billType, setBillType,
     handlePdfAction,
     handleSendWhatsapp,
@@ -304,7 +305,7 @@ const OrdersReport: React.FC = () => {
   }, [sales, appliedFilters, searchQuery, sortConfig]);
 
   /* ---------- PDF DOWNLOAD ---------- */
-    const downloadAsPdf = async () => {
+  const downloadAsPdf = async () => {
     if (!appliedFilters) return;
 
     try {
@@ -1652,6 +1653,7 @@ const OrdersReport: React.FC = () => {
           selectedOrderForAction={selectedOrderForAction}
           setSelectedOrderForAction={setSelectedOrderForAction}
           setShowPrintSubMenu={setShowPrintSubMenu}
+          enableDuplicate={enableDuplicate}
           billType={billType}
           setBillType={setBillType}
           handleSendWhatsapp={handleSendWhatsapp}
@@ -1664,7 +1666,7 @@ const OrdersReport: React.FC = () => {
           setShowQrModal={setShowQrModal}
         />
       )}
-      {showPrintSubMenu && selectedOrderForAction && (
+      {enableDuplicate && showPrintSubMenu && selectedOrderForAction && (
         <PrintSubMenuModal
           selectedOrderForAction={selectedOrderForAction}
           setSelectedOrderForAction={setSelectedOrderForAction}

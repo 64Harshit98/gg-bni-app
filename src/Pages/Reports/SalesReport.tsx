@@ -264,6 +264,7 @@ const SalesReport: React.FC = () => {
     showQrModal, setShowQrModal,
     sendingPdf,
     showPrintSubMenu, setShowPrintSubMenu,
+    enableDuplicate,
     enableTriplicate,
     billType, setBillType,
     handlePdfAction,
@@ -1195,7 +1196,7 @@ const SalesReport: React.FC = () => {
           ? sale.partyName.charAt(0).toUpperCase() + sale.partyName.slice(1).toLowerCase()
           : 'N/A';
         if (showSalesman) aoa[r][4] = salesmanOf(sale);
-       aoa[r][itemsIdx] = getSaleLineCount(sale);
+        aoa[r][itemsIdx] = getSaleLineCount(sale);
         aoa[r][amountIdx] = sale.totalAmount;
       });
 
@@ -1761,7 +1762,7 @@ const SalesReport: React.FC = () => {
 
           {categoryStats.parties.length === 0 ? (
             <p className="border-t border-line px-4 py-6 text-center text-sm text-slate-500">
-              Is period mein is category ki koi sale nahi hui.
+              No sales in this category during this period.
             </p>
           ) : (
             <div className="overflow-x-auto border-t border-line">
@@ -2024,6 +2025,7 @@ const SalesReport: React.FC = () => {
           setInvoiceToPrint={setInvoiceToPrint}
           setShowPrintSubMenu={setShowPrintSubMenu}
           isPosBasicPlan={isPosBasicPlan}
+          enableDuplicate={enableDuplicate}
           billType={billType}
           setBillType={setBillType}
           sendingPdf={sendingPdf}
@@ -2034,7 +2036,7 @@ const SalesReport: React.FC = () => {
           handleShowQr={handleShowQr}
         />
       )}
-      {!isPosBasicPlan && showPrintSubMenu && invoiceToPrint && (
+      {!isPosBasicPlan && enableDuplicate && showPrintSubMenu && invoiceToPrint && (
         <PrintSubMenuModal
           invoiceToPrint={invoiceToPrint}
           setInvoiceToPrint={setInvoiceToPrint}

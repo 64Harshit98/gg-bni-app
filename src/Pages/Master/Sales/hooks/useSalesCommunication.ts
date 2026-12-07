@@ -51,6 +51,7 @@ export const useSalesCommunication = ({
     const [printingPdf, setPrintingPdf] = useState(false);
     const [sharingPdf, setSharingPdf] = useState(false);
     const [showPrintSubMenu, setShowPrintSubMenu] = useState(false);
+    const [enableDuplicate, setEnableDuplicate] = useState(false);
     const [enableTriplicate, setEnableTriplicate] = useState(false);
     const [isDrawerOpen, setIsDrawerOpen] = useState(false);
     // UPI ID + payee name for the "Scan to pay" QR in the Bill saved modal
@@ -67,7 +68,9 @@ export const useSalesCommunication = ({
                     getDoc(doc(db, 'companies', companyId, 'business_info', companyId)),
                 ]);
                 const bill = snap.exists() ? snap.data() : {};
-                setEnableTriplicate(!!bill.enableTriplicate);
+                const dup = bill.enableDuplicate ?? !!bill.enableTriplicate;
+                setEnableDuplicate(dup);
+                setEnableTriplicate(dup && !!bill.enableTriplicate);
                 setUpiPayee({
                     upiId: String(bill.upiId || '').trim(),
                     payeeName: String((businessSnap.exists() && businessSnap.data().businessName) || ''),
@@ -403,6 +406,7 @@ export const useSalesCommunication = ({
         printingPdf, setPrintingPdf,
         sharingPdf,
         showPrintSubMenu, setShowPrintSubMenu,
+        enableDuplicate,
         enableTriplicate,
         upiPayee,
         isDrawerOpen, setIsDrawerOpen,

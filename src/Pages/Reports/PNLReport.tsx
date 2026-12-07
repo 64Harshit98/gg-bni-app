@@ -195,6 +195,7 @@ const PnlReportPage: React.FC = () => {
     showQrModal, setShowQrModal,
     sendingPdf,
     showPrintSubMenu, setShowPrintSubMenu,
+    enableDuplicate,
     enableTriplicate,
     billType, setBillType,
     handlePdfAction,
@@ -1998,6 +1999,7 @@ const PnlReportPage: React.FC = () => {
           setInvoiceToPrint={setInvoiceToPrint}
           setShowPrintSubMenu={setShowPrintSubMenu}
           isPosBasicPlan={isPosBasicPlan}
+          enableDuplicate={enableDuplicate}
           billType={billType}
           setBillType={setBillType}
           sendingPdf={sendingPdf}
@@ -2008,7 +2010,7 @@ const PnlReportPage: React.FC = () => {
           handleShowQr={handleShowQr}
         />
       )}
-      {!isPosBasicPlan && showPrintSubMenu && invoiceToPrint && (
+      {!isPosBasicPlan && enableDuplicate && showPrintSubMenu && invoiceToPrint && (
         <PrintSubMenuModal
           invoiceToPrint={invoiceToPrint}
           setInvoiceToPrint={setInvoiceToPrint}

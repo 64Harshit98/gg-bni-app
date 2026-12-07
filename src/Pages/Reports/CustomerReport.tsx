@@ -1169,7 +1169,7 @@ const CustomerReport: React.FC = () => {
           5: { cellWidth: COLW[5], halign: 'right' },
           ...(showLoyalty ? { 6: { cellWidth: COLW[6], halign: 'right' as const } } : {}),
         },
-                didParseCell: (data) => {
+        didParseCell: (data) => {
           data.cell.styles.valign = 'middle';
 
           // Header: padding kam + text ek line me (font shrink agar zaroorat ho)
@@ -1489,15 +1489,47 @@ const CustomerReport: React.FC = () => {
           ) : (
             <ul className="divide-y divide-line rounded-sm border border-line">
               {row.recentBills.map((b) => (
-                <li key={b.id} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
-                  <div className="min-w-0">
-                    <p className="truncate font-medium text-slate-800">{b.invoiceNumber}</p>
-                    <p className="text-xs text-slate-500">{formatDayMonth(b.date)}</p>
+                <li key={b.id} className="px-3 py-2.5 text-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-slate-800">{b.invoiceNumber}</p>
+                      <p className="text-xs text-slate-500">{formatDayMonth(b.date)}</p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="font-semibold text-slate-900">{formatCurrency(b.amount)}</p>
+                      {b.due > 0 && <p className="text-xs font-medium text-amber-700">due {formatCurrency(b.due)}</p>}
+                    </div>
                   </div>
-                  <div className="shrink-0 text-right">
-                    <p className="font-semibold text-slate-900">{formatCurrency(b.amount)}</p>
-                    {b.due > 0 && <p className="text-xs font-medium text-amber-700">due {formatCurrency(b.due)}</p>}
-                  </div>
+
+                  {/* Return / exchange history of this bill */}
+                  {b.returns.length > 0 && (
+                    <ul className="mt-2 space-y-1.5 border-l-2 border-slate-200 pl-2.5">
+                      {b.returns.map((r, i) => {
+                        const isExchange = r.modeOfReturn.trim().toLowerCase() === 'exchange';
+                        return (
+                          <li key={i} className="flex items-start justify-between gap-3 text-xs">
+                            <div className="min-w-0">
+                              <span
+                                className={`rounded-sm px-1.5 py-0.5 text-[10px] font-semibold uppercase ${isExchange ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700'
+                                  }`}
+                              >
+                                {r.modeOfReturn}
+                              </span>
+                              <span className="ml-1.5 text-slate-500">
+                                {r.returnedAt ? formatDayMonth(r.returnedAt) : '—'}
+                              </span>
+                              {r.items.length > 0 && (
+                                <p className="mt-0.5 truncate text-slate-500">
+                                  {r.items.map((it) => `${it.name} × ${it.quantity}`).join(', ')}
+                                </p>
+                              )}
+                            </div>
+                            <span className="shrink-0 font-semibold text-slate-700">{formatCurrency(r.amount)}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </li>
               ))}
             </ul>

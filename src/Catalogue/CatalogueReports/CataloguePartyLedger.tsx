@@ -15,6 +15,7 @@ import {
     Scale,
     Search,
     Trash2,
+    Undo2,
     Upload,
     UserPlus,
     Users,
@@ -82,6 +83,17 @@ const phonesLabel = (party: Pick<PartySummary, 'partyNumber' | 'phones'>) =>
 const inr = (n: number) => `₹${Math.round(Math.abs(n)).toLocaleString('en-IN')}`;
 const modeLabel = (m: string) => (m ? (m.toLowerCase() === 'upi' ? 'UPI' : m.replace(/_/g, ' ').toUpperCase()) : '');
 const orderLabel = (t: LedgerTransaction) => t.invoiceNumber || `#${t.id.slice(0, 6).toUpperCase()}`;
+
+// Total value returned against an order (credit note + exchange + refund). DISPLAY ONLY.
+const returnedOf = (t: LedgerTransaction) => (t.returnHistory || []).reduce((s, r) => s + (Number(r.amount) || 0), 0);
+
+// Return ke baad order ka totalAmount kam ho jata hai, par payments original rehti hain.
+// payments + baaki due = original total (due ho to wo bhi isme aa jata hai). Sirf returned orders par lagta hai.
+const originalTotalOf = (t: LedgerTransaction) => {
+    if (t.isOpeningBalance || !(t.returnHistory || []).length) return t.totalAmount;
+    const paidTotal = (t.paymentHistory || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    return Math.max(t.totalAmount, paidTotal + t.dueAmount);
+};
 
 /* ---------- STATEMENT PDF HELPERS (same look as Party Ledger PDF) ---------- */
 type RGB = [number, number, number];
@@ -191,6 +203,7 @@ const CataloguePartyLedger: React.FC = () => {
         showQrModal, setShowQrModal,
         sendingPdf,
         showPrintSubMenu, setShowPrintSubMenu,
+        enableDuplicate,
         billType, setBillType,
         handlePdfAction,
         handleSendWhatsapp,
@@ -866,6 +879,9 @@ const CataloguePartyLedger: React.FC = () => {
         /** Effect on "they owe you": + raises it, − lowers it. */
         effect: number;
         isPayment: boolean;
+        /** Return / exchange / credit note against an order. Info only: effect is 0. */
+        isReturn?: boolean;
+        amount?: number;
         txn: LedgerTransaction;
     }
 
@@ -880,10 +896,28 @@ const CataloguePartyLedger: React.FC = () => {
                 title: t.isOpeningBalance ? (advance ? 'Advance (you owe them)' : 'Opening balance') : orderLabel(t),
                 sub: t.isOpeningBalance ? (t.note ? `Note: ${t.note}` : '') : `Order${t.items?.length ? ` · ${t.items.length} items` : ''}`,
                 mode: '',
-                effect: advance ? -t.totalAmount : t.totalAmount,
+                effect: advance ? -t.totalAmount : originalTotalOf(t),
                 isPayment: false,
                 txn: t,
             });
+            if (!t.isOpeningBalance) {
+                (t.returnHistory || []).forEach((r, i) => {
+                    const isExchange = r.modeOfReturn.trim().toLowerCase() === 'exchange';
+                    const itemsText = r.items.map((it) => `${it.name} × ${it.quantity}`).join(', ');
+                    entries.push({
+                        key: `r-${t.id}-${i}`,
+                        date: r.returnedAt || t.createdAt,
+                        title: isExchange ? 'Exchange' : 'Return',
+                        sub: `against ${orderLabel(t)}${itemsText ? ` · ${itemsText}` : ''}`,
+                        mode: modeLabel(r.modeOfReturn),
+                        effect: 0, // info only, balance unchanged
+                        isPayment: false,
+                        isReturn: true,
+                        amount: r.amount,
+                        txn: t,
+                    });
+                });
+            }
             (t.paymentHistory || []).forEach((p, i) => {
                 const when = p.timestamp || Date.parse(p.date) || t.createdAt;
                 entries.push({
@@ -916,6 +950,7 @@ const CataloguePartyLedger: React.FC = () => {
             closing: running,
             received,
             receivableBilled,
+            billed: receivableBilled,
             payments,
             lastPayment,
             modes: [...new Set(payments.map((p) => p.mode).filter(Boolean))],
@@ -1096,7 +1131,7 @@ const CataloguePartyLedger: React.FC = () => {
             const closingText = statement.closing === 0 ? 'Settled' : money(statement.closing);
             const closingHint = statement.closing > 0 ? 'they owe you' : statement.closing < 0 ? 'you owe them' : 'no balance';
             const cardsData = [
-                { label: 'Total billed', value: money(selectedPartyLedger.totalBilled), hint: `${statement.rows.filter((r) => !r.isPayment).length} bills / entries` },
+                { label: 'Total billed', value: money(statement.billed), hint: `${statement.rows.filter((r) => !r.isPayment && !r.isReturn).length} bills / entries` },
                 { label: 'Received', value: money(statement.received), hint: `${statement.payments.length} ${statement.payments.length === 1 ? 'payment' : 'payments'}` },
                 { label: 'Paid out', value: money(paidOut), hint: 'to this party' },
                 { label: 'Closing balance', value: closingText, hint: closingHint },
@@ -1166,8 +1201,8 @@ const CataloguePartyLedger: React.FC = () => {
                     formatFullDate(r.date),
                     r.title + (r.sub ? `\n${r.sub}` : ''),
                     r.mode || '-',
-                    r.isPayment ? '' : `${r.effect < 0 ? '- ' : ''}${money(r.effect)}`,
-                    r.isPayment ? `${r.effect < 0 ? '+ ' : '- '}${money(r.effect)}` : '',
+                    r.isPayment || r.isReturn ? '' : `${r.effect < 0 ? '- ' : ''}${money(r.effect)}`,
+                    r.isPayment ? `${r.effect < 0 ? '+ ' : '- '}${money(r.effect)}` : r.isReturn ? money(r.amount || 0) : '',
                     `${money(r.balance)}${r.balance > 0 ? ' due to you' : r.balance < 0 ? ' you owe' : ''}`,
                 ]),
                 foot: [[
@@ -1567,6 +1602,7 @@ const CataloguePartyLedger: React.FC = () => {
                     selectedOrderForAction={selectedOrderForAction}
                     setSelectedOrderForAction={setSelectedOrderForAction}
                     setShowPrintSubMenu={setShowPrintSubMenu}
+                    enableDuplicate={enableDuplicate}
                     billType={billType}
                     setBillType={setBillType}
                     handleSendWhatsapp={handleSendWhatsapp}
@@ -1579,7 +1615,7 @@ const CataloguePartyLedger: React.FC = () => {
                     setShowQrModal={setShowQrModal}
                 />
             )}
-            {showPrintSubMenu && selectedOrderForAction && (
+            {enableDuplicate && showPrintSubMenu && selectedOrderForAction && (
                 <PrintSubMenuModal
                     selectedOrderForAction={selectedOrderForAction}
                     setSelectedOrderForAction={setSelectedOrderForAction}
@@ -1635,7 +1671,8 @@ const CataloguePartyLedger: React.FC = () => {
             const t = openTxn;
             const advance = isAdvance(t);
             const canSettle = t.dueAmount > 0 && !advance;
-            const paid = Math.max(t.totalAmount - t.dueAmount, 0);
+            const billTotal = originalTotalOf(t);
+            const paid = Math.max(billTotal - t.dueAmount, 0);
             const time = new Date(t.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
             const paidVia = Object.entries(t.paymentMethods || {}).filter(([k, v]) => k !== 'due' && Number(v) > 0);
             return (
@@ -1714,11 +1751,40 @@ const CataloguePartyLedger: React.FC = () => {
                         )}
                     </DetailSection>
 
+                    {!t.isOpeningBalance && (t.returnHistory || []).length > 0 && (
+                        <DetailSection title={`Returns · ${(t.returnHistory || []).length}`}>
+                            <ul className="divide-y divide-orange-100 rounded-sm border border-orange-100">
+                                {[...(t.returnHistory || [])].sort((a, b) => a.returnedAt - b.returnedAt).map((r, i) => {
+                                    const isExchange = r.modeOfReturn.trim().toLowerCase() === 'exchange';
+                                    return (
+                                        <li key={i} className="flex items-start justify-between gap-3 px-3 py-2.5 text-sm">
+                                            <div className="min-w-0">
+                                                <span className={`rounded-sm px-1.5 py-0.5 text-[10px] font-semibold uppercase ${isExchange ? 'bg-orange-100 text-orange-700' : 'bg-yellow-50 text-yellow-700'}`}>
+                                                    {r.modeOfReturn}
+                                                </span>
+                                                <span className="ml-1.5 text-xs text-slate-500">
+                                                    {r.returnedAt ? formatFullDate(r.returnedAt) : '—'}
+                                                </span>
+                                                {r.items.length > 0 && (
+                                                    <p className="mt-0.5 truncate text-xs text-slate-500">
+                                                        {r.items.map((it) => `${it.name} × ${it.quantity}`).join(', ')}
+                                                    </p>
+                                                )}
+                                            </div>
+                                            <span className="shrink-0 font-semibold text-slate-800">{inr(r.amount)}</span>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        </DetailSection>
+                    )}
+
                     <DetailSection title="Total">
                         <DetailRows
                             rows={[
-                                { label: t.isOpeningBalance ? 'Amount' : 'Order total', value: inr(t.totalAmount) },
+                                { label: t.isOpeningBalance ? 'Amount' : 'Order total', value: inr(billTotal) },
                                 { label: advance ? 'Adjusted' : 'Received', value: inr(paid), tone: 'text-green-700' },
+                                ...(returnedOf(t) > 0 ? [{ label: 'Returned', value: inr(returnedOf(t)), tone: 'text-slate-700' }] : []),
                                 { label: 'Pending', value: t.dueAmount > 0 ? inr(t.dueAmount) : 'Settled ✓', tone: t.dueAmount > 0 ? 'text-green-700' : 'text-slate-500', strong: true },
                             ]}
                         />
@@ -1728,7 +1794,7 @@ const CataloguePartyLedger: React.FC = () => {
         })();
 
         const kpis = [
-            { label: 'Total billed', value: inr(party.totalBilled), hint: `${party.transactions.length} ${party.transactions.length === 1 ? 'entry' : 'entries'}${party.totalTransactions === 0 ? ' · opening balance' : ''}`, icon: FileText, iconClass: 'bg-orange-100 text-orange-700', valueClass: 'text-slate-900' },
+            { label: 'Total billed', value: inr(statement.billed), hint: `${party.transactions.length} ${party.transactions.length === 1 ? 'entry' : 'entries'}${party.totalTransactions === 0 ? ' · opening balance' : ''}`, icon: FileText, iconClass: 'bg-orange-100 text-orange-700', valueClass: 'text-slate-900' },
             { label: 'Received', value: inr(statement.received), hint: `${statement.payments.length} ${statement.payments.length === 1 ? 'payment' : 'payments'}${statement.modes.length ? ` · ${statement.modes.join(', ').toLowerCase()}` : ''}`, icon: Wallet, iconClass: 'bg-green-50 text-green-600', valueClass: 'text-slate-900' },
             { label: 'Pending', value: statement.receivable === 0 ? '₹0' : inr(statement.receivable), hint: statement.receivable > 0 ? `they owe you${statement.oldestDue ? ` · ${daysSince(statement.oldestDue)} days` : ''}` : 'settled', icon: Scale, iconClass: 'bg-green-50 text-green-600', valueClass: statement.receivable > 0 ? 'text-green-700' : 'text-slate-900' },
             { label: 'Last payment', value: statement.lastPayment ? formatDayMonth(statement.lastPayment.date) : '—', hint: statement.lastPayment ? `${inr(statement.lastPayment.effect)} · ${daysSince(statement.lastPayment.date)} days ago` : 'no payments yet', icon: CalendarDays, iconClass: 'bg-orange-100 text-orange-700', valueClass: 'text-slate-900' },
@@ -1887,10 +1953,14 @@ const CataloguePartyLedger: React.FC = () => {
                                                             {r.mode ? <span className="rounded-sm bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">{r.mode}</span> : <span className="text-slate-400">—</span>}
                                                         </td>
                                                         <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700">
-                                                            {r.isPayment ? <span className="text-slate-400">—</span> : `${r.effect < 0 ? '− ' : ''}${inr(r.effect)}`}
+                                                            {r.isPayment || r.isReturn ? <span className="text-slate-400">—</span> : `${r.effect < 0 ? '− ' : ''}${inr(r.effect)}`}
                                                         </td>
                                                         <td className={`whitespace-nowrap px-4 py-3 text-right ${r.effect < 0 ? 'text-green-700' : 'text-slate-700'}`}>
-                                                            {r.isPayment ? `${r.effect < 0 ? '+ ' : '− '}${inr(r.effect)}` : <span className="text-slate-400">—</span>}
+                                                            {r.isPayment
+                                                                ? `${r.effect < 0 ? '+ ' : '− '}${inr(r.effect)}`
+                                                                : r.isReturn
+                                                                    ? <span className="text-yellow-700">{inr(r.amount || 0)}</span>
+                                                                    : <span className="text-slate-400">—</span>}
                                                         </td>
                                                         <td className="whitespace-nowrap px-4 py-3 text-right font-semibold text-slate-900">
                                                             {inr(r.balance)}
@@ -1928,8 +1998,8 @@ const CataloguePartyLedger: React.FC = () => {
                                         const canSettle = !r.isPayment && t.dueAmount > 0 && !isAdvance(t);
                                         return (
                                             <li key={r.key} onClick={() => setExpandedBillId(t.id)} className={`flex cursor-pointer items-center gap-3 px-4 py-3 active:bg-orange-50 ${idx > 0 ? 'border-t border-orange-100' : ''}`}>
-                                                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-sm ${r.isPayment ? 'bg-green-50 text-green-600' : t.isOpeningBalance ? 'bg-yellow-50 text-yellow-700' : 'bg-orange-100 text-orange-700'}`}>
-                                                    {r.isPayment ? <Wallet size={16} /> : <FileText size={16} />}
+                                                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-sm ${r.isPayment ? 'bg-green-50 text-green-600' : r.isReturn || t.isOpeningBalance ? 'bg-yellow-50 text-yellow-700' : 'bg-orange-100 text-orange-700'}`}>
+                                                    {r.isPayment ? <Wallet size={16} /> : r.isReturn ? <Undo2 size={16} /> : <FileText size={16} />}
                                                 </span>
                                                 <div className="min-w-0 flex-1">
                                                     <p className="truncate text-sm font-medium text-slate-900">{r.title}</p>
@@ -1941,8 +2011,10 @@ const CataloguePartyLedger: React.FC = () => {
                                                     )}
                                                 </div>
                                                 <div className="shrink-0 text-right">
-                                                    <p className={`text-sm font-semibold ${r.isPayment && r.effect < 0 ? 'text-green-700' : 'text-slate-900'}`}>
-                                                        {r.isPayment ? `${r.effect < 0 ? '+ ' : '− '}${inr(r.effect)}` : `${r.effect < 0 ? '− ' : ''}${inr(r.effect)}`}
+                                                    <p className={`text-sm font-semibold ${r.isReturn ? 'text-yellow-700' : r.isPayment && r.effect < 0 ? 'text-green-700' : 'text-slate-900'}`}>
+                                                        {r.isReturn
+                                                            ? inr(r.amount || 0)
+                                                            : r.isPayment ? `${r.effect < 0 ? '+ ' : '− '}${inr(r.effect)}` : `${r.effect < 0 ? '− ' : ''}${inr(r.effect)}`}
                                                     </p>
                                                     <p className="text-[11px] text-slate-500">bal {inr(r.balance)}</p>
                                                 </div>

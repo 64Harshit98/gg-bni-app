@@ -32,7 +32,7 @@ import useTutorial from '../../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../../Catalogue/hooks/useCompleteTutorial';
 import { TutorialStep } from '../../Components/TutorialStep';
 import { UnitConversionModal } from '../../Components/UnitConversionModal';
-import { validateUnitConversion, alternateUnitsFor, LOOSE_UNITS, parseQty, isLooseUnit,describeConversion, type UnitConversion } from '../../constants/models';
+import { validateUnitConversion, alternateUnitsFor, LOOSE_UNITS, parseQty, isLooseUnit, describeConversion, type UnitConversion } from '../../constants/models';
 interface ItemAddProps {
   theme?: 'blue' | 'orange';
   routes?: {
@@ -223,17 +223,23 @@ const ADD_ITEM_CSS = `
 .ai-left > *,.ai-left .ai-card{flex-shrink:0}
 @media(min-width:768px){.ai-left{padding:20px 20px 24px;gap:14px}}
 .ai-right{display:none}
-@media(min-width:1280px){.ai-right{display:flex;flex-direction:column;gap:10px;width:340px;flex:none;background:var(--surface);border-left:1px solid var(--border);padding:12px 16px;overflow:hidden;min-height:0}}
+@media(min-width:1280px){
+  .ai-right{display:flex;flex-direction:column;gap:10px;width:340px;flex:none;background:var(--surface);border-left:1px solid var(--border);padding:12px 16px 0;overflow-x:hidden;overflow-y:auto;min-height:0}
+  .ai-right .ai-card,.ai-right .ai-savepair{flex-shrink:0}
+  .ai-right > :last-child{margin-top:auto}
+}
 
 /* cards + form */
 .ai-card{background:var(--surface);border:1px solid var(--border);border-radius:4px;box-shadow:var(--shadow-card);min-width:0;overflow:hidden}
 .ai-fs-h{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border)}
-.ai-fs-h b{font-size:15px;font-weight:600}
-.ai-fs-h small{margin-left:auto;font-size:12px;color:var(--ink-subtle);text-align:right}
+.ai-fs-h b{font-size:15px;font-weight:600;white-space:nowrap}
+.ai-fs-h small{margin-left:auto;font-size:12px;line-height:15px;color:var(--ink-subtle);text-align:right;overflow-wrap:anywhere}
+@media(max-width:767px){.ai-fs-h small{max-width:110px}}
 .ai-fs-h--closed{border-bottom-color:transparent}
 .ai-fs-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:0;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
 .ai-fs-toggle:focus-visible{outline:2px solid var(--primary);outline-offset:4px;border-radius:4px}
-.ai-chev .ai-ico{transition:transform .15s}
+.ai-iconbtn.ai-chev{width:24px;height:24px;margin-right:-4px}
+.ai-chev .ai-ico{width:16px;height:16px;transition:transform .15s}
 .ai-chev[aria-expanded="true"] .ai-ico{transform:rotate(180deg)}
 .ai-pill{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;background:var(--warning-soft);color:var(--warning);font-size:11px;font-weight:600;white-space:nowrap}
 .ai-fs-b{padding:14px 16px;display:grid;gap:12px 16px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
@@ -249,7 +255,10 @@ const ADD_ITEM_CSS = `
 .ai-basic button,.ai-basic [role="combobox"]{max-width:100%;min-width:0}
 .ai-basic button span,.ai-basic [role="combobox"] span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ai-pair{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);align-items:start}
-@media(min-width:1024px){.ai-pair{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}}
+@media(min-width:1024px){
+  .ai-pair{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+  .ai-pair:not(:has(.ai-fs-h--closed)){align-items:stretch}
+}
 .ai-fl{display:grid;gap:4px;min-width:0;align-content:start}
 .ai-lab{font-size:12px;font-weight:500;color:var(--ink-muted)}
 .ai-req::after{content:'*';margin-left:2px;color:var(--danger)}
@@ -364,7 +373,7 @@ const ADD_ITEM_CSS = `
 
 /* right panel (desktop >=1280 only) */
 .ai-prev{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
-.ai-prev__img{position:relative;flex:1 1 auto;min-height:140px;max-height:360px;background:var(--surface-sunken);display:grid;place-items:center;color:var(--ink-subtle);border-bottom:1px solid var(--border);overflow:hidden}
+.ai-prev__img{position:relative;flex:none;height:clamp(90px,16vh,150px);background:var(--surface-sunken);display:grid;place-items:center;color:var(--ink-subtle);border-bottom:1px solid var(--border);overflow:hidden}
 .ai-prev__img img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .ai-prev__b{flex:none;padding:10px 14px;display:grid;gap:6px}
 .ai-prev__name{font-size:15px;font-weight:600;line-height:22px;word-break:break-word}
@@ -387,7 +396,7 @@ const ADD_ITEM_CSS = `
 /* phone pinned bar (<768 only) */
 .ai-savebar{position:fixed;left:0;right:0;bottom:64px;z-index:20;background:var(--surface);border-top:1px solid var(--border);padding:12px 16px;display:grid;grid-template-columns:1fr 1.4fr;gap:8px}
 .ai-savepair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.ai-savepair--sticky{flex:none;margin-top:auto;background:var(--surface);padding-top:4px}
+.ai-savepair--sticky{flex:none;margin-top:auto;position:sticky;bottom:0;z-index:2;background:var(--surface);padding:8px 0 12px}
 /* Tablet: bar sits at the bottom of the page, form scrolls above it */
 @media(min-width:768px) and (max-width:1279px){
   .ai-savebar{
@@ -3222,7 +3231,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
                   <span className="ai-tint"><AiIcon name="doc" /></span>
                   <div>
                     <b>Adding many items?</b>
-                    <div>Upload Excel/CSV — missing categories are created automatically, images can be embedded in rows.</div>
+                    <div>Upload Excel/CSV missing categories are created automatically, images can be embedded in rows.</div>
                   </div>
                 </div>
                 <div className="ai-bulk__btns">

@@ -251,13 +251,15 @@ const OrdersPage: React.FC = () => {
         setModal,
     });
 
-        const {
+    const {
         selectedOrderForAction, setSelectedOrderForAction,
         pdfLoadingOrderId, setPdfLoadingOrderId,
         sharingOrderId,
         showQrModal, setShowQrModal,
         sendingPdf,
         showPrintSubMenu, setShowPrintSubMenu,
+        enableDuplicate,
+        //enableTriplicate,
         billType, setBillType,
         handlePdfAction,
         handleSendWhatsapp,
@@ -366,7 +368,7 @@ const OrdersPage: React.FC = () => {
         setItemGroupMap(groupMap);
     }, [catalogueItemGroups]);
 
-        const cardProps = {
+    const cardProps = {
         openEditor,
         setSelectedOrderForAction,
         pdfLoadingOrderId,
@@ -511,7 +513,7 @@ const OrdersPage: React.FC = () => {
                                         expandedorderId={expandedorderId}
                                         handleOrderClick={handleOrderClick}
                                         openEditor={openEditor}
-                                                                                setSelectedOrderForAction={setSelectedOrderForAction}
+                                        setSelectedOrderForAction={setSelectedOrderForAction}
                                         pdfLoadingOrderId={pdfLoadingOrderId}
                                         sharingOrderId={sharingOrderId}
                                         handleSharePdf={handleSharePdf}
@@ -572,6 +574,7 @@ const OrdersPage: React.FC = () => {
                     selectedOrderForAction={selectedOrderForAction}
                     setSelectedOrderForAction={setSelectedOrderForAction}
                     setShowPrintSubMenu={setShowPrintSubMenu}
+                    enableDuplicate={enableDuplicate}
                     billType={billType}
                     setBillType={setBillType}
                     handleSendWhatsapp={handleSendWhatsapp}
@@ -584,7 +587,7 @@ const OrdersPage: React.FC = () => {
                     setShowQrModal={setShowQrModal}
                 />
             )}
-            {showPrintSubMenu && selectedOrderForAction && (
+            {enableDuplicate && showPrintSubMenu && selectedOrderForAction && (
                 <PrintSubMenuModal
                     selectedOrderForAction={selectedOrderForAction}
                     setSelectedOrderForAction={setSelectedOrderForAction}

@@ -1,4 +1,4 @@
-import { isWalkIn, type SaleRecord } from '../SalesReportComponents/salesReport.utils';
+import { isWalkIn, type ReturnEntry, type SaleRecord } from '../SalesReportComponents/salesReport.utils';
 import type { CustomerRemark, NewCustomerRecord, OpeningBalanceRecord } from './customerReportCache';
 import { customerBelongsTo } from '../../../constants/customerSource';
 import { groupPhones, resolvePhone, type AliasMap } from './customerAliases';
@@ -9,8 +9,10 @@ export interface Sale {
   partyNumber: string;
   totalAmount: number;
   dueAmount?: number;
-  creditNoteAmount?: number;
+   creditNoteAmount?: number;
   createdAt: Date;
+  /** Returns / exchanges against this order (catalogue). */
+  returnHistory?: ReturnEntry[];
 }
 
 export interface CustomerRow {
@@ -38,6 +40,8 @@ export interface CustomerBill {
   date: number;
   amount: number;
   due: number;
+  /** Returns / exchanges (credit notes) made against this bill. */
+  returns: ReturnEntry[];
 }
 
 export interface CustomerSummaryRow {
@@ -149,12 +153,13 @@ export const buildCustomerRows = ({
     row.bills += 1;
     row.sales += sale.totalAmount;
     row.lastVisit = Math.max(row.lastVisit, sale.createdAt);
-    row.recentBills.push({
+       row.recentBills.push({
       id: sale.id,
       invoiceNumber: sale.invoiceNumber,
       date: sale.createdAt,
       amount: sale.totalAmount,
       due,
+      returns: [...(sale.returnHistory || [])].sort((a, b) => a.returnedAt - b.returnedAt),
     });
     if (due > 0) {
       row.due += due;

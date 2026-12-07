@@ -15,7 +15,8 @@ import {
 } from 'firebase/firestore';
 import { useAuth } from '../../context/auth-context';
 import { db } from '../../lib/Firebase';
-import { formatDateForInput } from '../../Pages/Reports/SalesReportComponents/salesReport.utils';
+import { formatDateForInput, type ReturnEntry } from '../../Pages/Reports/SalesReportComponents/salesReport.utils';
+import { mapReturnHistory } from '../../Pages/Reports/SalesReportComponents/salesReportCache';
 import { loadAliases, resolvePhone, groupPhones, type AliasMap } from '../../Pages/Reports/CustomerReportComponents/customerAliases';
 // Deleting orders changes what the catalogue P&L cache holds.
 import { clearCatalogueOrdersRangeCache } from './useCataloguepnlreport';
@@ -77,8 +78,10 @@ export interface LedgerTransaction {
   isOpeningBalance?: boolean;
   balanceType?: 'due' | 'advance';
   note?: string;
-  items?: any[];
+    items?: any[];
   paymentMethods?: Record<string, number>;
+  /** Returns / exchanges / credit notes against this order. */
+  returnHistory?: ReturnEntry[];
 }
 
 export interface PartySummary {
@@ -143,9 +146,10 @@ const mapOrder = (snap: QueryDocumentSnapshot): LedgerTransaction | null => {
     dueAmount: Math.max(0, total - paid),
     paymentHistory: history,
     createdAt,
-    type: 'sale',
+        type: 'sale',
     items: data.items || [],
     paymentMethods: data.paymentMethods || {},
+    returnHistory: mapReturnHistory(data.returnHistory),
   };
 };
 

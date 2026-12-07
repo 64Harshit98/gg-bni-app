@@ -45,7 +45,8 @@ const client = new vision.ImageAnnotatorClient();
 // To support a new bill format, usually all you do is add a synonym here.
 const HEADER_DICTIONARY = [
     ['IMAGE', /^(IMAGE|IMG|PHOTO|PIC(TURE)?)$/],
-    ['OTHER', /^(BILL\s*DISC(OUNT)?|DISC(OUNT)?\s*(AMT|AMOUNT|VALUE)|SUB\s*TOTAL|TAXABLE(\s*(VALUE|AMT|AMOUNT))?|(ITEM|PRODUCT|SKU)?\s*CODE)$/],
+    ['OTHER', /^(BILL\s*DISC(OUNT)?|DISC(OUNT)?\s*(AMT|AMOUNT|VALUE)|(ITEM|PRODUCT|SKU)?\s*CODE)$/],
+    ['SUBTOTAL', /^(SUB\s*TOTAL|TAXABLE(\s*(VALUE|AMT|AMOUNT))?)$/],
     ['SLNO', /^(S\s*N|S\s*NO|SL\s*NO|SR\s*NO|SI\s*NO|SNO|SL|SR|NO|#)$/],
     ['DESCRIPTION', /^(DESCRIPTION(\s*OF\s*(GOODS|SERVICES))?|PARTICULARS?|ITEMS?(\s*(NAME|DESCRIPTION|DETAILS))?|NAME|PRODUCTS?(\s*NAME)?|SERVICES?|GOODS)$/],
     ['HSN', /^(HSN|SAC)(\s*\/\s*(HSN|SAC))?(\s*(NO|CODE))?$/],
@@ -123,7 +124,7 @@ function pickUnit(unitText, qtyText) {
 function resolveDiscount({ quantity, rate, amount, explicit }) {
     const valid = (d) => Number.isFinite(d) && d >= 0 && d <= 95;
     if (rate > 0 && quantity > 0 && amount > 0) {
-        const effective = round2((1 - amount / (quantity * rate)) * 100);
+        const effective = Math.round((1 - amount / (quantity * rate)) * 1000000) / 10000; // 4 decimals
         if (valid(effective)) return effective;
     }
     return valid(explicit) ? explicit : 0;
@@ -166,7 +167,8 @@ function readTaxRate(taxText, bands) {
     const headerIsPct = taxBands.some(b => b.pct || /RATE|%/i.test(b.label || ''));
     const isSplit = taxBands.some(b => /CGST|SGST|UTGST/i.test(b.label || ''));
     const toks = String(taxText).split(/\s+/);
-    let nums = toks.filter(t => /%/.test(t)).map(parseNumberToken).filter(n => n !== null);
+    // "18 %" (OCR splits the % sign) and "18%" both work
+    let nums = [...String(taxText).matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map(m => parseFloat(m[1]));
     if (!nums.length && headerIsPct) nums = toks.map(parseNumberToken).filter(n => n !== null);
     if (!nums.length) return 0;
 
@@ -501,6 +503,16 @@ function buildItems(lines, endIndex, bands, medH) {
             ({ qty, rate } = reconcileRow({ qty, rate, amount: p.amount, hasDiscount, qtyMissing: !!p.qtyMissing }));
             const taxRate = readTaxRate(own.TAX, bands);
 
+            // If the bill prints a Subtotal and Amount = Subtotal + GST, the pre-GST value is the
+            // real cost. The purchase cart adds GST itself, so passing the inclusive Amount would
+            // charge GST twice. Only accepted when the numbers prove it (within 6 paise).
+            let taxable = p.amount;
+            const subtotal = firstNumber(own.SUBTOTAL);
+            if (taxRate > 0 && subtotal > 0 && subtotal < p.amount
+                && Math.abs(subtotal * (1 + taxRate / 100) - p.amount) <= 0.06) {
+                taxable = subtotal;
+            }
+
             const slNoExtra = (full.SLNO || '').split(/\s+/).slice(1).join(' ');
 
             const descText = full.DESCRIPTION
@@ -539,8 +551,8 @@ function buildItems(lines, endIndex, bands, medH) {
                 quantity: qty,
                 unit: pickUnit(full.UNIT, own.QTY),
                 purchasePrice: rate,
-                discountPercentage: resolveDiscount({ quantity: qty, rate, amount: p.amount, explicit }),
-                totalAmount: p.amount,
+                discountPercentage: resolveDiscount({ quantity: qty, rate, amount: taxable, explicit }),
+                totalAmount: taxable,
                 mrp: mrp > 0 ? mrp : 0,
                 taxRate,
             };

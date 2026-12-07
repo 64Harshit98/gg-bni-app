@@ -2,7 +2,8 @@ import { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../../context/auth-context';
 import { collection, query, where, getDocs, Timestamp, doc, setDoc } from 'firebase/firestore';
 import { db } from '../../../lib/Firebase';
-import { clearSalesReportCache } from '../SalesReportComponents/salesReportCache';
+import { clearSalesReportCache, mapReturnHistory } from '../SalesReportComponents/salesReportCache';
+import type { ReturnEntry } from '../SalesReportComponents/salesReport.utils';
 import { clearPurchaseReportCache } from '../PurchaseReportComponents/purchaseReportCache';
 import { clearOpeningBalanceCache, saveCustomerName } from '../CustomerReportComponents/customerReportCache';
 import { CUSTOMER_REMARKS_COLLECTION } from '../../../constants/customerSource';
@@ -82,6 +83,7 @@ export interface LedgerTransaction {
     note?: string;
     items?: InvoiceItem[];                    // NEW
     paymentMethods?: Record<string, number>;  // NEW
+    returnHistory?: ReturnEntry[];            // NEW: returns / exchanges / credit notes against this sale bill
 }
 
 export interface PartySummary {
@@ -220,6 +222,7 @@ export default function usePartyLedger() {
                         type: 'sale' as const,
                         items: data.items || [],                    // NEW
                         paymentMethods: data.paymentMethods || {},   // NEW
+                        returnHistory: mapReturnHistory(data.returnHistory), // NEW
                     } as LedgerTransaction;
                 });
 
@@ -244,18 +247,18 @@ export default function usePartyLedger() {
                     }
 
                     return {
-    id: doc.id,
-    invoiceNumber: data.invoiceNumber || data.billNumber,
-    partyName: data.partyName || 'N/A',
-    partyNumber: data.partyNumber || '',
-    totalAmount: data.totalAmount || 0,
-    dueAmount: data.paymentMethods?.due ?? data.dueAmount ?? 0,
-    paymentHistory: history, // <-- Using the reconstructed history
-    createdAt: creationMillis,
-    type: 'purchase' as const,
-    items: data.items || [],                    // NEW
-    paymentMethods: data.paymentMethods || {},  // NEW
-} as LedgerTransaction;
+                        id: doc.id,
+                        invoiceNumber: data.invoiceNumber || data.billNumber,
+                        partyName: data.partyName || 'N/A',
+                        partyNumber: data.partyNumber || '',
+                        totalAmount: data.totalAmount || 0,
+                        dueAmount: data.paymentMethods?.due ?? data.dueAmount ?? 0,
+                        paymentHistory: history, // <-- Using the reconstructed history
+                        createdAt: creationMillis,
+                        type: 'purchase' as const,
+                        items: data.items || [],                    // NEW
+                        paymentMethods: data.paymentMethods || {},  // NEW
+                    } as LedgerTransaction;
                 });
 
                 // Combine and sort by date descending

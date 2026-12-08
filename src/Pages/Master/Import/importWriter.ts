@@ -70,7 +70,7 @@ const importMeta = (ctx: WriteContext, mode: 'summary' | 'itemwise') => ({
 });
 
 const buildSalesDoc = (v: ImportedVoucher, ctx: WriteContext, invoiceNumber: string) => ({
-    // Same shape calculateFinalizedSaleItems saves (no customPrice / isEditable on a saved line)
+  // Same shape calculateFinalizedSaleItems saves (no customPrice / isEditable on a saved line)
   items: v.lines.map(l => ({
     id: l.productId, productId: l.productId, name: l.name, barcode: l.barcode ?? '',
     unit: l.unit ?? '', unitMultiplier: 1, packetSize: null,
@@ -100,7 +100,7 @@ const buildSalesDoc = (v: ImportedVoucher, ctx: WriteContext, invoiceNumber: str
   expenses: [], narration: v.narration ?? '', transportDetails: null, customerPricingId: null,
   updatedAt: serverTimestamp(),
   createdAt: v.date, invoiceNumber, userId: ctx.uid, companyId: ctx.companyId,
-    voucherName: ctx.voucherName ?? 'Sales',
+  voucherName: ctx.voucherName ?? 'Sales',
   ...importMeta(ctx, v.lines.length > 0 ? 'itemwise' : 'summary'),
 });
 
@@ -108,8 +108,9 @@ const buildPurchaseDoc = (v: ImportedVoucher, ctx: WriteContext, invoiceNumber: 
   userId: ctx.uid,
   partyName: v.partyName, partyNumber: v.partyNumber,
   partyAddress: v.partyAddress ?? '', partyGstin: v.partyGstin ?? '',
+  placeOfSupply: v.placeOfSupply ?? '',
   invoiceNumber,
-    // Same shape formatPurchaseItemsForDB saves (no customPrice / isEditable / originalPurchasePrice)
+  // Same shape formatPurchaseItemsForDB saves (no customPrice / isEditable / originalPurchasePrice)
   items: v.lines.map(l => ({
     id: l.productId, productId: l.productId, name: l.name, barcode: l.barcode ?? '',
     unit: l.unit ?? '', unitMultiplier: 1,
@@ -131,20 +132,27 @@ const buildPurchaseDoc = (v: ImportedVoucher, ctx: WriteContext, invoiceNumber: 
   totalAmount: v.totalAmount,
   paymentMethods: paymentMethods(v),
   createdAt: v.date, companyId: ctx.companyId,
-   voucherName: ctx.voucherName ?? 'Purchase',
+  voucherName: ctx.voucherName ?? 'Purchase',
   ...importMeta(ctx, v.lines.length > 0 ? 'itemwise' : 'summary'),
 });
 // Creates customers/ or suppliers/ docs (id = 10-digit mobile) so imported parties show up in
 // search suggestions. Never overwrites an existing party; balances are not touched
 // (the ledger gets dues from the bills). createdAt = the party's earliest imported bill.
 async function upsertParties(saved: ImportedVoucher[], companyId: string) {
-  const parties = new Map<string, { entity: 'sales' | 'purchase'; name: string; phone: string; first: Date }>();
+  const parties = new Map<string, { entity: 'sales' | 'purchase'; name: string; phone: string; first: Date; gstin: string; address: string }>();
   saved.forEach(v => {
     if (!v.partyNumber) return;
     const key = `${v.entity}|${v.partyNumber}`;
     const cur = parties.get(key);
-    if (!cur) parties.set(key, { entity: v.entity, name: v.partyName, phone: v.partyNumber, first: v.date });
-    else if (v.date < cur.first) cur.first = v.date;
+    if (!cur) parties.set(key, {
+      entity: v.entity, name: v.partyName, phone: v.partyNumber, first: v.date,
+      gstin: (v.partyGstin ?? '').trim().toUpperCase(), address: (v.partyAddress ?? '').trim(),
+    });
+    else {
+      if (v.date < cur.first) cur.first = v.date;
+      if (!cur.gstin && v.partyGstin) cur.gstin = v.partyGstin.trim().toUpperCase();
+      if (!cur.address && v.partyAddress) cur.address = v.partyAddress.trim();
+    }
   });
   for (const p of parties.values()) {
     try {
@@ -156,6 +164,8 @@ async function upsertParties(saved: ImportedVoucher[], companyId: string) {
           ...(p.name ? { name: p.name } : {}),
           number: p.phone,
           partyType: isCustomer ? 'Customer' : 'Supplier',
+          ...(p.gstin ? { gstNumber: p.gstin } : {}),
+          ...(p.address ? { address: p.address } : {}),
           createdAt: Timestamp.fromDate(p.first),
         }), { merge: true });
       } else if (!snap.data()?.createdAt) {
@@ -170,7 +180,7 @@ export async function writeVouchers(
   ctx: WriteContext,
   onProgress?: (done: number, total: number) => void,
 ): Promise<WriteResult> {
-   const skipped: WriteResult['skipped'] = [];
+  const skipped: WriteResult['skipped'] = [];
   let saved = 0;
   const savedVouchers: ImportedVoucher[] = [];
   const cid = ctx.companyId;
@@ -218,20 +228,20 @@ export async function writeVouchers(
           tx.set(counterRef, { currentNumber: counterNext, financialYear: getFinancialYear() }, isSales ? { merge: true } : { merge: false });
         }
       });
-           saved++;
+      saved++;
       savedVouchers.push(v);
     } catch (e: any) {
       const reason =
         e?.message === 'DUPLICATE' ? 'Invoice number already exists'
-        : e?.code === 'permission-denied' ? 'No permission to save this bill'
-        : e?.code === 'unavailable' ? 'Network lost while saving'
-        : 'Could not save this bill';
+          : e?.code === 'permission-denied' ? 'No permission to save this bill'
+            : e?.code === 'unavailable' ? 'Network lost while saving'
+              : 'Could not save this bill';
       skipped.push({ label: `${v.invoiceNumber || 'Auto no.'} · ${v.partyName || '—'} (rows ${v.sourceRows.join(', ')})`, reason });
     }
     onProgress?.(i + 1, vouchers.length);
   }
 
-    if (saved > 0) {
+  if (saved > 0) {
     await upsertParties(savedVouchers, cid);
     if (vouchers[0]?.entity === 'sales') clearSalesReportCache(cid); else clearPurchaseReportCache(cid);
   }
@@ -266,7 +276,7 @@ export async function writeExpenses(
           amount: e.amount,
           date: e.date.getTime(),
           createdAt: Date.now(),
-                    addedBy: ctx.userName || ctx.uid,   // Expenses UI shows the person's name here
+          addedBy: ctx.userName || ctx.uid,   // Expenses UI shows the person's name here
           category: toCategory(e.name),
           paidFrom: toPaidFrom(e.mode),       // same labels as the "Paid from" buttons
           isImported: true,

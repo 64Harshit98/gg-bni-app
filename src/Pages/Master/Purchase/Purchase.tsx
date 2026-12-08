@@ -48,6 +48,7 @@ import { rememberScanAliases } from '../../../lib/scanAliases';
 import useTutorial from '../../../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../../../Catalogue/hooks/useCompleteTutorial';
 import { TutorialStep } from '../../../Components/TutorialStep';
+import { useHorizontalWheelScroll } from '../../../lib/useHorizontalWheelScroll';
 export type { PurchaseItem, PurchaseDocumentData, Purchase };
 
 const TOTAL_STEPS = 4;
@@ -714,7 +715,8 @@ const PurchasePage: React.FC = () => {
   }, [sortedGridItems, items, selectedOnTop, isTutorialActive]);
 
   // Card view: a new category should always start from the top of the grid
-  const gridScrollRef = useRef<HTMLDivElement>(null);
+    const gridScrollRef = useRef<HTMLDivElement>(null);
+  const chipRowRef = useHorizontalWheelScroll<HTMLDivElement>();
   useEffect(() => {
     gridScrollRef.current?.scrollTo({ top: 0 });
   }, [selectedCategory]);
@@ -2102,7 +2104,7 @@ const PurchasePage: React.FC = () => {
                 <div className="hidden md:block px-5 pt-4">{renderGridSearch()}</div>
               </TutorialStep>
               <div className="hidden md:flex items-center gap-2 px-5 py-3 min-h-[58px] flex-shrink-0">
-                <div className="flex items-center gap-1.5 overflow-x-auto overflow-y-hidden flex-1 min-w-0 py-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+                <div ref={chipRowRef} className="flex items-center gap-1.5 overflow-x-auto overflow-y-hidden flex-1 min-w-0 py-0.5 cursor-grab active:cursor-grabbing select-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
                   {categories.map((cat) => (
                     <button key={cat} type="button" onClick={() => setSelectedCategory(cat)} className={chipCls(selectedCategory === cat)}>
                       {cat === 'All' ? 'All' : itemGroupMap[cat] || 'uncategorized'}

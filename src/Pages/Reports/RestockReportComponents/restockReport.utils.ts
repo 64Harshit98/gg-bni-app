@@ -1,6 +1,7 @@
 // RestockReportComponents/restockReport.utils.ts
 import type { Item, ItemGroup } from '../../../constants/models';
 import { totalStock } from '../ItemReportComponents/itemIssues';
+import { moveHintFor } from './stockLocations';
 
 export type RestockStatus = 'out' | 'low';
 export type RestockFilter = 'all' | RestockStatus;
@@ -30,6 +31,8 @@ export interface RestockRow {
    * asked to count stock first and the row is never auto-selected.
    */
   looksWrong: boolean;
+  /** e.g. "0 in Shop · 50 in Warehouse". Null when no stock sits in another location. */
+  moveHint: string | null;
 }
 
 const UNASSIGNED_GROUP_NAME = 'Uncategorized';
@@ -66,6 +69,7 @@ export const buildRestockRows = (items: Item[], itemGroups: ItemGroup[]): Restoc
       estCost: cost > 0 ? orderQty * cost : null,
       status: stock <= 0 ? 'out' : 'low',
       looksWrong: looksLikeWrongStock(stock, level),
+      moveHint: moveHintFor(item),
     }];
   });
 };

@@ -1551,9 +1551,9 @@ const searchRequestId = useRef(0);
         { label: 'Item discounts', value: `− ₹${fmt(totalItemDiscount)}`, success: totalItemDiscount > 0 },
         { label: 'Bill discount', value: `₹${fmt(discount)}` },
         ...(parsedExpense > 0 ? [{ label: 'Extra expenses', value: `+ ₹${fmt(parsedExpense)}` }] : []),
-        { label: 'Sub total', value: `₹${fmt(subTotalValue)}` },
-        { label: `Tax · ${taxModeLabel}`, value: `₹${fmt(liveTax)}` },
-        { label: amountLabel, value: `₹${fmt(netPayable)}`, total: true },
+       { label: 'Sub total', value: `₹${fmt(subTotalValue)}` },
+...(taxMode !== 'exempt' ? [{ label: `Tax · ${taxModeLabel}`, value: `₹${fmt(liveTax)}` }] : []),
+{ label: amountLabel, value: `₹${fmt(netPayable)}`, total: true },
         ...(appliedPointsValue > 0 ? [{ label: `Paid with points (${redeemPoints} pts)`, value: `− ₹${fmt(appliedPointsValue)}`, success: true }] : []),
         ...(loyaltyForCustomer && earnPoints > 0 ? [{ label: 'Points earned', value: `+${earnPoints} pts`, success: true }] : []),
     ];

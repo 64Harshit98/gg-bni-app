@@ -1176,7 +1176,7 @@ const PartyLedger: React.FC = () => {
                     ? (t.note ? `Note: ${t.note}` : '')
                     : `${purchase ? 'Purchase bill' : 'Sale'}${t.items?.length ? ` · ${t.items.length} items` : ''}`,
                 mode: '',
-                                effect: advance || purchase ? -t.totalAmount : originalTotalOf(t),
+                effect: advance || purchase ? -t.totalAmount : originalTotalOf(t),
                 isPayment: false,
                 txn: t,
             });
@@ -1238,7 +1238,7 @@ const PartyLedger: React.FC = () => {
             received,
             paidOut,
             receivableBilled,
-                        payableBilled,
+            payableBilled,
             billed: receivableBilled + payableBilled,
             payments,
             lastPayment,
@@ -1417,7 +1417,7 @@ const PartyLedger: React.FC = () => {
             const closingText = statement.closing === 0 ? 'Settled' : money(statement.closing);
             const closingHint = statement.closing > 0 ? 'they owe you' : statement.closing < 0 ? 'you owe them' : 'no balance';
             const cardsData = [
-                                { label: 'Total billed', value: money(statement.billed), hint: `${statement.rows.filter((r) => !r.isPayment && !r.isReturn).length} bills / entries` },
+                { label: 'Total billed', value: money(statement.billed), hint: `${statement.rows.filter((r) => !r.isPayment && !r.isReturn).length} bills / entries` },
                 { label: 'Received', value: money(statement.received), hint: `${statement.payments.length} ${statement.payments.length === 1 ? 'payment' : 'payments'}` },
                 { label: 'Paid out', value: money(statement.paidOut), hint: 'to this party' },
                 { label: 'Closing balance', value: closingText, hint: closingHint },
@@ -1998,7 +1998,7 @@ const PartyLedger: React.FC = () => {
             const advance = isAdvance(t);
             const purchase = !t.isOpeningBalance && t.type === 'purchase';
             const canSettle = t.dueAmount > 0 && !advance;
-                        const billTotal = originalTotalOf(t);
+            const billTotal = originalTotalOf(t);
             const paid = Math.max(billTotal - t.dueAmount, 0);
             const time = new Date(t.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
             return (
@@ -2098,7 +2098,7 @@ const PartyLedger: React.FC = () => {
                     <DetailSection title="Total">
                         <DetailRows
                             rows={[
-                                                                { label: t.isOpeningBalance ? 'Amount' : 'Bill total', value: inr(billTotal) },
+                                { label: t.isOpeningBalance ? 'Amount' : 'Bill total', value: inr(billTotal) },
                                 { label: purchase || advance ? 'Paid' : 'Received', value: inr(paid), tone: 'text-green-700' },
                                 ...(returnedOf(t) > 0 ? [{ label: 'Returned', value: inr(returnedOf(t)), tone: 'text-slate-700' }] : []),
                                 { label: 'Pending', value: t.dueAmount > 0 ? inr(t.dueAmount) : 'Settled ✓', tone: t.dueAmount > 0 ? 'text-amber-700' : 'text-green-700', strong: true },
@@ -2110,7 +2110,7 @@ const PartyLedger: React.FC = () => {
         })();
 
         const kpis = [
-                        { label: 'Total billed', value: inr(statement.billed), hint: `${party.transactions.length} ${party.transactions.length === 1 ? 'entry' : 'entries'}${party.totalTransactions === 0 ? ' · opening balance' : ''}`, icon: FileText, iconClass: 'bg-blue-50 text-blue-600', valueClass: 'text-slate-900' },
+            { label: 'Total billed', value: inr(statement.billed), hint: `${party.transactions.length} ${party.transactions.length === 1 ? 'entry' : 'entries'}${party.totalTransactions === 0 ? ' · opening balance' : ''}`, icon: FileText, iconClass: 'bg-blue-50 text-blue-600', valueClass: 'text-slate-900' },
             { label: side === 'receive' ? 'Received' : 'Paid', value: inr(side === 'receive' ? statement.received : statement.paidOut), hint: `${statement.payments.length} ${statement.payments.length === 1 ? 'payment' : 'payments'}${statement.modes.length ? ` · ${statement.modes.join(', ').toLowerCase()}` : ''}`, icon: Wallet, iconClass: 'bg-green-50 text-green-600', valueClass: 'text-slate-900' },
             { label: 'Pending', value: statement.net === 0 ? '₹0' : inr(statement.net), hint: statement.net > 0 ? `they owe you${statement.oldestDue ? ` · ${daysSince(statement.oldestDue)} days` : ''}` : statement.net < 0 ? 'you owe them' : 'settled', icon: Scale, iconClass: statement.net < 0 ? 'bg-red-50 text-red-600' : 'bg-green-50 text-green-600', valueClass: statement.net > 0 ? 'text-green-700' : statement.net < 0 ? 'text-red-600' : 'text-slate-900' },
             { label: 'Last payment', value: statement.lastPayment ? formatDayMonth(statement.lastPayment.date) : '—', hint: statement.lastPayment ? `${inr(statement.lastPayment.effect)} · ${daysSince(statement.lastPayment.date)} days ago` : 'no payments yet', icon: CalendarDays, iconClass: 'bg-blue-50 text-blue-600', valueClass: 'text-slate-900' },

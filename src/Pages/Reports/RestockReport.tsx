@@ -21,7 +21,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import XLSX from 'xlsx-js-style';
 import { doc, getDoc } from 'firebase/firestore';
-
+import { MoveStockModal } from '../../Components/MoveStockModal';
 import { db } from '../../lib/Firebase';
 import { resolveCompanyLogoBase64 } from '../../Catalogue/hooks/useCompanyLogo';
 import { useAuth } from '../../context/auth-context';
@@ -42,6 +42,7 @@ import {
   type RestockFilter,
   type RestockRow,
 } from './RestockReportComponents/restockReport.utils';
+import { godownTotalOf, shopStockOf } from './RestockReportComponents/stockLocations';
 
 type SortKey = 'stock' | 'orderQty' | 'estCost' | 'name';
 
@@ -89,7 +90,8 @@ const RestockReportPage: React.FC = () => {
   const { currentUser, hasPermission } = useAuth();
   const canPurchase = hasPermission(Permissions.CreatePurchase);
   const canEditItems = hasPermission(Permissions.ManageItems);
-  const { rows, itemGroups, loading } = useRestockReport();
+  const { rows, moveItems, itemGroups, loading } = useRestockReport();
+  const [showMoveList, setShowMoveList] = useState(false);
 
   const [companyName, setCompanyName] = useState('');
   useEffect(() => {
@@ -118,6 +120,7 @@ const RestockReportPage: React.FC = () => {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [countingItem, setCountingItem] = useState<Item | null>(null);
+  const [movingItem, setMovingItem] = useState<Item | null>(null);
   const [feedbackModal, setFeedbackModal] = useState({ isOpen: false, type: State.INFO, message: '' });
 
   /* ---------- FILTER + SORT ---------- */
@@ -889,7 +892,20 @@ const RestockReportPage: React.FC = () => {
       </button>
     ) : null;
 
-  /* ---------- LOAD STATE ---------- */
+  // Opens the same edit drawer as "Count stock"; its Transfer stock button does the move.
+  const moveStockButton = (r: RestockRow) =>
+    canEditItems && r.moveHint ? (
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          setMovingItem(r.item);
+        }}
+        title={r.moveHint}
+        className="whitespace-nowrap rounded-sm border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+      >
+        Move stock
+      </button>
+    ) : null;
   if (loading) return <Spinner />;
 
   const segments: { value: RestockFilter; label: string; short: string; count: number }[] = [
@@ -961,6 +977,7 @@ const RestockReportPage: React.FC = () => {
           onSaveSuccess={() => { }}
         />
       )}
+      {canEditItems && <MoveStockModal item={movingItem} onClose={() => setMovingItem(null)} />}
 
       {/* HEADER */}
       <header className="mb-4 flex items-center gap-2 md:gap-3">
@@ -1058,8 +1075,40 @@ const RestockReportPage: React.FC = () => {
           </div>
         ))}
       </div>
-
-            {/* MOBILE: status switch */}
+      {canEditItems && moveItems.length > 0 && (
+        <div className="mb-4 rounded-sm border border-amber-200 bg-amber-50 p-3">
+          <button
+            onClick={() => setShowMoveList((v) => !v)}
+            className="flex w-full items-center justify-between gap-2 text-left text-sm font-semibold text-amber-900"
+          >
+            <span>
+              {moveItems.length} {moveItems.length === 1 ? 'item is' : 'items are'} empty in Shop but have stock in a godown
+            </span>
+            <span className="text-xs underline">{showMoveList ? 'Hide' : 'View'}</span>
+          </button>
+          {showMoveList && (
+            <ul className="mt-2 divide-y divide-amber-200">
+              {moveItems.slice(0, 20).map((it) => (
+                <li key={it.id || it.name} className="flex items-center justify-between gap-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-slate-900">{it.name}</p>
+                    <p className="text-xs text-amber-800">
+                      Shop {qty(shopStockOf(it))} · {qty(godownTotalOf(it))} in godown
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setMovingItem(it)}
+                    className="shrink-0 rounded-sm border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                  >
+                    Move stock
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {/* MOBILE: status switch */}
       <div className="mb-3 grid grid-cols-[1fr_1.4fr_1fr] gap-1 rounded-sm bg-sunken p-1 md:hidden">
         {segments.map((s) => (
           <button key={s.value} onClick={() => setStatusFilter(s.value)} className={segmentButtonClass(statusFilter === s.value)}>
@@ -1192,19 +1241,22 @@ const RestockReportPage: React.FC = () => {
                       </td>
                       <td className="px-4 py-3">{renderStatus(r)}</td>
                       <td className="px-4 py-3 text-right">
-                        {r.looksWrong
-                          ? countStockButton(r)
-                          : canPurchase && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                createPurchase([r]);
-                              }}
-                              className="rounded-sm px-2.5 py-1 text-xs font-semibold text-blue-600 hover:bg-blue-50"
-                            >
-                              Order →
-                            </button>
-                          )}
+                        <div className="flex items-center justify-end gap-1.5">
+                          {moveStockButton(r)}
+                          {r.looksWrong
+                            ? countStockButton(r)
+                            : canPurchase && (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  createPurchase([r]);
+                                }}
+                                className="rounded-sm px-2.5 py-1 text-xs font-semibold text-blue-600 hover:bg-blue-50"
+                              >
+                                Order →
+                              </button>
+                            )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1241,6 +1293,12 @@ const RestockReportPage: React.FC = () => {
                       </span>
                       <span className="shrink-0">{r.estCost === null ? '—' : inrRound(r.estCost)}</span>
                     </div>
+                    {r.moveHint && canEditItems && (
+                      <div className="mt-1.5 flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-amber-700">{r.moveHint}</span>
+                        {moveStockButton(r)}
+                      </div>
+                    )}
                     {r.looksWrong && (
                       <div className="mt-1.5 flex items-center justify-between gap-2">
                         <span className="text-xs font-medium text-amber-700">Stock looks wrong — count it first</span>

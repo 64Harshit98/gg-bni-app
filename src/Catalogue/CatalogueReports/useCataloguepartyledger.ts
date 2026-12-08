@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router';
 import {
   collection,
   doc,
@@ -175,6 +176,9 @@ const mapOpeningBalance = (snap: QueryDocumentSnapshot): OpeningBalance => {
 export default function useCataloguePartyLedger() {
   const { currentUser, loading: authLoading } = useAuth();
   const companyId = currentUser?.companyId;
+const navState = useLocation().state as
+  | { openParty?: string; range?: { start: number; end: number } }
+  | null;
 
   const [orders, setOrders] = useState<LedgerTransaction[]>([]);
   const [openingBalances, setOpeningBalances] = useState<OpeningBalance[]>([]);
@@ -186,16 +190,21 @@ export default function useCataloguePartyLedger() {
   const [customStartDate, setCustomStartDate] = useState<string>('');
   const [customEndDate, setCustomEndDate] = useState<string>('');
   const [appliedFilters, setAppliedFilters] = useState<{ start: number; end: number } | null>(null);
-  const [selectedPartyName, setSelectedPartyName] = useState<string | null>(null);
+  const [selectedPartyName, setSelectedPartyName] = useState<string | null>(navState?.openParty ?? null);
 
   // Default period: last 30 days.
-  useEffect(() => {
-    const start = new Date();
-    start.setDate(start.getDate() - 29);
-    start.setHours(0, 0, 0, 0);
-    const end = new Date();
-    end.setHours(23, 59, 59, 999);
-    setCustomStartDate(formatDateForInput(start));
+ useEffect(() => {
+  let start = new Date();
+  start.setDate(start.getDate() - 29);
+  start.setHours(0, 0, 0, 0);
+  let end = new Date();
+  end.setHours(23, 59, 59, 999);
+  if (navState?.range) {
+    start = new Date(navState.range.start);
+    end = new Date(navState.range.end);
+    setDatePreset('custom');
+  }
+  setCustomStartDate(formatDateForInput(start));
     setCustomEndDate(formatDateForInput(end));
     setAppliedFilters({ start: start.getTime(), end: end.getTime() });
   }, []);

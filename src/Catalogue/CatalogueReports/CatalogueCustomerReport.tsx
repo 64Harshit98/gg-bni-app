@@ -1224,6 +1224,7 @@ const CatalogueCustomerReport: React.FC = () => {
   // One customer, opened in the detail panel (side panel on desktop, bottom sheet on mobile).
   const renderCustomerPanel = (row: CustomerRow) => {
     const openingDues = row.dueEntries.filter((e) => e.isOpeningBalance);
+    const phone = (row.phone || '').replace(/\D/g, '').slice(-10);
     return (
       <DetailPanel
         open
@@ -1249,12 +1250,18 @@ const CatalogueCustomerReport: React.FC = () => {
                 Merge number
               </button>
             )}
-            <button
-              onClick={() => navigate(`${ROUTES.CHOME}/${ROUTES.CATALOGUE_PARTY_LEDGER}`)}
-              className="ml-auto inline-flex items-center gap-1.5 rounded-sm bg-orange-700 px-4 py-1.5 text-sm font-semibold text-white hover:bg-orange-800"
-            >
-              <Scale size={14} /> Party ledger
-            </button>
+            {phone.length === 10 && (
+              <button
+                onClick={() =>
+                  navigate(`${ROUTES.CHOME}/${ROUTES.CATALOGUE_PARTY_LEDGER}`, {
+  state: { openParty: phone, range: { start: labelStartMs, end: labelEndMs } },
+})
+                }
+                className="ml-auto inline-flex items-center gap-1.5 rounded-sm bg-orange-700 px-4 py-1.5 text-sm font-semibold text-white hover:bg-orange-800"
+              >
+                <Scale size={14} /> Party ledger
+              </button>
+            )}
           </div>
         }
       >

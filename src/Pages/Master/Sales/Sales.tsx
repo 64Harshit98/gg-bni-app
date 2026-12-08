@@ -40,6 +40,8 @@ import type { Item, AddOnGroup } from '../../../constants/models';
 import { resolveAddOnGroups, addOnStockOf, extraChargeOf } from '../../../constants/models';
 import { useAddOnTemplates } from '../../../lib/addOnTemplates';
 import { applyRounding, applyLineRounding, calculateSaleTotals } from './sales.calculations';
+import { needsMove, godownTotalOf, shopStockOf } from '../../Reports/RestockReportComponents/stockLocations';
+import { moveHintFor } from '../../Reports/RestockReportComponents/stockLocations';
 import {
     useSalesCalculator,
     useSalesCart,
@@ -50,7 +52,9 @@ import {
 import useTutorial from '../../../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../../../Catalogue/hooks/useCompleteTutorial';
 import { TutorialStep } from '../../../Components/TutorialStep';
+import { useHorizontalWheelScroll } from '../../../lib/useHorizontalWheelScroll';
 export type { SalesItem };
+import { MoveStockModal } from '../../../Components/MoveStockModal'; // path apne hisaab se
 
 const TOTAL_STEPS = 6;
 const TUTORIAL_KEY = 'salesTutorialDone';
@@ -154,7 +158,17 @@ const Sales: React.FC = () => {
     const [addOnItem, setAddOnItem] = useState<Item | null>(null);
     const [addOnSelection, setAddOnSelection] = useState<Record<string, string[]>>({});
     const [editingLineId, setEditingLineId] = useState<string | null>(null); // cart line whose add-ons are being edited
-
+    // "Shop empty, godown has stock" popup — one guard for photo, compact and list views
+    const [moveAlert, setMoveAlert] = useState<{ item: Item; proceed: () => void } | null>(null);
+    const [movingItem, setMovingItem] = useState<Item | null>(null);
+    const moveSkipped = useRef<Set<string>>(new Set());
+    const withMoveCheck = (item: Item | null, proceed: () => void) => {
+        if (item && canEditItems && item.id && !moveSkipped.current.has(item.id) && needsMove(item)) {
+            setMoveAlert({ item, proceed });
+            return;
+        }
+        proceed();
+    };
     // Customer — popup se fill hota hai, payment drawer ko starting details milti hain
     const [customerName, setCustomerName] = useState(prefillParty?.name ?? '');
     const [customerPhone, setCustomerPhone] = useState(prefillParty?.number ?? '');
@@ -566,7 +580,7 @@ const Sales: React.FC = () => {
         addItemWithAddOns(item, picked, !isCardView);
     };
 
-    const handleAddOrPickTier = (item: Item) => {
+    const handleAddOrPickTier = (item: Item) => withMoveCheck(item, () => {
         if (itemHasAddOns(item)) {
             setAddOnSelection({});
             setAddOnItem(item);
@@ -577,8 +591,8 @@ const Sales: React.FC = () => {
         } else {
             addItemToCart(item);
         }
-    };
-    const handleItemSelectedWrapper = (item: Item | null) => {
+    });
+    const handleItemSelectedWrapper = (item: Item | null) => withMoveCheck(item, () => {
         // Add-on items always open the popup (same as card view)
         if (item && itemHasAddOns(item)) {
             setAddOnSelection({});
@@ -590,7 +604,7 @@ const Sales: React.FC = () => {
             return;
         }
         handleItemSelected(item);
-    };
+    });
 
     // Duplicate popup ka "Add as new item": add-on wale item par pehle add-ons popup kholo
     const handleAddAsNewLineWrapper = () => {
@@ -683,6 +697,7 @@ const Sales: React.FC = () => {
 
     // Card view: a new category should always start from the top of the grid
     const gridScrollRef = useRef<HTMLDivElement>(null);
+    const chipRowRef = useHorizontalWheelScroll<HTMLDivElement>();
     useEffect(() => {
         gridScrollRef.current?.scrollTo({ top: 0 });
     }, [selectedCategory]);
@@ -1585,7 +1600,7 @@ const Sales: React.FC = () => {
         ) : null;
     // Tablet (768–1279): same bottom checkout bar as the mobile footer
     const renderTabletCheckoutBar = (actionLabel: string, onAction: () => void = handleProceedToPayment) => (
-        <TutorialStep step={6} {...tour} text="Check the total here, then tap View bill and Pay to complete the sale." onNext={finishTutorial} isLast position="top">
+        <TutorialStep step={6} {...tour} text={showBillStep ? 'Check the total here, then tap View bill and Pay to complete the sale.' : 'Check the total here, then tap Pay to complete the sale.'} onNext={finishTutorial} isLast position="top">
             <div data-tour="6" className="hidden md:block xl:hidden flex-shrink-0 z-20 bg-white border-t border-[#dfe6fb]">
                 {isTabletBreakdownOpen && (
                     <div className="px-4 pt-3 space-y-1.5 text-sm">
@@ -1761,7 +1776,45 @@ const Sales: React.FC = () => {
             </div>
         </div>
     );
-
+    const renderMoveAlert = () => {
+        if (!moveAlert) return null;
+        const { item, proceed } = moveAlert;
+        const close = () => setMoveAlert(null);
+        return (
+            <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-[#020618]/45 p-4" onClick={close}>
+                <div className={`w-full max-w-sm bg-white border border-[#dfe6fb] rounded-sm p-5 ${SHADOW_FLOAT}`} onClick={(e) => e.stopPropagation()}>
+                    <h3 className="m-0 text-lg font-semibold text-[#0f172b]">Out of stock in Shop</h3>
+                    <p className="mt-2 mb-5 text-sm text-[#45556c]">
+                        <b>{item.name}</b> has {shopStockOf(item)} in Shop but {godownTotalOf(item)} in a godown.
+                        Do you want to move stock to Shop first?
+                    </p>
+                    <div className="flex flex-col gap-2">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                close();
+                                setMovingItem(availableItems.find(a => a.id === item.id) ?? item);
+                            }}
+                            className="w-full h-11 rounded-sm bg-[#155dfc] text-white font-medium hover:bg-[#1447e6] transition-colors"
+                        >
+                            Move stock
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                moveSkipped.current.add(item.id as string);
+                                close();
+                                proceed();
+                            }}
+                            className="w-full h-11 rounded-sm bg-white border border-[#7a8aa3] text-[#0f172b] font-medium hover:bg-[#f5f7ff] transition-colors"
+                        >
+                            Add anyway
+                        </button>
+                    </div>
+                </div>
+            </div>
+        );
+    };
     // ───────────────────────── Add-ons popup ─────────────────────────
     const renderAddOnPopup = () => {
         if (!addOnItem) return null;
@@ -2080,8 +2133,8 @@ const Sales: React.FC = () => {
 
     // Bill panel: desktop right column and phone/tablet bill sheet share this
     const renderBillPanel = (onCollect: () => void, onClose?: () => void) => (
-        <div className="flex-1 min-h-0 flex flex-col">
-            <div className={`flex-1 min-h-0 px-5 pb-5 flex flex-col gap-4 overflow-y-auto ${onClose ? 'pt-2' : 'pt-5'}`}>
+        <div className={`${onClose ? 'flex-initial' : 'flex-1'} min-h-0 flex flex-col`}>
+            <div className={`${onClose ? 'flex-initial pt-2' : 'flex-1 pt-5'} min-h-0 px-5 pb-5 flex flex-col gap-4 overflow-y-auto`}>
                 {/* Customer above the bill. Desktop panel (no onClose) shows input fields; phone/tablet sheet keeps the button. */}
                 {renderCustomerBar(true, !onClose)}
                 <div className="flex items-center justify-between gap-2 -mb-2">
@@ -2144,11 +2197,19 @@ const Sales: React.FC = () => {
         </div>
     );
 
+    // Phone/tablet: list view skips the bill sheet unless a cart line has add-ons
+    const showBillStep = isCardView || items.some((l: any) => (l.addOns?.length ?? 0) > 0);
+    const checkoutLabel = isEditMode ? 'Update invoice' : showBillStep ? 'View bill' : 'Pay';
+    const handleCheckout = () => {
+        if (showBillStep) setIsBillOpen(true);
+        else handleProceedToPayment();
+    };
+
     // Phone/tablet bill sheet: shared by card view and list view
     const renderBillSheet = () =>
         isBillOpen && items.length > 0 ? (
             <div className="xl:hidden fixed inset-0 z-[2000] flex items-end justify-center bg-[#020618]/45" onClick={() => setIsBillOpen(false)}>
-                <div className={`w-full md:max-w-lg h-[88dvh] flex flex-col bg-white rounded-t-sm pt-2 ${SHADOW_FLOAT}`} onClick={(e) => e.stopPropagation()}>
+                <div className={`w-full md:max-w-lg max-h-[88dvh] flex flex-col bg-white rounded-t-sm pt-2 ${SHADOW_FLOAT}`} onClick={(e) => e.stopPropagation()}>
                     {renderBillPanel(() => { setIsBillOpen(false); handleProceedToPayment(); }, () => setIsBillOpen(false))}
                 </div>
             </div>
@@ -2199,7 +2260,7 @@ const Sales: React.FC = () => {
                                 <div data-tour="2" className="hidden md:block px-5 pt-4">{renderGridSearch()}</div>
                             </TutorialStep>
                             <div className="hidden md:flex items-center gap-2 px-5 py-3 min-h-[58px] flex-shrink-0">
-                                <div className="flex items-center gap-1.5 overflow-x-auto overflow-y-hidden flex-1 min-w-0 py-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">                                    {categories.map(cat => (
+                                <div ref={chipRowRef} className="flex items-center gap-1.5 overflow-x-auto overflow-y-hidden flex-1 min-w-0 py-0.5 cursor-grab active:cursor-grabbing select-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">                                    {categories.map(cat => (
                                     <button key={cat} type="button" onClick={() => setSelectedCategory(cat)} className={chipCls(selectedCategory === cat)}>
                                         {cat === 'All' ? 'All' : itemGroupMap[cat] || cat}
                                     </button>
@@ -2299,6 +2360,8 @@ const Sales: React.FC = () => {
                                             : undefined;
                                         const moq = Number((item as any).moq) || 1;
                                         const atMin = isSelected && quantity <= moq;
+                                        // Only for users who can edit items, and only when Shop is empty/negative but stock is elsewhere
+                                        const moveHint = canEditItems && !isTutorialActive ? moveHintFor(item) : null;
 
                                         const openEdit = () => {
                                             const orig = availableItems.find(a => a.id === item.id);
@@ -2384,7 +2447,16 @@ const Sales: React.FC = () => {
                                                             </span>
                                                         </span>
                                                     </button>
-
+                                                    {moveHint && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={openEdit}
+                                                            className="mx-1.5 mb-1 flex items-center justify-between gap-1 rounded-sm bg-amber-50 px-1.5 py-1 text-[10px] font-semibold leading-3 text-amber-800 hover:bg-amber-100"
+                                                        >
+                                                            <span className="whitespace-nowrap">{moveHint}</span>
+                                                            <span className="underline">Move</span>
+                                                        </button>
+                                                    )}
                                                     {/* Footer: price (left) + ADD / stepper (right) */}
                                                     <div className="flex items-end justify-between gap-1 min-h-[30px] px-1.5 pb-1.5 mt-auto">
                                                         <span className="flex flex-col min-w-0 tabular-nums leading-[1.15]">
@@ -2623,6 +2695,8 @@ const Sales: React.FC = () => {
                     }}
                 />
                 {renderAddOnPopup()}
+                {renderMoveAlert()}
+                <MoveStockModal item={movingItem} onClose={() => setMovingItem(null)} />
                 {renderCustomerModal()}
                 {showPricingInfo && currentUser?.companyId && (
                     <CustomerPricingEditorModal
@@ -2938,8 +3012,13 @@ ${colClass || ''}`}
                             </div>
                         </TutorialStep>
                         <div className="xl:hidden px-4 pb-3">{renderSaveBox()}</div>
+                        {!showBillStep && belowCostLines.length > 0 && !showSampleCart && (
+                            <div className="xl:hidden mx-4 mb-3 px-3 py-2.5 rounded-sm bg-[#fff3dd] text-[#bb4d00] text-[13px] font-medium" role="status">
+                                Sold below purchase price: {belowCostLines.map(l => l.name).join(', ')}
+                            </div>
+                        )}
                         {/* MOBILE FOOTER (Visible only on small screens) */}
-                        <TutorialStep step={6} {...tour} text="Check the total here, then tap View bill and Pay to complete the sale." onNext={finishTutorial} isLast position="top">
+                        <TutorialStep step={6} {...tour} text={showBillStep ? 'Check the total here, then tap View bill and Pay to complete the sale.' : 'Check the total here, then tap Pay to complete the sale.'} onNext={finishTutorial} isLast position="top">
                             <div data-tour="6" className="md:hidden">
                                 <GenericBillFooter
                                     isExpanded={isFooterExpanded}
@@ -2951,15 +3030,15 @@ ${colClass || ''}`}
                                     finalAmount={finalAmount}
                                     showTaxRow={showTaxRow}
                                     taxLabel={`Tax (${activeTaxMode === 'inclusive' ? 'Inc' : 'Exc'})`}
-                                    actionLabel={isEditMode ? 'Update invoice' : 'View bill'}
-                                    onActionClick={() => setIsBillOpen(true)}
+                                    actionLabel={checkoutLabel}
+                                    onActionClick={handleCheckout}
                                     secondaryAction={showQuickPrint ? { label: 'Print', icon: <IconPrint />, onClick: startQuickPrint } : undefined}
                                     disableAction={items.length === 0}
                                 >
                                 </GenericBillFooter>
                             </div>
                         </TutorialStep>
-                        {renderTabletCheckoutBar(isEditMode ? 'Update invoice' : 'View bill', () => setIsBillOpen(true))}
+                        {renderTabletCheckoutBar(checkoutLabel, handleCheckout)}
                     </div>
                 </div>
 
@@ -3029,6 +3108,8 @@ ${colClass || ''}`}
                 }}
             />
             {renderAddOnPopup()}
+            {renderMoveAlert()}
+            <MoveStockModal item={movingItem} onClose={() => setMovingItem(null)} />
             {renderCustomerModal()}
             {showPricingInfo && currentUser?.companyId && (
                 <CustomerPricingEditorModal

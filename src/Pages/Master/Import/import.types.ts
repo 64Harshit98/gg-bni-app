@@ -16,7 +16,8 @@ export type ImportField =
   | 'partyAddress' | 'partyGstin' | 'placeOfSupply'
   | 'billDiscount' | 'roundOff' | 'narration' | 'totalAmount'
   | 'paidCash' | 'paidUpi' | 'paidCard' | 'dueAmount'
-  | 'taxType'                       // inclusive / exclusive / exempt (purchase: billTaxType)
+    | 'taxType'                       // inclusive / exclusive / exempt (purchase: billTaxType)
+  | 'taxAmount'                     // summary mode: total GST already inside the bill total
   // item line (itemwise mode only)
   | 'itemName' | 'barcode' | 'quantity' | 'unit'
   | 'mrp' | 'rate' | 'discountPct' | 'discount2Pct' | 'taxPct' | 'hsn' | 'lineAmount'

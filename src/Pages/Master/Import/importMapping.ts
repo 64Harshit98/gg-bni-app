@@ -16,7 +16,7 @@ export const FIELD_LABELS: Record<ImportField, string> = {
   partyAddress: 'Party address', partyGstin: 'Party GSTIN', placeOfSupply: 'Place of supply',
   billDiscount: 'Bill discount', roundOff: 'Round off', narration: 'Narration', totalAmount: 'Bill total',
   paidCash: 'Paid · Cash', paidUpi: 'Paid · UPI', paidCard: 'Paid · Card', dueAmount: 'Due amount',
-  taxType: 'Tax type', itemName: 'Item name', barcode: 'Barcode / item code', quantity: 'Quantity',
+  taxType: 'Tax type', taxAmount: 'Tax amount (GST)', itemName: 'Item name', barcode: 'Barcode / item code', quantity: 'Quantity',
   unit: 'Unit', mrp: 'MRP', rate: 'Rate', discountPct: 'Discount %', discount2Pct: 'Discount 2 %',
   taxPct: 'Tax %', hsn: 'HSN / SAC', lineAmount: 'Line amount',
   expenseName: 'Expense name', expenseAmount: 'Expense amount', expenseMode: 'Paid from (mode)',
@@ -32,7 +32,7 @@ const LINE_FIELDS: ImportField[] = [
 const EXPENSE_FIELDS: ImportField[] = ['date', 'expenseName', 'expenseAmount', 'expenseMode', 'narration', 'partyName'];
 
 export const fieldsFor = (entity: ImportEntity, mode: ImportMode): ImportField[] =>
-  entity === 'expense' ? EXPENSE_FIELDS : mode === 'itemwise' ? [...HEADER_FIELDS, ...LINE_FIELDS] : HEADER_FIELDS;
+  entity === 'expense' ? EXPENSE_FIELDS : mode === 'itemwise' ? [...HEADER_FIELDS, ...LINE_FIELDS] : [...HEADER_FIELDS, 'taxAmount'];
 
 export const missingRequired = (mapping: ColumnMapping, entity: ImportEntity, mode: ImportMode): string[] => {
   const used = new Set(Object.values(mapping).filter(Boolean) as ImportField[]);
@@ -56,6 +56,7 @@ const ALIASES: [ImportField, string[]][] = [
   ['partyGstin', ['gstin', 'gst no', 'gst number', 'party gstin']],
   ['placeOfSupply', ['place of supply', 'state']],
   ['taxType', ['tax type']],
+  ['taxAmount', ['tax amount', 'gst amount', 'total tax', 'tax amt', 'total gst']],
   ['billDiscount', ['bill discount', 'extra discount', 'additional discount']],
   ['roundOff', ['round off', 'roundoff', 'round']],
   ['narration', ['narration', 'remarks', 'remark', 'notes', 'note']],
@@ -274,7 +275,7 @@ export function buildPreview(
         const d2 = clamp(parseNumber(cell(r, 'discount2Pct')) ?? 0, 0, 100);
         const taxPct = clamp(parseNumber(cell(r, 'taxPct')) ?? (match ? Number(m.tax ?? m.taxRate) || 0 : 0), 0, 100);
         const mrp = parseNumber(cell(r, 'mrp')) ?? (match && Number(m.mrp) > 0 ? Number(m.mrp) : undefined);
-                const c = calcLine(qty, rate, d1, d2, taxPct, taxType);
+        const c = calcLine(qty, rate, d1, d2, taxPct, taxType);
         const gross = Math.max(mrp ?? 0, rate);
         // Live saves keep Disc1 as "% off MRP": gross * (1 - disc) = rate after the file's discount
         const discountOffGross = gross > 0 ? Math.round((1 - (rate * (1 - d1 / 100)) / gross) * 1000000) / 10000 : 0;
@@ -290,7 +291,7 @@ export function buildPreview(
     }
     if (failed) return;
 
-       // ── Totals: same rules as the live save of each module ──
+    // ── Totals: same rules as the live save of each module ──
     const fileTotal = parseNumber(first('totalAmount'));
     const isSales = options.entity === 'sales';
     let subtotal: number, totalDiscount: number, taxable: number, tax: number, roundOff: number, totalAmount: number;
@@ -340,9 +341,12 @@ export function buildPreview(
     } else {
       if (fileTotal === undefined || fileTotal <= 0) { fail(headRow, 'totalAmount', 'Bill total must be a number above 0'); return; }
       totalAmount = round2(fileTotal);
-      roundOff = 0; tax = 0;
-      subtotal = round2(totalAmount + billDiscount);
-      taxable = isSales ? totalAmount : subtotal;
+      roundOff = 0;
+      const fileTax = parseNumber(first('taxAmount')) ?? 0;
+      if (fileTax > totalAmount) warn(headRow, 'taxAmount', 'Tax amount is more than the bill total, so tax was ignored');
+      tax = fileTax > 0 && fileTax <= totalAmount ? round2(fileTax) : 0;   // tax is already inside the bill total
+      subtotal = round2(totalAmount - tax + billDiscount);
+      taxable = isSales ? round2(totalAmount - tax) : subtotal;
       totalDiscount = isSales ? billDiscount : 0;
     }
     if (totalAmount <= 0) { fail(headRow, 'totalAmount', 'Bill total is 0'); return; }

@@ -376,6 +376,28 @@ function guessNameAnyBand(words, bands) {
         .map(w => w.text)
         .join(' ');
 }
+// Item name = words of the item's own text line. Book-cover / product-photo text sitting
+// in the Image column is dropped by two rules:
+//  1. Height: cover text is a different size from table text.
+//  2. Image-column words count only if they straddle into the Description column
+//     (a real name overflowing left). Words fully inside the image are cover art.
+function cleanNameWords(rowWords, bands, primaryLine, medH) {
+    const idxOf = (w) => bands.findIndex(b => w.x >= b.xStart && w.x < b.xEnd);
+    const numH = primaryLine.items.filter(w => /\d/.test(w.text)).map(w => w.h).sort((a, b) => a - b);
+    const textH = numH.length ? numH[Math.floor(numH.length / 2)] : medH;
+    const okHeight = (w) => w.h >= textH * 0.6 && w.h <= textH * 1.5;
+    const imgBand = bands.find(b => b.key === 'IMAGE');
+
+    return rowWords.filter(w => {
+        if (!okHeight(w)) return false;
+        const b = bands[idxOf(w)];
+        if (!b) return false;
+        if (b.key === 'DESCRIPTION') return /[A-Za-z\u0900-\u097F0-9]/.test(w.text);
+        if (b.key === 'IMAGE') return !!imgBand && primaryLine.items.includes(w) && w.right > imgBand.xEnd;
+        if (b.key === 'HSN') return primaryLine.items.includes(w) && /[A-Za-z\u0900-\u097F]/.test(w.text);
+        return false;
+    }).map(w => w.text).join(' ');
+}
 // ---- Step 4: item rows --------------------------------------------------------
 function buildItems(lines, endIndex, bands, medH) {
     const serialBand = bands.some(b => b.key === 'SLNO');
@@ -542,7 +564,8 @@ function buildItems(lines, endIndex, bands, medH) {
                     uniqueParts.push(part);
                 }
             });
-            const rawName = uniqueParts.join(' ');
+            // Cover text in the Image column must not become part of the name; fall back to the old way if nothing is found
+const rawName = cleanNameWords(rowWords, bands, p.line, medH) || uniqueParts.join(' ');
             if (!cleanName([extractNameOverflow(full.IMAGE), descText, extractNameOverflow(full.HSN)].filter(Boolean).join(' '))) {
                 console.warn('NAME EMPTY:', { full, words: rowWords.map(w => ({ t: w.text, x: Math.round(w.x) })), bands: bands.map(b => ({ k: b.key, s: Math.round(b.xStart), e: Math.round(b.xEnd) })) });
             }

@@ -16,6 +16,8 @@ export enum Permissions {
     ViewCatalogue = 'ViewCatalogue',
     // Transactions
     ViewTransactions = 'ViewTransactions',
+    EditTransactions = 'EditTransactions',       // Transactions page: edit bill (nested under ViewTransactions)
+    DeleteTransactions = 'DeleteTransactions',   // Transactions page: delete bill (nested under ViewTransactions)
     ViewPurchaseTransactions = 'ViewPurchaseTransactions',
     ViewFilterbutton = 'ViewFilterbutton',
     ViewEditReturn = 'ViewEditReturn',
@@ -25,6 +27,13 @@ export enum Permissions {
     ViewSalesReport = 'ViewSalesReport',
     ViewPurchaseReport = 'ViewPurchaseReport',
     ViewPNLReport = 'ViewPNLReport',
+    ViewItemSoldReport = 'ViewItemSoldReport',
+    ViewRestockReport = 'ViewRestockReport',
+    ViewCustomerReport = 'ViewCustomerReport',
+    ViewExpenseReport = 'ViewExpenseReport',
+    ViewPartyLedger = 'ViewPartyLedger',
+    ViewTaxReport = 'ViewTaxReport',
+    ViewStockTransferReport = 'ViewStockTransferReport',
     ViewDownloadPDF = 'ViewDownloadPDF',
     // Settings
     ChangeViewtype = 'ChangeViewtype',
@@ -43,7 +52,8 @@ export enum Permissions {
     PrintQR = 'PrintQR',
     // Inventory & User Management
     ManageItemGroup = 'ManageItemGroup',
-    ManageItems = 'ManageItems',
+    ManageItems = 'ManageItems',       // sirf Add item page
+    EditItems = 'EditItems',           // Manage items page ka edit/delete + cart edit icons
     ManageUsers = 'ManageUsers',
     ManageEditProfile = 'ManageEditProfile',
     CreateUsers = 'CreateUsers',
@@ -51,4 +61,19 @@ export enum Permissions {
     SetPermissions = 'SetPermissions',
     HiddenProFeatures = 'HiddenProFeatures',
     ViewAddons = 'ViewAddons',
+    ViewPartnerDashboard = 'ViewPartnerDashboard',
+    // Masters / Settings Page
+    ManageSalesSetting = 'ManageSalesSetting',
+    ManagePurchaseSetting = 'ManagePurchaseSetting',
+    ManageItemSetting = 'ManageItemSetting',
+    ManageBillSetting = 'ManageBillSetting',
+    ManageBarcodeSetting = 'ManageBarcodeSetting',
+    // Customer pricing (owner-grantable)
+    ManageCustomerPricing = 'ManageCustomerPricing',
+    OverrideCustomerDiscount = 'OverrideCustomerDiscount',
+    // Loyalty points (owner-grantable). Everyone can SEE and REDEEM points;
+    // these two gate CHANGING them.
+    ManageLoyaltyPoints = 'ManageLoyaltyPoints',       // loyalty settings + manual add/remove
+    OverrideLoyaltyPoints = 'OverrideLoyaltyPoints',   // edit the auto-earned points on a bill
+
 }

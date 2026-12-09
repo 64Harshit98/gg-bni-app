@@ -9,6 +9,7 @@ import { ROLES } from '../enums';
 import { useAuth } from '../context/auth-context';
 import { collection, doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/Firebase';
+import { getActiveProfile, profileSizeLabel } from '../lib/labels/labelProfiles';
 
 /* ---------- SELLAR design tokens (light theme) ---------- */
 type Tint = 'blue' | 'green' | 'amber' | 'magenta';
@@ -241,7 +242,7 @@ const Masters = () => {
     both: 'Barcode + QR',
   };
   const barcodeValue = docs.barcode
-    ? `${LABEL_FORMAT[docs.barcode.labelFormat] || 'Barcode + QR'} · 35 × 35 mm`
+    ? `${LABEL_FORMAT[docs.barcode.labelFormat] || 'Barcode + QR'} · ${profileSizeLabel(getActiveProfile(docs.barcode))}`
     : undefined;
 
   const shopHoursLoaded = docs.shopHours !== undefined;

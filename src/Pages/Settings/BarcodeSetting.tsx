@@ -19,49 +19,37 @@ import {
     FiTag,
     FiFileText,
     FiMaximize,
+    FiPlus,
+    FiEdit2,
+    FiTrash2,
 } from 'react-icons/fi';
 import { ResetSettingsButton } from '../../Components/ResetSettingsButton';
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+import {
+    getActiveProfile,
+    getActiveProfileId,
+    getDefaultBarcodeSettings,
+    labelFieldsFromSettings,
+    listProfiles,
+    newCustomProfile,
+    PRESET_DESCRIPTIONS,
+    PRESET_PROFILE_ID,
+    profileSizeLabel,
+    profileSummary,
+    rowsPerSheet,
+    rowWidthMm,
+    sanitizeCustomProfile,
+    validateProfile,
+    type BarcodeFormat,
+    type BarcodeSettings,
+    type LabelProfile,
+} from '../../lib/labels/labelProfiles';
+import { computeLabelLayout, SAMPLE_BARCODE_VALUE, type LabelField, type LabelLayout } from '../../lib/labels/autoFitLayout';
+import { AutoLabelPreview } from '../../lib/labels/AutoLabelPreview';
 
-export type BarcodeFormat = 'qr_only' | 'barcode_only' | 'both';
-export type LabelSize = '35x35' | '14x28';
+// ─── Types (live in lib/labels; re-exported for existing imports) ─────────────
 
-export const LABEL_SIZES: Record<LabelSize, { label: string; wMm: number; hMm: number; use: string }> = {
-    '35x35': { label: '35 × 35 mm', wMm: 35, hMm: 35, use: 'Standard square sticker. Shows address and phone.' },
-        '14x28': { label: '28 × 14 mm', wMm: 28, hMm: 14, use: 'Small landscape label. Address and phone are hidden.' },
-};
-
-// Unknown/invalid saved value par hamesha 35x35 par fallback
-export const getLabelSize = (id?: string) =>
-    LABEL_SIZES[(id as LabelSize) in LABEL_SIZES ? (id as LabelSize) : '35x35'];
-
-export interface BarcodeSettings {
-    settingType: 'barcode';
-    labelFormat?: BarcodeFormat;
-    labelSize?: LabelSize;
-    showMrpOnLabel?: boolean;
-    showProductNameOnLabel?: boolean;
-    showShopNameOnLabel?: boolean;
-    showBarcodeNumber?: boolean;
-    showAddressOnLabel?: boolean;
-    showPhoneOnLabel?: boolean;
-    companyId?: string;
-}
-
-// ─── Defaults ─────────────────────────────────────────────────────────────────
-
-export const getDefaultBarcodeSettings = (companyId: string): BarcodeSettings => ({
-    companyId,
-    settingType: 'barcode',
-    labelFormat: 'both',
-    labelSize: '35x35',
-    showMrpOnLabel: true,
-    showShopNameOnLabel: true,
-    showBarcodeNumber: true,
-    showAddressOnLabel: true,
-    showPhoneOnLabel: true,
-});
+export type { BarcodeFormat, LabelSize, BarcodeSettings, LabelProfile } from '../../lib/labels/labelProfiles';
 
 // ─── Realistic SVG components (matching PrintQR visual style) ─────────────────
 
@@ -117,6 +105,8 @@ const MM_PX = 132 / 35; // 1 mm @ 96dpi ≈ 3.77px
 interface LabelCardProps {
     format: BarcodeFormat;
     settings: BarcodeSettings;
+    /** Built-in profile to draw (custom sizes use AutoLabelPreview via SizePreview). */
+    profile: LabelProfile;
     companyName?: string;
     scale?: number; // CSS scale multiplier for display
 }
@@ -124,11 +114,12 @@ interface LabelCardProps {
 const LabelCard: React.FC<LabelCardProps> = ({
     format,
     settings,
+    profile,
     companyName,
     scale = 1,
 }) => {
-    const size = getLabelSize(settings.labelSize);
-    const isCompact = settings.labelSize === '14x28';
+    const size = { wMm: profile.widthMm, hMm: profile.heightMm };
+    const isCompact = profile.presetSize === '14x28';
     const s = scale * (isCompact ? 1.6 : 1); // small label ko preview mein bada dikhane ke liye
     const LABEL_W = Math.round(size.wMm * MM_PX);
     const LABEL_H = Math.round(size.hMm * MM_PX);
@@ -271,6 +262,43 @@ const LabelCard: React.FC<LabelCardProps> = ({
     );
 };
 
+// ─── Preview for any size: hand-drawn card for presets, auto-fit for custom ───
+
+const sampleLabelData = (companyName?: string) => ({
+    shopName: companyName || 'Your Shop Name',
+    address: '123, Main St',
+    phone: '9876543210',
+    itemName: 'Fresh Apple (1 kg)',
+    barcode: SAMPLE_BARCODE_VALUE,
+    mrp: 100,
+    salesPrice: 90,
+});
+
+const SizePreview: React.FC<{
+    format: BarcodeFormat;
+    settings: BarcodeSettings;
+    profile: LabelProfile;
+    layout: LabelLayout | null;
+    companyName?: string;
+    /** Preset card scale. */
+    scale: number;
+    /** Custom-size preview box. */
+    maxWidthPx: number;
+    maxHeightPx: number;
+}> = ({ format, settings, profile, layout, companyName, scale, maxWidthPx, maxHeightPx }) =>
+    profile.builtIn || !layout ? (
+        <LabelCard format={format} settings={settings} profile={profile} companyName={companyName} scale={scale} />
+    ) : (
+        <AutoLabelPreview
+            layout={layout}
+            data={sampleLabelData(companyName)}
+            format={format}
+            show={{ address: settings.showAddressOnLabel ?? true, phone: settings.showPhoneOnLabel ?? true }}
+            maxWidthPx={maxWidthPx}
+            maxHeightPx={maxHeightPx}
+        />
+    );
+
 // ─── Option config ─────────────────────────────────────────────────────────────
 
 interface FormatOption {
@@ -366,6 +394,200 @@ const SectionHeader: React.FC<{ icon: React.ReactNode; tone: 'blue' | 'green'; t
     </div>
 );
 
+const TOGGLE_TO_FIELD: Record<ToggleField, LabelField> = {
+    showShopNameOnLabel: 'shopName',
+    showAddressOnLabel: 'address',
+    showPhoneOnLabel: 'phone',
+    showBarcodeNumber: 'barcodeNumber',
+    showProductNameOnLabel: 'productName',
+    showMrpOnLabel: 'mrp',
+};
+
+const FIELD_NAME: Record<LabelField, string> = {
+    shopName: 'Shop name',
+    productName: 'Product name',
+    mrp: 'MRP',
+    salePrice: 'Sale price',
+    barcodeNumber: 'Barcode number',
+    address: 'Address',
+    phone: 'Phone number',
+};
+
+const INPUT_CLASS =
+    'h-10 w-full rounded-sm border border-[#7a8aa3] bg-white px-3 text-sm font-semibold tabular-nums text-[#0f172b] outline-none placeholder:font-normal placeholder:text-[#5b6b86] focus:outline focus:outline-2 focus:outline-offset-1 focus:outline-[#155dfc]';
+
+type NumKey = 'widthMm' | 'heightMm' | 'columns' | 'gapMm' | 'sideMarginMm' | 'topMarginMm' | 'rowGapMm';
+
+const NUM_FIELDS: { key: NumKey; label: string; unit: string; hint: string; step: string; sheetOnly?: true }[] = [
+    { key: 'widthMm', label: 'Label width', unit: 'mm', hint: 'Across the roll, one sticker.', step: '0.5' },
+    { key: 'heightMm', label: 'Label height', unit: 'mm', hint: 'Along the roll, one sticker.', step: '0.5' },
+    { key: 'columns', label: 'Labels per row', unit: '', hint: 'Stickers side by side.', step: '1' },
+    { key: 'gapMm', label: 'Gap between labels', unit: 'mm', hint: 'Space between two stickers in a row.', step: '0.5' },
+    { key: 'sideMarginMm', label: 'Side margin', unit: 'mm', hint: 'Blank edge on the left and right.', step: '0.5' },
+    { key: 'topMarginMm', label: 'Top margin', unit: 'mm', hint: 'Blank edge above the first row.', step: '0.5', sheetOnly: true },
+    { key: 'rowGapMm', label: 'Gap between rows', unit: 'mm', hint: 'Space between two rows.', step: '0.5', sheetOnly: true },
+];
+
+/** Add / edit one custom label size, with a live auto-fit preview. */
+const ProfileEditor: React.FC<{
+    initial: LabelProfile;
+    isNew: boolean;
+    format: BarcodeFormat;
+    settings: BarcodeSettings;
+    companyName?: string;
+    onCancel: () => void;
+    onSave: (p: LabelProfile) => void;
+}> = ({ initial, isNew, format, settings, companyName, onCancel, onSave }) => {
+    const [name, setName] = useState(initial.name);
+    const [paper, setPaper] = useState(initial.paper);
+    // Number inputs keep their raw text so a half-typed value ("2.") isn't rewritten
+    const [nums, setNums] = useState<Record<NumKey, string>>(() =>
+        Object.fromEntries(NUM_FIELDS.map((f) => [f.key, String(initial[f.key])])) as Record<NumKey, string>,
+    );
+
+    const toNum = (v: string) => (v.trim() === '' ? Number.NaN : Number(v));
+    const draft: LabelProfile = {
+        ...initial,
+        name,
+        paper,
+        widthMm: toNum(nums.widthMm),
+        heightMm: toNum(nums.heightMm),
+        columns: toNum(nums.columns),
+        gapMm: toNum(nums.gapMm),
+        sideMarginMm: toNum(nums.sideMarginMm),
+        topMarginMm: toNum(nums.topMarginMm),
+        rowGapMm: toNum(nums.rowGapMm),
+    };
+    const { errors, warnings } = validateProfile(draft);
+    const sizeOk = !errors.some((e) => /width|height/i.test(e) && !/row/i.test(e));
+    const layout = sizeOk && Number.isFinite(draft.widthMm) && Number.isFinite(draft.heightMm)
+        ? computeLabelLayout(draft, format, labelFieldsFromSettings(settings))
+        : null;
+
+    return (
+        <div className="border-t border-[#dfe6fb] bg-[#f8faff] p-3.5 lg:p-[18px] flex flex-col gap-4">
+            <div className="flex items-center gap-2">
+                <h3 className="m-0 flex-1 text-[15px] font-semibold text-[#0f172b]">{isNew ? 'New label size' : `Edit "${initial.name}"`}</h3>
+                <button type="button" onClick={onCancel} aria-label="Close" className="grid h-8 w-8 place-items-center rounded-sm text-[#5b6b86] hover:bg-[#eef2ff]">
+                    <FiX size={16} />
+                </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_220px] gap-4 items-start">
+                <div className="flex flex-col gap-3 min-w-0">
+                    <div className="grid gap-1">
+                        <label htmlFor="lp-name" className="text-[13px] font-medium text-[#45556c]">Name</label>
+                        <input
+                            id="lp-name"
+                            value={name}
+                            onChange={(e) => setName(e.target.value)}
+                            placeholder="e.g. Shelf label 50 × 25"
+                            maxLength={40}
+                            className={INPUT_CLASS}
+                        />
+                    </div>
+
+                    <div className="grid gap-1">
+                        <span className="text-[13px] font-medium text-[#45556c]">Paper</span>
+                        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Paper">
+                            {([
+                                { id: 'roll', title: 'Label roll', sub: 'Thermal / sticker printer' },
+                                { id: 'sheet', title: 'A4 sheet', sub: 'Sticker sheet in a normal printer' },
+                            ] as const).map((o) => (
+                                <button
+                                    key={o.id}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={paper === o.id}
+                                    onClick={() => setPaper(o.id)}
+                                    className={`text-left rounded-sm border px-3 py-2 transition-colors ${paper === o.id ? 'border-[#155dfc] ring-1 ring-[#155dfc] bg-[#e6eeff]' : 'border-[#7a8aa3] bg-white hover:bg-[#f5f7ff]'}`}
+                                >
+                                    <b className="block text-[13px] font-semibold text-[#0f172b]">{o.title}</b>
+                                    <span className="block text-[11px] text-[#45556c]">{o.sub}</span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                        {NUM_FIELDS.filter((f) => !f.sheetOnly || paper === 'sheet').map((f) => (
+                            <div key={f.key} className="grid gap-1 content-start">
+                                <label htmlFor={`lp-${f.key}`} className="text-[13px] font-medium text-[#45556c]">{f.label}</label>
+                                <div className="relative">
+                                    <input
+                                        id={`lp-${f.key}`}
+                                        type="number"
+                                        inputMode="decimal"
+                                        step={f.step}
+                                        min="0"
+                                        value={nums[f.key]}
+                                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                        onChange={(e) => setNums((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                                        className={`${INPUT_CLASS} ${f.unit ? 'pr-10' : ''}`}
+                                    />
+                                    {f.unit && <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[#5b6b86]">{f.unit}</span>}
+                                </div>
+                                <p className="m-0 text-[11px] leading-4 text-[#5b6b86]">{f.hint}</p>
+                            </div>
+                        ))}
+                    </div>
+
+                    {errors.length === 0 && (
+                        <p className="m-0 inline-flex self-start rounded-sm bg-[#eef2ff] px-3 py-2 text-xs text-[#45556c]">
+                            {paper === 'sheet'
+                                ? <>Fits <b className="mx-1 font-semibold text-[#0f172b]">{draft.columns * rowsPerSheet(draft)}</b> labels on one A4 page.</>
+                                : <>Each printed row is <b className="mx-1 font-semibold text-[#0f172b] tabular-nums">{Math.round(rowWidthMm(draft) * 10) / 10} mm</b> wide. Set this as the paper width in your printer driver.</>}
+                        </p>
+                    )}
+                </div>
+
+                <div className="flex flex-col gap-2 items-center md:items-stretch">
+                    <div className="grid place-items-center rounded-sm bg-white border border-[#dfe6fb] p-3 min-h-[140px] w-full">
+                        {layout ? (
+                            <AutoLabelPreview
+                                layout={layout}
+                                data={sampleLabelData(companyName)}
+                                format={format}
+                                show={{ address: settings.showAddressOnLabel ?? true, phone: settings.showPhoneOnLabel ?? true }}
+                                maxWidthPx={190}
+                                maxHeightPx={170}
+                            />
+                        ) : (
+                            <span className="text-xs text-[#5b6b86] text-center">Enter a width and height to see the label.</span>
+                        )}
+                    </div>
+                    {layout && layout.dropped.length > 0 && (
+                        <p className="m-0 text-xs text-[#bb4d00] leading-[17px]">
+                            Doesn&apos;t fit: {layout.dropped.map((f) => FIELD_NAME[f]).join(', ')}.
+                        </p>
+                    )}
+                </div>
+            </div>
+
+            {(errors.length > 0 || warnings.length > 0 || (layout?.warnings.length ?? 0) > 0) && (
+                <ul className="m-0 pl-0 list-none flex flex-col gap-1 text-xs leading-[17px]">
+                    {errors.map((e) => <li key={e} className="text-[#d5000c]">{e}</li>)}
+                    {[...warnings, ...(layout?.warnings ?? [])].map((w) => <li key={w} className="text-[#bb4d00]">{w}</li>)}
+                </ul>
+            )}
+
+            <div className="flex justify-end gap-2">
+                <button type="button" onClick={onCancel} className="h-10 px-4 rounded-sm border border-[#7a8aa3] bg-white text-sm font-medium text-[#45556c] hover:bg-[#f5f7ff]">
+                    Cancel
+                </button>
+                <button
+                    type="button"
+                    disabled={errors.length > 0}
+                    onClick={() => onSave(sanitizeCustomProfile(draft))}
+                    className="h-10 px-4 rounded-sm bg-[#155dfc] text-sm font-semibold text-white hover:bg-[#1447e6] disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                    {isNew ? 'Add size' : 'Update size'}
+                </button>
+            </div>
+        </div>
+    );
+};
+
 // ─── Main Component ────────────────────────────────────────────────────────────
 
 const BarcodeSetting: React.FC = () => {
@@ -377,6 +599,8 @@ const BarcodeSetting: React.FC = () => {
     const [isLoading, setIsLoading] = useState(true);
     const [isSaving, setIsSaving] = useState(false);
     const [modal, setModal] = useState<{ message: string; type: State } | null>(null);
+    // Custom label size being added / edited
+    const [editor, setEditor] = useState<{ profile: LabelProfile; isNew: boolean } | null>(null);
 
     // ── Fetch ──────────────────────────────────────────────────────────────────
     useEffect(() => {
@@ -457,6 +681,34 @@ const BarcodeSetting: React.FC = () => {
 
     const handleDiscard = () => {
         if (savedSettings) setSettings(savedSettings);
+        setEditor(null);
+    };
+
+    // ── Label sizes ────────────────────────────────────────────────────────────
+    const selectProfile = (p: LabelProfile) => {
+        if (!settings) return;
+        // Presets also write the legacy labelSize, so older app versions keep printing the same size
+        setSettings({ ...settings, activeProfileId: p.id, ...(p.presetSize ? { labelSize: p.presetSize } : {}) });
+    };
+
+    const saveProfile = (p: LabelProfile) => {
+        if (!settings) return;
+        const list = settings.labelProfiles ?? [];
+        const labelProfiles = list.some((x) => x.id === p.id) ? list.map((x) => (x.id === p.id ? p : x)) : [...list, p];
+        setSettings({ ...settings, labelProfiles, activeProfileId: p.id });
+        setEditor(null);
+    };
+
+    const deleteProfile = (p: LabelProfile) => {
+        if (!settings) return;
+        const wasActive = getActiveProfileId(settings) === p.id;
+        setSettings({
+            ...settings,
+            labelProfiles: (settings.labelProfiles ?? []).filter((x) => x.id !== p.id),
+            // Back to the last preset used (labelSize), 35 × 35 if none
+            ...(wasActive ? { activeProfileId: PRESET_PROFILE_ID[settings.labelSize ?? '35x35'] ?? PRESET_PROFILE_ID['35x35'] } : {}),
+        });
+        if (editor?.profile.id === p.id) setEditor(null);
     };
 
     // ── Loading ────────────────────────────────────────────────────────────────
@@ -472,9 +724,14 @@ const BarcodeSetting: React.FC = () => {
     // ── Derived (display only) ─────────────────────────────────────────────────
     const currentFormat: BarcodeFormat = settings.labelFormat ?? 'both';
     const currentFormatTitle = FORMAT_OPTIONS.find((o) => o.id === currentFormat)?.title;
-    const currentSize = getLabelSize(settings.labelSize);
+    const activeProfile = getActiveProfile(settings);
+    const layoutFor = (fmt: BarcodeFormat) =>
+        activeProfile.builtIn ? null : computeLabelLayout(activeProfile, fmt, labelFieldsFromSettings(settings));
+    const activeLayout = layoutFor(currentFormat);
+    const droppedFields = new Set(activeLayout?.dropped ?? []);
+    const sizeLabel = activeProfile.builtIn ? activeProfile.name : `${activeProfile.name} · ${profileSizeLabel(activeProfile)}`;
     // 14 × 28 mein address/phone print nahi hote, to unke toggles bhi hide
-    const isCompactSize = settings.labelSize === '14x28';
+    const isCompactSize = activeProfile.presetSize === '14x28';
     const visibleContentOptions = CONTENT_OPTIONS.filter(
         (o) => !(isCompactSize && (o.field === 'showAddressOnLabel' || o.field === 'showPhoneOnLabel'))
     );
@@ -487,8 +744,11 @@ const BarcodeSetting: React.FC = () => {
         if ((settings.labelFormat ?? 'both') !== (savedSettings.labelFormat ?? 'both')) {
             changeLabels.push('Code type');
         }
-        if ((settings.labelSize ?? '35x35') !== (savedSettings.labelSize ?? '35x35')) {
+        if (getActiveProfileId(settings) !== getActiveProfileId(savedSettings)) {
             changeLabels.push('Label size');
+        }
+        if (JSON.stringify(settings.labelProfiles ?? []) !== JSON.stringify(savedSettings.labelProfiles ?? [])) {
+            changeLabels.push('Saved label sizes');
         }
         CONTENT_OPTIONS.forEach((o) => {
             if ((settings[o.field] ?? true) !== (savedSettings[o.field] ?? true)) {
@@ -513,7 +773,11 @@ const BarcodeSetting: React.FC = () => {
                 </div>
                 <ResetSettingsButton<BarcodeSettings>
                     defaults={getDefaultBarcodeSettings(currentUser?.companyId ?? '')}
-                    onReset={setSettings}
+                    // Keep the company's saved custom sizes; only the choice goes back to 35 × 35
+                    onReset={(d) => {
+                        setSettings({ ...d, labelProfiles: settings.labelProfiles ?? [], activeProfileId: PRESET_PROFILE_ID['35x35'] });
+                        setEditor(null);
+                    }}
                 />
             </header>
 
@@ -534,20 +798,20 @@ const BarcodeSetting: React.FC = () => {
 
                                 {/* Stage */}
                                 <div className="relative shrink-0 grid place-items-center rounded-sm bg-[#f5f7ff] p-3 lg:p-0 lg:h-[190px]">
-                                    <span className="hidden lg:block absolute top-1.5 left-1/2 -translate-x-1/2 text-[11px] text-[#5b6b86]">{currentSize.wMm} mm</span>
-                                    <span className="hidden lg:block absolute left-1.5 top-1/2 -translate-y-1/2 text-[11px] text-[#5b6b86] [writing-mode:vertical-rl]">{currentSize.hMm} mm</span>
+                                    <span className="hidden lg:block absolute top-1.5 left-1/2 -translate-x-1/2 text-[11px] text-[#5b6b86]">{activeProfile.widthMm} mm</span>
+                                    <span className="hidden lg:block absolute left-1.5 top-1/2 -translate-y-1/2 text-[11px] text-[#5b6b86] [writing-mode:vertical-rl]">{activeProfile.heightMm} mm</span>
                                     <div className="lg:hidden">
-                                        <LabelCard format={currentFormat} settings={settings} companyName={companyName} scale={0.85} />
+                                        <SizePreview format={currentFormat} settings={settings} profile={activeProfile} layout={activeLayout} companyName={companyName} scale={0.85} maxWidthPx={130} maxHeightPx={110} />
                                     </div>
                                     <div className="hidden lg:block">
-                                        <LabelCard format={currentFormat} settings={settings} companyName={companyName} scale={1.1} />
+                                        <SizePreview format={currentFormat} settings={settings} profile={activeProfile} layout={activeLayout} companyName={companyName} scale={1.1} maxWidthPx={270} maxHeightPx={150} />
                                     </div>
                                 </div>
 
                                 <div className="min-w-0 flex-1 lg:flex-none flex flex-col gap-2 lg:gap-3.5">
                                     <div className="lg:hidden">
                                         <p className="m-0 text-sm font-semibold text-[#0f172b]">Preview</p>
-                                        <p className="m-0 text-xs text-[#45556c] leading-[18px]">{currentSize.label} · {currentFormatTitle}</p>
+                                        <p className="m-0 text-xs text-[#45556c] leading-[18px]">{sizeLabel} · {currentFormatTitle}</p>
                                     </div>
 
                                     {/* Space used */}
@@ -572,18 +836,26 @@ const BarcodeSetting: React.FC = () => {
                                         </p>
                                     </div>
 
+                                    {activeLayout && activeLayout.warnings.length > 0 && (
+                                        <ul className="m-0 pl-0 list-none flex flex-col gap-1 text-xs leading-[17px] text-[#bb4d00]">
+                                            {activeLayout.warnings.map((w) => <li key={w}>{w}</li>)}
+                                        </ul>
+                                    )}
+
                                     {/* Desktop-only details */}
                                     <div className="hidden lg:flex items-center gap-3">
                                         <div className="shrink-0 rounded-sm bg-[#f5f7ff] p-2">
-                                            <LabelCard format={currentFormat} settings={settings} companyName={companyName} scale={0.75} />
+                                            <SizePreview format={currentFormat} settings={settings} profile={activeProfile} layout={activeLayout} companyName={companyName} scale={0.75} maxWidthPx={110} maxHeightPx={110} />
                                         </div>
                                         <div className="min-w-0 flex flex-col gap-2">
                                             <p className="m-0 text-xs text-[#45556c] leading-[17px]">
-                                                Actual size on screen. {currentSize.label} sticker.
+                                                {activeProfile.builtIn ? 'Actual size on screen.' : 'Scaled to fit.'} {profileSizeLabel(activeProfile)} sticker.
                                             </p>
                                             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px] m-0">
                                                 <dt className="text-[#5b6b86]">Size</dt>
-                                                <dd className="m-0 font-medium text-[#0f172b]">{currentSize.label}</dd>
+                                                <dd className="m-0 font-medium text-[#0f172b]">{profileSizeLabel(activeProfile)}</dd>
+                                                <dt className="text-[#5b6b86]">Per row</dt>
+                                                <dd className="m-0 font-medium text-[#0f172b]">{activeProfile.columns}{activeProfile.paper === 'sheet' ? ' · A4 sheet' : ''}</dd>
                                                 <dt className="text-[#5b6b86]">Code</dt>
                                                 <dd className="m-0 font-medium text-[#0f172b]">{currentFormatTitle}</dd>
                                             </dl>
@@ -602,34 +874,88 @@ const BarcodeSetting: React.FC = () => {
                                     icon={<FiMaximize size={18} />}
                                     tone="blue"
                                     title="Label size"
-                                    sub="Choose the sticker size on your printer roll"
+                                    sub="Pick a size, or add your own sticker size"
                                 />
                                 <div className="p-3.5 lg:p-[18px] grid grid-cols-1 sm:grid-cols-2 gap-2 xl:gap-3">
-                                    {(Object.keys(LABEL_SIZES) as LabelSize[]).map((id) => {
-                                        const opt = LABEL_SIZES[id];
-                                        const isSelected = (settings.labelSize ?? '35x35') === id;
+                                    {listProfiles(settings).map((p) => {
+                                        const isSelected = activeProfile.id === p.id;
                                         return (
-                                            <button
-                                                type="button"
-                                                key={id}
-                                                aria-pressed={isSelected}
-                                                onClick={() => handleChange('labelSize', id)}
-                                                className={`relative text-left cursor-pointer rounded-sm border p-3 flex flex-col gap-1 transition-colors duration-150
+                                            <div
+                                                key={p.id}
+                                                className={`relative rounded-sm border transition-colors duration-150
                                                     ${isSelected
                                                         ? 'border-[#155dfc] ring-1 ring-[#155dfc] bg-[#e6eeff]'
                                                         : 'border-[#7a8aa3] bg-white hover:bg-[#f5f7ff]'}`}
                                             >
-                                                {isSelected && (
-                                                    <span className="absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-[#155dfc] text-white grid place-items-center">
-                                                        <FiCheck size={12} strokeWidth={3} />
+                                                <button
+                                                    type="button"
+                                                    aria-pressed={isSelected}
+                                                    onClick={() => selectProfile(p)}
+                                                    className="w-full text-left cursor-pointer p-3 flex flex-col gap-1 bg-transparent"
+                                                >
+                                                    <b className="text-[15px] font-semibold text-[#0f172b] pr-16 truncate">{p.name}</b>
+                                                    <span className="text-xs text-[#45556c] leading-[17px] pr-6">
+                                                        {p.builtIn ? PRESET_DESCRIPTIONS[p.id] : profileSummary(p)}
                                                     </span>
-                                                )}
-                                                <b className="text-[15px] font-semibold text-[#0f172b]">{opt.label}</b>
-                                                <span className="text-xs text-[#45556c] leading-[17px] pr-6">{opt.use}</span>
-                                            </button>
+                                                </button>
+                                                <div className="absolute top-2 right-2 flex items-center gap-1">
+                                                    {!p.builtIn && (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setEditor({ profile: p, isNew: false })}
+                                                                aria-label={`Edit ${p.name}`}
+                                                                className="grid h-7 w-7 place-items-center rounded-sm text-[#45556c] hover:bg-white hover:text-[#155dfc]"
+                                                            >
+                                                                <FiEdit2 size={14} />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => deleteProfile(p)}
+                                                                aria-label={`Delete ${p.name}`}
+                                                                className="grid h-7 w-7 place-items-center rounded-sm text-[#45556c] hover:bg-[#ffeef0] hover:text-[#d5000c]"
+                                                            >
+                                                                <FiTrash2 size={14} />
+                                                            </button>
+                                                        </>
+                                                    )}
+                                                    {isSelected && (
+                                                        <span className="w-5 h-5 rounded-full bg-[#155dfc] text-white grid place-items-center">
+                                                            <FiCheck size={12} strokeWidth={3} />
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
                                         );
                                     })}
+                                    {!editor?.isNew && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setEditor({ profile: newCustomProfile(crypto.randomUUID()), isNew: true })}
+                                            className="rounded-sm border border-dashed border-[#7a8aa3] bg-white p-3 flex items-center gap-3 text-left cursor-pointer hover:bg-[#f5f7ff] hover:border-[#155dfc]"
+                                        >
+                                            <span className="w-8 h-8 shrink-0 grid place-items-center rounded-sm bg-[#e6eeff] text-[#155dfc]">
+                                                <FiPlus size={16} />
+                                            </span>
+                                            <span className="min-w-0">
+                                                <b className="block text-[15px] font-semibold text-[#0f172b]">Custom size</b>
+                                                <span className="block text-xs text-[#45556c] leading-[17px]">Enter your sticker&apos;s width, height and labels per row.</span>
+                                            </span>
+                                        </button>
+                                    )}
                                 </div>
+                                {editor && (
+                                    <ProfileEditor
+                                        key={editor.profile.id}
+                                        initial={editor.profile}
+                                        isNew={editor.isNew}
+                                        format={currentFormat}
+                                        settings={settings}
+                                        companyName={companyName}
+                                        onCancel={() => setEditor(null)}
+                                        onSave={saveProfile}
+                                    />
+                                )}
                             </section>
 
                             {/* Card 1: Code type */}
@@ -664,10 +990,10 @@ const BarcodeSetting: React.FC = () => {
                                                     {/* Thumbnail */}
                                                     <span className={`shrink-0 grid place-items-center rounded-sm p-1.5 xl:p-2.5 ${isSelected ? 'bg-white' : 'bg-[#f5f7ff]'}`}>
                                                         <span className="xl:hidden">
-                                                            <LabelCard format={opt.id} settings={settings} companyName={companyName} scale={0.5} />
+                                                            <SizePreview format={opt.id} settings={settings} profile={activeProfile} layout={layoutFor(opt.id)} companyName={companyName} scale={0.5} maxWidthPx={70} maxHeightPx={70} />
                                                         </span>
                                                         <span className="hidden xl:block">
-                                                            <LabelCard format={opt.id} settings={settings} companyName={companyName} scale={0.72} />
+                                                            <SizePreview format={opt.id} settings={settings} profile={activeProfile} layout={layoutFor(opt.id)} companyName={companyName} scale={0.72} maxWidthPx={100} maxHeightPx={100} />
                                                         </span>
                                                     </span>
 
@@ -699,7 +1025,7 @@ const BarcodeSetting: React.FC = () => {
                                         })}
                                     </div>
                                     <p className="m-0 mt-3 text-xs text-[#5b6b86]">
-                                        Labels print at <b className="font-semibold text-[#45556c]">{currentSize.label}</b>.
+                                        Labels print at <b className="font-semibold text-[#45556c]">{sizeLabel}</b>.
                                     </p>
                                 </div>
                             </section>
@@ -727,6 +1053,11 @@ const BarcodeSetting: React.FC = () => {
                                                         {opt.label}
                                                     </span>
                                                     <span className="block mt-0.5 text-xs text-[#5b6b86] leading-[18px]">{opt.desc}</span>
+                                                    {checked && droppedFields.has(TOGGLE_TO_FIELD[opt.field]) && (
+                                                        <span className="block mt-0.5 text-xs font-medium text-[#bb4d00] leading-[18px]">
+                                                            Doesn&apos;t fit on {profileSizeLabel(activeProfile)}. Use a bigger label or turn off other lines.
+                                                        </span>
+                                                    )}
                                                 </label>
                                                 <Toggle
                                                     id={inputId}

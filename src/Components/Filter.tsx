@@ -102,8 +102,8 @@ const PRESET_CHIPS: { id: string; label: string }[] = [
     { id: 'last7days', label: '7 days' },
     { id: 'last30days', label: '30 days' },
     { id: 'thisMonth', label: 'This month' },
+    { id: 'lastMonth', label: 'Last month' },
 ];
-
 const rangeForPreset = (id: string): { startDate: string; endDate: string } | null => {
     const today = new Date();
     const d = (n: number) => { const x = new Date(); x.setDate(x.getDate() - n); return getLocalDateString(x); };
@@ -115,6 +115,12 @@ const rangeForPreset = (id: string): { startDate: string; endDate: string } | nu
         case 'thisMonth': {
             const first = new Date(today.getFullYear(), today.getMonth(), 1);
             return { startDate: getLocalDateString(first), endDate: getLocalDateString(today) };
+        }
+        case 'lastMonth': {
+            // month index -1 rolls back to December of the previous year automatically
+            const first = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+            const last = new Date(today.getFullYear(), today.getMonth(), 0); // day 0 = last day of previous month
+            return { startDate: getLocalDateString(first), endDate: getLocalDateString(last) };
         }
         default: return null;
     }
@@ -306,6 +312,9 @@ export const FilterControls: React.FC = () => {
             case 'thisMonth':
                 newStartDate = formatDate(new Date(today.getFullYear(), today.getMonth(), 1));
                 newEndDate = formatDate(today); break;
+            case 'lastMonth':
+                newStartDate = formatDate(new Date(today.getFullYear(), today.getMonth() - 1, 1));
+                newEndDate = formatDate(new Date(today.getFullYear(), today.getMonth(), 0)); break;
             case 'custom':
                 return;
         }
@@ -329,9 +338,8 @@ export const FilterControls: React.FC = () => {
 
     const presetLabels: { [key: string]: string } = {
         today: "Today", yesterday: "Yesterday", last7days: "Last 7 Days",
-        last30days: "Last 30 Days", thisMonth: "This Month", custom: "Custom Range"
+        last30days: "Last 30 Days", thisMonth: "This Month", lastMonth: "Last Month", custom: "Custom Range"
     };
-
     return (
         <div className="bg-white p-2 rounded-sm shadow-md w-full max-w-lg mx-auto">
             <div className="space-y-2">
@@ -347,6 +355,8 @@ export const FilterControls: React.FC = () => {
                                 <MenubarItem onClick={() => handlePresetSelect('yesterday')} className="cursor-pointer">Yesterday</MenubarItem>
                                 <MenubarItem onClick={() => handlePresetSelect('last7days')} className="cursor-pointer">Last 7 Days</MenubarItem>
                                 <MenubarItem onClick={() => handlePresetSelect('last30days')} className="cursor-pointer">Last 30 Days</MenubarItem>
+                                <MenubarItem onClick={() => handlePresetSelect('thisMonth')} className="cursor-pointer">This Month</MenubarItem>
+                                <MenubarItem onClick={() => handlePresetSelect('lastMonth')} className="cursor-pointer">Last Month</MenubarItem>
                                 <MenubarSeparator />
                                 <MenubarItem onClick={() => handlePresetSelect('custom')} className="cursor-pointer">Custom Range</MenubarItem>
                             </MenubarContent>

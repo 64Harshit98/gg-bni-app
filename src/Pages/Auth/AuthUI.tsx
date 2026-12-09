@@ -26,7 +26,14 @@ import type { EmailCheck } from '../../lib/useEmailCheck';
  * Log in has its own layout (a white sheet over the navy live-bill hero), see Landing.tsx.
  */
 
-export const SUPPORT_WHATSAPP = 'https://wa.me/919818815838';
+const SUPPORT_NUMBER = '919818815838';
+
+/** WhatsApp link with the message already typed in. `context` says what the person was doing. */
+export const supportWhatsappUrl = (context = 'with SELLAR') =>
+  `https://wa.me/${SUPPORT_NUMBER}?text=${encodeURIComponent(`Hi SELLAR support, I need help ${context}.`)}`;
+
+/** Kept so any other import keeps working; now opens with a default message. */
+export const SUPPORT_WHATSAPP = supportWhatsappUrl();
 
 export const NAVY = 'bg-[#0b1a45]';
 /** Secondary text on the navy panel. */
@@ -433,10 +440,10 @@ export const LegalNote: React.FC<{ action: string; className?: string }> = ({ ac
   );
 };
 
-export const SupportLink: React.FC = () => (
+export const SupportLink: React.FC<{ context?: string }> = ({ context }) => (
   <>
     <span className="max-sm:hidden">Need help? </span>
-    <a href={SUPPORT_WHATSAPP} target="_blank" rel="noopener noreferrer" className={authLink}>
+    <a href={supportWhatsappUrl(context)} target="_blank" rel="noopener noreferrer" className={authLink}>
       Contact support
     </a>
   </>

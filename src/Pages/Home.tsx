@@ -197,7 +197,11 @@ const DashboardContent = () => {
     const days = Math.max(1, Math.round((e.getTime() - s.getTime()) / 86400000) + 1);
     return {
       periodLabel: days === 1 ? 'vs previous day' : `vs previous ${days} days`,
-      periodName: filters.filterType === 'today' ? 'Today' : filters.filterType === 'yesterday' ? 'Yesterday' : days === 1 ? '1 day' : `${days} days`,
+            periodName:
+        filters.filterType === 'today' ? 'Today'
+        : filters.filterType === 'yesterday' ? 'Yesterday'
+        : filters.filterType === 'lastMonth' ? 'Last month'
+        : days === 1 ? '1 day' : `${days} days`,
     };
   }, [filters.startDate, filters.endDate, filters.filterType]);
 

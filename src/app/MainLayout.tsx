@@ -275,7 +275,7 @@ const MainLayout = () => {
     { key: 'expense', shortcut: 'alt e', icon: <Receipt className="size-4" />, label: 'Add Expense', permission: Permissions.ViewReports, onClick: () => setIsExpenseModalOpen(true) },
   ];
 
-    const shortcutKeys = [...sidebarNavItems, ...quickActions]
+  const shortcutKeys = [...sidebarNavItems, ...quickActions]
     .map((a) => a.shortcut)
     .filter((k): k is string => !!k);
   useKeyboardShortcuts(
@@ -309,7 +309,7 @@ const MainLayout = () => {
             mobileArrowAlign="left"
           >
             <div className="min-w-0">
-              <PosCataSwitcher current="POS" />
+              <PosCataSwitcher current="POS" forceOpen={isMobileView && switcherStep === 1} />
             </div>
           </TutorialStep>
         </div>
@@ -356,8 +356,7 @@ const MainLayout = () => {
             onSkip={handleSwitcherSkip}
           >
             <div>
-              <PosCataSwitcher current="POS" showCompany />
-            </div>
+              <PosCataSwitcher current="POS" showCompany forceOpen={!isMobileView && switcherStep === 1} />            </div>
           </TutorialStep>
         }
       />

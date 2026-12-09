@@ -7,8 +7,12 @@ import { db } from '../lib/Firebase';
 import {
     doc,
     getDoc,
+    getDocs,
     setDoc,
     deleteDoc,
+    collection,
+    query,
+    where,
     serverTimestamp,
     increment as firebaseIncrement,
     runTransaction
@@ -167,6 +171,8 @@ interface PaymentDrawerProps {
     initialLoyalty?: SaleLoyalty | null;
     /** Edit of a bill saved before loyalty existed: it can use points but never earns. */
     loyaltyNoEarn?: boolean;
+    /** Edit mode: id of the bill being edited, so its own due isn't counted as "past due". */
+    excludeBillId?: string;
 }
 
 // --- SESSION STORAGE KEYS ---
@@ -479,6 +485,7 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
     enableLoyalty = false,
     initialLoyalty = null,
     loyaltyNoEarn = false,
+    excludeBillId,
 }) => {
     const { currentUser, hasPermission } = useAuth();
     const loyaltySettings = useOptionalLoyaltySettings();
@@ -514,8 +521,8 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
     const [showSuggestions, setShowSuggestions] = useState(false);
     const [activeSearchField, setActiveSearchField] = useState<'name' | 'number'>('number');
     const searchTimeout = useRef<NodeJS.Timeout | null>(null);
-// Purani (late aayi) search ka result naye result ko overwrite na kare
-const searchRequestId = useRef(0);
+    // Purani (late aayi) search ka result naye result ko overwrite na kare
+    const searchRequestId = useRef(0);
 
     // Refs now point to the field wrapper (so the suggestions dropdown aligns with the full field)
     const numberInputRef = useRef<HTMLDivElement>(null);
@@ -915,6 +922,51 @@ const searchRequestId = useRef(0);
         return () => { cancelled = true; clearTimeout(timer); };
     }, [isOpen, remarkId, companyIdForRemark]);
 
+    // --- PAST DUE: what this party already owes from earlier bills + opening balance ---
+    const [pastDue, setPastDue] = useState<{ phone: string; amount: number } | null>(null);
+    const pastDuePhone = !isCalculator && enableCustomerDetails && /^\d{10}$/.test(partyNumber.trim()) ? partyNumber.trim() : '';
+    const companyIdForDue = currentUser?.companyId;
+    useEffect(() => {
+        setPastDue(null);
+        if (!isOpen || !pastDuePhone || !companyIdForDue) return;
+        let cancelled = false;
+        const timer = setTimeout(async () => {
+            try {
+                // Merged numbers: add up the whole group
+                let phones = [pastDuePhone];
+                if (isSale) {
+                    const aliasMap = await loadAliases(companyIdForDue);
+                    const group = groupPhones(aliasMap, pastDuePhone);
+                    if (group.length > 1) phones = group;
+                }
+                const billsCol = collection(db, 'companies', companyIdForDue, isSale ? 'sales' : 'purchases');
+                const obCol = collection(db, 'companies', companyIdForDue, 'openingBalances');
+                const [billSnaps, obSnaps] = await Promise.all([
+                    Promise.all(phones.map((p) => getDocs(query(billsCol, where('partyNumber', '==', p))))),
+                    Promise.all(phones.map((p) => getDocs(query(obCol, where('partyNumber', '==', p))))),
+                ]);
+
+                let total = 0;
+                billSnaps.forEach((snap) => snap.docs.forEach((d) => {
+                    if (excludeBillId && d.id === excludeBillId) return;
+                    const data: any = d.data();
+                    total += Number(data.paymentMethods?.due ?? data.dueAmount ?? 0) || 0;
+                }));
+                obSnaps.forEach((snap) => snap.docs.forEach((d) => {
+                    const data: any = d.data();
+                    if ((data.partyType || 'Customer') !== (isSale ? 'Customer' : 'Supplier')) return;
+                    if ((data.balanceType || 'due') !== 'due') return;
+                    total += Number(data.dueAmount ?? data.amount ?? 0) || 0;
+                }));
+
+                if (!cancelled) setPastDue({ phone: pastDuePhone, amount: parseFloat(total.toFixed(2)) });
+            } catch (err) {
+                console.error('Failed to load past due', err);
+            }
+        }, 400);
+        return () => { cancelled = true; clearTimeout(timer); };
+    }, [isOpen, pastDuePhone, companyIdForDue, isSale, excludeBillId]);
+
     // --- CLOSE PARTY SUGGESTIONS ON OUTSIDE CLICK ---
     useEffect(() => {
         if (!showSuggestions) return;
@@ -934,50 +986,50 @@ const searchRequestId = useRef(0);
     }, [showSuggestions]);
 
     const searchParty = async (term: string, field: 'name' | 'number') => {
-    const requestId = ++searchRequestId.current;
+        const requestId = ++searchRequestId.current;
 
-    if (!term || term.length < 2 || !currentUser?.companyId) {
-        setSuggestions([]); setShowSuggestions(false); return;
-    }
+        if (!term || term.length < 2 || !currentUser?.companyId) {
+            setSuggestions([]); setShowSuggestions(false); return;
+        }
 
-    try {
-        // Popup wala hi shared search: customers / suppliers dono ke liye
-        const hits = await searchParties(
-            currentUser.companyId,
-            collectionName as 'customers' | 'suppliers',
-            term,
-            field
-        );
+        try {
+            // Popup wala hi shared search: customers / suppliers dono ke liye
+            const hits = await searchParties(
+                currentUser.companyId,
+                collectionName as 'customers' | 'suppliers',
+                term,
+                field
+            );
 
-        // Naya search shuru ho chuka hai to purana result ignore
-        if (requestId !== searchRequestId.current) return;
+            // Naya search shuru ho chuka hai to purana result ignore
+            if (requestId !== searchRequestId.current) return;
 
-        const results: PartySuggestion[] = hits.map(h => {
-            const data: any = h.data || {};
-            return {
-                name: h.name || data.name || '',
-                number: h.number || data.number || '',
-                address: data.address,
-                state: data.state || data.placeOfSupply,
-                shippingState: data.shippingState,
-                pinCode: data.pinCode,
-                shippingPinCode: data.shippingPinCode,
-                gstNumber: data.gstNumber,
-                creditBalance: data.creditBalance,
-                debitBalance: data.debitBalance,
-                shippingName: data.shippingName,
-                shippingNumber: data.shippingNumber,
-                shippingAddress: data.shippingAddress,
-                shippingGST: data.shippingGST,
-            };
-        });
+            const results: PartySuggestion[] = hits.map(h => {
+                const data: any = h.data || {};
+                return {
+                    name: h.name || data.name || '',
+                    number: h.number || data.number || '',
+                    address: data.address,
+                    state: data.state || data.placeOfSupply,
+                    shippingState: data.shippingState,
+                    pinCode: data.pinCode,
+                    shippingPinCode: data.shippingPinCode,
+                    gstNumber: data.gstNumber,
+                    creditBalance: data.creditBalance,
+                    debitBalance: data.debitBalance,
+                    shippingName: data.shippingName,
+                    shippingNumber: data.shippingNumber,
+                    shippingAddress: data.shippingAddress,
+                    shippingGST: data.shippingGST,
+                };
+            });
 
-        setSuggestions(results);
-        setShowSuggestions(results.length > 0);
-    } catch (err) {
-        console.error('Party search failed', err);
-    }
-};
+            setSuggestions(results);
+            setShowSuggestions(results.length > 0);
+        } catch (err) {
+            console.error('Party search failed', err);
+        }
+    };
 
     const handleInputChange = (value: string, type: 'name' | 'number') => {
         if (type === 'name') {
@@ -1551,9 +1603,9 @@ const searchRequestId = useRef(0);
         { label: 'Item discounts', value: `− ₹${fmt(totalItemDiscount)}`, success: totalItemDiscount > 0 },
         { label: 'Bill discount', value: `₹${fmt(discount)}` },
         ...(parsedExpense > 0 ? [{ label: 'Extra expenses', value: `+ ₹${fmt(parsedExpense)}` }] : []),
-       { label: 'Sub total', value: `₹${fmt(subTotalValue)}` },
-...(taxMode !== 'exempt' ? [{ label: `Tax · ${taxModeLabel}`, value: `₹${fmt(liveTax)}` }] : []),
-{ label: amountLabel, value: `₹${fmt(netPayable)}`, total: true },
+        { label: 'Sub total', value: `₹${fmt(subTotalValue)}` },
+        ...(taxMode !== 'exempt' ? [{ label: `Tax · ${taxModeLabel}`, value: `₹${fmt(liveTax)}` }] : []),
+        { label: amountLabel, value: `₹${fmt(netPayable)}`, total: true },
         ...(appliedPointsValue > 0 ? [{ label: `Paid with points (${redeemPoints} pts)`, value: `− ₹${fmt(appliedPointsValue)}`, success: true }] : []),
         ...(loyaltyForCustomer && earnPoints > 0 ? [{ label: 'Points earned', value: `+${earnPoints} pts`, success: true }] : []),
     ];
@@ -2104,6 +2156,22 @@ const searchRequestId = useRef(0);
             )}
         </div>
     ) : null;
+
+    const pastDueBlock = pastDue && pastDue.phone === pastDuePhone && pastDue.amount > 0.01 ? (
+        <div
+            className={`flex items-center gap-2 px-2.5 py-1 rounded-sm bg-[#fff3dd] text-[#bb4d00] ${partyOffer || partyPriceNote ? '' : 'mt-4'}`}
+            role="status"
+            title={isSale ? 'From earlier bills & opening balance' : 'To this supplier from earlier bills'}
+        >
+            <SvgIcon size={14}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></SvgIcon>
+            <span className="flex-1 min-w-0 truncate text-xs font-medium">
+                {isSale ? 'Past due' : 'Previously owed'}
+                <span className="font-normal opacity-80"> · earlier bills{isSale ? ' & opening balance' : ''}</span>
+            </span>
+            <b className="text-sm font-semibold tabular-nums whitespace-nowrap">₹{fmt(pastDue.amount)}</b>
+        </div>
+    ) : null;
+
     // --- LOYALTY POINTS ---
     const starIcon = (
         <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z" /></svg>
@@ -2291,6 +2359,8 @@ const searchRequestId = useRef(0);
                     <div className="shrink-0 md:shrink md:flex-1 md:min-w-0 md:overflow-y-auto px-4 py-4 md:px-6 md:py-5 grid grid-cols-1 auto-rows-max gap-3.5 content-start">
 
                         {customerBlock}
+
+                        {pastDueBlock}
 
                         {taxToggleBlock}
 

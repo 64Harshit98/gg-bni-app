@@ -394,7 +394,7 @@ const CatalogueLayout = () => {
                         mobileArrowAlign="left"
                     >
                         <div className="min-w-0">
-                            <PosCataSwitcher current="CATALOG" />
+                            <PosCataSwitcher current="CATALOG" forceOpen={isMobileView && switcherStep === 1} />
                         </div>
                     </TutorialStep>
                 </div>
@@ -446,7 +446,7 @@ const CatalogueLayout = () => {
                         onSkip={handleSwitcherSkip}
                     >
                         <div>
-                            <PosCataSwitcher current="CATALOG" showCompany />
+                            <PosCataSwitcher current="CATALOG" showCompany forceOpen={!isMobileView && switcherStep === 1} />
                         </div>
                     </TutorialStep>
                 }

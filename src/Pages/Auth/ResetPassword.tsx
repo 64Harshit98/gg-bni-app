@@ -107,7 +107,13 @@ const ResetPasswordPage: React.FC = () => {
   );
 
   return (
-    <AuthLayout panelLabel="Keeping your account safe" panel={<AccountSafePanel />} headerAside={<SupportLink />}>
+    <AuthLayout
+      panelLabel="Keeping your account safe"
+      panel={<AccountSafePanel />}
+      headerAside={
+        <SupportLink context={oobCode ? 'setting a new password' : "with a password reset link that doesn't work"} />
+      }
+    >
       <div className="mx-auto flex w-full max-w-[440px] flex-1 flex-col gap-3 lg:justify-center">
         <div className="rounded-sm border border-line bg-white shadow-card">
           {body}

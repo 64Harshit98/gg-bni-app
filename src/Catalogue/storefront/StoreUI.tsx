@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, ArrowUpRight, Bell, BellRing, ChevronRight, Facebook, ImageIcon, Instagram, Lock, Mail, MapPin, MessageCircle, MessageSquare, Minus, Package, Phone, Plus, ShoppingCart, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, Bell, BellRing, ChevronRight, Facebook, ImageIcon, Instagram, Lock, Mail, MapPin, MessageCircle, MessageSquare, Minus, Package, Phone, Plus, ShoppingCart, Trash2, X } from 'lucide-react';
 import { formatINR, initialsOf } from './storefront.utils';
 import sellarLogo from '../../assets/sellar-logo.png';
+import BackButton from '../../Components/BackButton';
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -263,9 +264,7 @@ export const StoreHeader: React.FC<{
 }> = ({ name, logo, tagline, homeTo, cartCount, onCart, onAsk, search, onBack, hideSearchOnMobile }) => (
     <header className="sticky top-0 z-[60] border-b border-sf-line bg-white">
         <div className="mx-auto flex h-14 max-w-[1200px] items-center gap-2 pl-4 pr-2 md:h-[72px] md:gap-6 md:px-10">
-            {onBack && (
-                <button type="button" onClick={onBack} aria-label="Back" className="-ml-2 grid size-10 shrink-0 place-items-center rounded-sm text-slate-600 hover:bg-sf-sunken"><ArrowLeft className="size-5" /></button>
-            )}
+            {onBack && <BackButton onClick={onBack} className="-ml-2" />}
             <Link to={homeTo} className="flex min-w-0 flex-1 items-center gap-2.5 md:flex-none">
                 <span className="grid size-[34px] shrink-0 place-items-center overflow-hidden rounded-sm bg-sf-soft text-[13px] font-semibold text-sf-soft-ink md:size-10 md:text-[15px]">
                     {logo ? <img src={logo} alt="" className="h-full w-full object-cover" /> : initialsOf(name)}

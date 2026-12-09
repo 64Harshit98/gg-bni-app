@@ -50,12 +50,13 @@ export interface Item {
   godownStock?: Record<string, number>;
   priceTiers?: PriceTier[];
   quantitySlabs?: QuantitySlab[];
+  salePoints?: number;            // fixed points the customer earns per unit sold (0 / missing = none)
   addOnGroups?: AddOnGroup[];     // legacy: groups saved inside the item (older items)
   addOnGroupIds?: string[];       // ids of groups from the add-on library (Item groups page)
   // Per-group overrides for this item. No entry = all options + the group's own limit.
   // optionIds missing = all options; maxSelect missing/0 = use the group's limit
   addOnPicks?: { groupId: string; optionIds?: string[]; maxSelect?: number }[];
-   customFields?: CustomField[];   // user-defined extra details (IMEI, warranty, ...)
+  customFields?: CustomField[];   // user-defined extra details (IMEI, warranty, ...)
   // Optional. Base unit = item.unit. Stock is ALWAYS kept in the base unit.
   unitConversion?: UnitConversion | null;
 }
@@ -405,7 +406,7 @@ export const cleanCustomFields = (fields: CustomField[]): CustomField[] =>
 export const validateCustomFields = (fields: CustomField[]): string | null => {
   const seen = new Set<string>();
   for (const f of cleanCustomFields(fields)) {
-        if (!f.label) return `A custom field with value "${f.value}" needs a name.`;
+    if (!f.label) return `A custom field with value "${f.value}" needs a name.`;
     if (f.value && f.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(f.value))
       return `"${f.label}" must be a valid date.`;
     if (f.value && f.type === 'number' && !Number.isFinite(Number(f.value)))
@@ -428,7 +429,7 @@ export const mergeCustomFields = (
     const value = inc.value.trim();
     if (!label || !value) continue;
     const i = out.findIndex(f => f.label.trim().toLowerCase() === label.toLowerCase());
-     if (i >= 0) out[i] = { ...out[i], value, ...(inc.type ? { type: inc.type } : {}) };
+    if (i >= 0) out[i] = { ...out[i], value, ...(inc.type ? { type: inc.type } : {}) };
     else out.push({ id: crypto.randomUUID(), label, value, type: inc.type });
   }
   return out;
@@ -486,7 +487,7 @@ export const toIsoDate = (raw: unknown): string => {
   const s = String(raw ?? '').trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
   const m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
-    if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
   return s;
 };
 
@@ -631,7 +632,7 @@ export const formatQtyWithAlt = (line: {
 }): string => {
   const unit = line.unit || '';
   const conv = line.unitConversion;
-    if (!conv || validateUnitConversion(unit, conv)) return `${roundQty(line.quantity)} ${unit}`.trim();
+  if (!conv || validateUnitConversion(unit, conv)) return `${roundQty(line.quantity)} ${unit}`.trim();
   // kg ke saath gm: "0.75 kg (750 gm)"
   if (conv.rate < 1) return `${roundQty(line.quantity)} ${unit} (${fromBaseQty(line.quantity, conv)} ${conv.secondaryUnit})`;
   const { whole, rest } = splitBaseQty(line.quantity, conv);

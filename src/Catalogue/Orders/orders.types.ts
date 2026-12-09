@@ -30,6 +30,10 @@ export interface OrderItem {
     taxRate?: number;
     taxableAmount?: number; // <-- Add this
     taxAmount?: number;
+    /** Item-specific points per unit, copied from the item at checkout. */
+    pointsPerUnit?: number;
+    /** Points this line earns for the customer (already net of returns). */
+    itemPoints?: number;
     // Customer-wise fixed discount tags (set by useOrderCustomerPricing)
     customerPricingFor?: string;
     customerPricingName?: string;
@@ -73,7 +77,7 @@ export interface Order {
     paymentMethods?: { [key: string]: number };
     note?: string;
     specialInstruction?: string;
-        manualDiscount?: number;
+    manualDiscount?: number;
     discount?: number;
     /** Storefront offer the customer applied at checkout (its amount is also saved in manualDiscount). */
     appliedOffer?: {
@@ -109,6 +113,8 @@ export interface Order {
     taxType?: string;
     /** What this order did to the customer's loyalty points (see lib/loyalty.ts). */
     loyalty?: import('../../lib/loyalty').SaleLoyalty | null;
+    /** Total item-specific points this order gives the customer. */
+    itemPointsTotal?: number;
     transportDetails?: {
         transportName: string;
         grRrNo: string;

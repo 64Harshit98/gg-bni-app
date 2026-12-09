@@ -513,7 +513,7 @@ export const generateA5Invoice = async (
                 discountAmt: rowDiscountAmt,
                 discountPct,
                 finalRowTotal,
-                //itemPoints: Number(item.itemPoints) || 0,
+                itemPoints: Number(item.itemPoints) || 0,
                 imageBase64: item.imageBase64
             };
         });
@@ -536,9 +536,9 @@ export const generateA5Invoice = async (
         });
 
         // Item points earned on this bill (lines already reflect returns). Never on a real estimate.
-        // const billPointsTotal = isExplicitEstimate
-        //     ? 0
-        //     : processedItems.reduce((s, p) => s + (Math.round(Number(p.itemPoints)) || 0), 0);
+        const billPointsTotal = isExplicitEstimate
+            ? 0
+            : processedItems.reduce((s, p) => s + (Math.round(Number(p.itemPoints)) || 0), 0);
         const footSpan = resolvedIsEstimate ? (hasImages ? 6 : 5) : (hasImages ? 8 : 7);
         // Loyalty line (same text as before) now sits in the table as a thin row too
         const loyaltyFootText = isExplicitEstimate ? '' : loyaltyBillLine(data.loyalty);
@@ -551,13 +551,22 @@ export const generateA5Invoice = async (
             minCellHeight: 5,
             cellPadding: { top: 1, bottom: 1, left: 2, right: 2 }
         };
-        const loyaltyFootRow: any[] = loyaltyFootText
-            ? [[{
-                content: loyaltyFootText,
-                colSpan: footSpan + 1,
-                styles: { ...thinRowStyles, fontStyle: "normal" }
-            }]]
-            : [];
+        const pointsFootRow: any[] = [
+            ...(billPointsTotal > 0
+                ? [[{
+                    content: `Total Points Earned : ${billPointsTotal}`,
+                    colSpan: footSpan + 1,
+                    styles: { ...thinRowStyles, fontStyle: "bold" }
+                }]]
+                : []),
+            ...(loyaltyFootText
+                ? [[{
+                    content: loyaltyFootText,
+                    colSpan: footSpan + 1,
+                    styles: { ...thinRowStyles, fontStyle: "normal" }
+                }]]
+                : []),
+        ];
         // ================= ITEMS TABLE =================
         autoTable(doc, {
             startY: tableStartY,
@@ -665,7 +674,7 @@ export const generateA5Invoice = async (
                         lineColor: [0, 0, 0]
                     }
                 }
-            ], ...loyaltyFootRow],
+            ], ...pointsFootRow],
 
             showFoot: "lastPage",
 

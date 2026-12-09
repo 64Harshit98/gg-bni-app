@@ -95,11 +95,13 @@ export default function useCustomerReport() {
               totalAmount: total,
               dueAmount: Math.max(0, total - paid),
               creditNoteAmount: 0,
-                            createdAt:
+              createdAt:
                 data.createdAt instanceof Timestamp
                   ? data.createdAt.toDate()
                   : new Date(),
               returnHistory: mapReturnHistory(data.returnHistory),
+              // Cancelled orders earn no item points
+              itemPointsTotal: data.status === 'Cancelled' ? 0 : Number(data.itemPointsTotal) || 0,
               isOpeningBalance: false,
             };
           });

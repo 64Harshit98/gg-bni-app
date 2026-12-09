@@ -142,6 +142,7 @@ export const useJournalData = (companyId?: string, dateRange?: JournalDateRange 
             taxAmount: Number(item.taxAmount) || 0,
             taxableAmount: Number(item.taxableAmount) || 0,
             addOnLines: Array.isArray(item.addOnLines) ? item.addOnLines : undefined,
+            itemPoints: Number(item.itemPoints) || 0,
           };
         });
 
@@ -198,7 +199,9 @@ export const useJournalData = (companyId?: string, dateRange?: JournalDateRange 
           transportDetails: data.transportDetails || undefined,
           // Needed by edit / return / delete to know what this bill did to loyalty points
           // undefined (not null) for bills saved before loyalty existed — editing those must not earn
-                   loyalty: data.loyalty,
+          loyalty: data.loyalty,
+          // Item-specific points of this bill (0 for bills made before the feature / with it off)
+          itemPointsTotal: Number(data.itemPointsTotal) || 0,
           // Import flags: Journal hides Edit / Return / Delete on imported bills
           readOnly: data.readOnly === true,
           isImported: data.isImported === true,

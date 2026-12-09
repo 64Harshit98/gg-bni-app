@@ -89,6 +89,10 @@ export const BillDetail: React.FC<BillDetailProps> = ({
     !!(invoice as any).transportDetails && Object.values((invoice as any).transportDetails).some(Boolean);
   const isSale = invoice.type === 'Credit';
   const dueAmount = invoice.dueAmount || 0;
+  // Item points of this bill (sum of the lines, so returns are already reflected)
+  const billPoints = isSale
+    ? (invoice.items || []).reduce((s, i: any) => s + (Number(i.itemPoints) || 0), 0)
+    : 0;
   const lineCount = invoice.items?.length || 0;
   const partyPhone = (invoice.partyNumber || '').replace(/\D/g, '');
   const paidVia = activeModes
@@ -459,6 +463,9 @@ export const BillDetail: React.FC<BillDetailProps> = ({
                         </p>
                       ))}
                       <p className="text-xs text-[#5b6b86]">{priceLabel}</p>
+                      {Number((item as any).itemPoints) > 0 && (
+                        <p className="text-xs font-medium text-[#155dfc] tabular-nums">{Number((item as any).itemPoints)} pts</p>
+                      )}
                     </div>
                   </div>
                   <p className="text-right tabular-nums whitespace-nowrap">
@@ -545,6 +552,13 @@ export const BillDetail: React.FC<BillDetailProps> = ({
             <dd className="text-right tabular-nums font-medium text-[#155dfc]">{billPoints} pts</dd>
           </>
         )} */}
+
+        {billPoints > 0 && (
+          <>
+            <dt className="text-[#155dfc]">Points earned</dt>
+            <dd className="text-right tabular-nums font-medium text-[#155dfc]">{billPoints} pts</dd>
+          </>
+        )}
 
         {activeModes.map(([key, val]) => (
           <React.Fragment key={key}>

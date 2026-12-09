@@ -283,6 +283,7 @@ export const computeOrderReturn = (
       // Same item at the same price → just more of that line; otherwise its own line
       const existing = [...lines.values(), ...added].find((l) =>
         String(l.itemId || l.id) === String(x.originalItemId) && !l.tierId &&
+        (Number(l.unitMultiplier) || 1) === 1 &&
         Math.abs(unitOf(l) - unit) < 0.005 &&
         Math.abs(taxRateOf(l) - rate) < 0.001
       );

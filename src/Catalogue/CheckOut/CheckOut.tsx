@@ -144,6 +144,11 @@ const CartPage: React.FC = () => {
         () => new Map((storeData?.items ?? []).map((i) => [String(i.id), Number(i.tax ?? 0) || 0])),
         [storeData]
     );
+        // Item points are also read from the live catalogue (item.salePoints), not from the cart copy
+    const livePointsById = useMemo(
+        () => new Map((storeData?.items ?? []).map((i) => [String(i.id), Math.max(0, Number(i.salePoints) || 0)])),
+        [storeData]
+    );
     const cartItems = useMemo(() => rawCartItems.map((c) => {
         const addOnSum = ((c as { addOns?: { price?: number }[] }).addOns ?? [])
             .reduce((s, a) => s + (Number(a.price) || 0), 0);
@@ -152,14 +157,16 @@ const CartPage: React.FC = () => {
         const baseSalesPrice = c.baseSalesPrice !== undefined
             ? roundToInterval(Number(c.baseSalesPrice), rounding)
             : undefined;
-        const liveTax = liveTaxById.get(String(c.id));
+                const liveTax = liveTaxById.get(String(c.id));
+        const livePoints = livePointsById.get(String(c.id));
         return {
             ...c,
             salesPrice,
             ...(baseSalesPrice !== undefined ? { baseSalesPrice } : {}),
             ...(liveTax !== undefined ? { tax: liveTax } : {}),
+            pointsPerUnit: livePoints ?? 0,
         };
-    }) as typeof rawCartItems, [rawCartItems, rounding, liveTaxById]);
+    }) as typeof rawCartItems, [rawCartItems, rounding, liveTaxById, livePointsById]);
 
     // ── Edit add-ons of a cart line ──
     const [editLineKey, setEditLineKey] = useState<string | null>(null);

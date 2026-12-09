@@ -11,6 +11,13 @@ import BackButton from '../Components/BackButton';
 /* SERVICES (data + behaviour unchanged)                                */
 /* ------------------------------------------------------------------ */
 
+const SUPPORT_PHONE = '9818815838';
+const SUPPORT_TEL_URL = `tel:${SUPPORT_PHONE}`;
+// wa.me needs country code, no "+" or spaces
+const SUPPORT_WHATSAPP_URL = `https://wa.me/91${SUPPORT_PHONE}?text=${encodeURIComponent(
+    'Hi SELLAR team, I need help with an add-on.'
+)}`;
+
 interface ServiceItem {
     id: string;
     title: string;
@@ -331,12 +338,31 @@ const CatalogueAdditionalServices: React.FC = () => {
                             </p>
                         </div>
                     </div>
-                    <a
-                        href="tel:9818815838"
-                        className="inline-flex h-9 items-center justify-center gap-2 rounded-sm border border-[#7a8aa3] bg-white px-4 text-sm font-medium text-[#0f172b] transition-colors hover:bg-[#fff8f2]"
-                    >
-                        Talk to us
-                    </a>
+                    <div className="flex w-full gap-2 sm:w-auto">
+                        {/* Call us */}
+                        <a
+                            href={SUPPORT_TEL_URL}
+                            className="inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-sm border border-[#7a8aa3] bg-white px-4 text-sm font-medium text-[#0f172b] transition-colors hover:bg-[#fff8f2] sm:flex-none"
+                        >
+                            <Icon className="h-4 w-4">
+                                <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z" />
+                            </Icon>
+                            Call us
+                        </a>
+
+                        {/* Chat with us */}
+                        <a
+                            href={SUPPORT_WHATSAPP_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-sm border border-[#c2410c] bg-[#c2410c] px-4 text-sm font-medium text-white transition-colors hover:bg-[#9a3412] sm:flex-none"
+                        >
+                            <Icon className="h-4 w-4">
+                                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                            </Icon>
+                            Chat with us
+                        </a>
+                    </div>
                 </div>
             </div>
 
@@ -357,10 +383,10 @@ const CatalogueAdditionalServices: React.FC = () => {
                             <p className="mb-1 text-xs text-[#5b6b86]">Call us at:</p>
 
                             <a
-                                href="tel:9818815838"
+                                href={SUPPORT_TEL_URL}
                                 className="text-2xl font-semibold text-[#c2410c] hover:text-[#9a3412]"
                             >
-                                9818815838
+                                {SUPPORT_PHONE}
                             </a>
                         </div>
 

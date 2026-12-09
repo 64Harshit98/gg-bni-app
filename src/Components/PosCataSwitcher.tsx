@@ -12,7 +12,7 @@ interface PosCataSwitcherProps {
   current: 'POS' | 'CATALOG';
   /** Desktop sidebar: full width button reading "<Company> · POS". Mobile header leaves this off ("POS" only). */
   showCompany?: boolean;
-  /** Keeps the menu open, e.g. while a tutorial step is pointing at it. */
+  /** Tutorial: keep the dropdown open so the user sees what the menu contains. */
   forceOpen?: boolean;
 }
 
@@ -62,7 +62,6 @@ const useCompanyName = (enabled: boolean) => {
 const PosCataSwitcher = ({ current, showCompany = false, forceOpen = false }: PosCataSwitcherProps) => {
   const { currentUser } = useAuth();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const isOpen = isMenuOpen || forceOpen;
   const wrapperRef = useRef<HTMLDivElement>(null);
   const companyName = useCompanyName(showCompany);
 
@@ -91,6 +90,7 @@ const PosCataSwitcher = ({ current, showCompany = false, forceOpen = false }: Po
   const hasCataloguePermission = currentUser?.permissions?.includes(Permissions.ViewCatalogue);
   const label = showCompany && companyName ? `${companyName} · ${current}` : current;
   const mode = MODE_STYLE[current];
+  const open = forceOpen || isMenuOpen; // tutorial forces it open, user can still toggle normally otherwise
 
   return (
     <div ref={wrapperRef} className={showCompany ? 'relative block w-full' : 'relative inline-block'}>
@@ -98,7 +98,7 @@ const PosCataSwitcher = ({ current, showCompany = false, forceOpen = false }: Po
         disabled={!hasCataloguePermission}
         onClick={() => setIsMenuOpen((o) => !o)}
         aria-haspopup="menu"
-        aria-expanded={isOpen}
+        aria-expanded={open}
         title={label}
         className={`flex h-[34px] items-center gap-1 whitespace-nowrap rounded-sm border pl-2.5 pr-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#155dfc] md:h-10 md:px-3 md:text-sm ${
           // desktop sidebar: full width, arrow pushed right. Mobile header: shrink to content so arrow sits right next to the label
@@ -109,10 +109,13 @@ const PosCataSwitcher = ({ current, showCompany = false, forceOpen = false }: Po
           <mode.Icon className="size-4 flex-shrink-0" />
           <span className="truncate">{label}</span>
         </span>
-        <IconChevronDown width={16} height={16} className={`flex-shrink-0 -mr-0.5 transition-transform ${isOpen ? 'rotate-180' : 'rotate-0'}`} />
+        <IconChevronDown width={16} height={16} className={`flex-shrink-0 -mr-0.5 transition-transform ${open ? 'rotate-180' : 'rotate-0'}`} />
       </button>
-     {isOpen && hasCataloguePermission && (
-       <div className={`${forceOpen ? 'relative' : 'absolute left-0 top-full z-50'} mt-2 w-56 overflow-hidden rounded-sm border border-[#dfe6fb] bg-white shadow-[0_10px_28px_rgba(21,48,140,0.14),0_2px_6px_rgba(21,48,140,0.08)]`}>
+      {open && hasCataloguePermission && (
+        <div
+          className={`${forceOpen && showCompany ? 'relative w-full' : 'absolute left-0 top-full z-50 w-56'
+            } mt-2 overflow-hidden rounded-sm border border-[#dfe6fb] bg-white shadow-[0_10px_28px_rgba(21,48,140,0.14),0_2px_6px_rgba(21,48,140,0.08)]`}
+        >
           <ul className="p-1">
             {SiteItems.map(({ to, label: itemLabel }) => {
               const itemMode = modeOf(itemLabel);

@@ -88,7 +88,7 @@ export const DESTINATIONS: Destination[] = [
   { label: 'Item Settings', hint: 'Item preferences', to: ROUTES.ITEMSETTING },
   { label: 'Bill Settings', hint: 'Invoice / bill format', to: ROUTES.BILLSETTING, keywords: 'invoice print' },
   { label: 'Barcode Settings', hint: 'Barcode label settings', to: ROUTES.BARCODE_SETTING },
-    { label: 'Company Setup', hint: 'Import sales, purchases and expenses', to: ROUTES.COMPANY_SETUP, keywords: 'import excel csv migrate data setup reset', ownerOnly: true },
+    //{ label: 'Company Setup', hint: 'Import sales, purchases and expenses', to: ROUTES.COMPANY_SETUP, keywords: 'import excel csv migrate data setup reset', ownerOnly: true },
 
   // --- Others ---
   { label: 'Plans', hint: 'Manage your subscription', to: ROUTES.SUBSCRIPTION_PAGE, keywords: 'subscription upgrade' },

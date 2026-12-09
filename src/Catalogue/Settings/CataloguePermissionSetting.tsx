@@ -91,7 +91,7 @@ const cataPermissionGroups = {
             Cata_Permissions.ViewExpenseReport,
             Cata_Permissions.ViewStockTransferReport,
             Cata_Permissions.ViewRestockReport,   // NEW
-            //Cata_Permissions.ViewUserReport,
+            Cata_Permissions.ViewUserReport,
             //Cata_Permissions.ViewTaxReport,
         ].filter(Boolean),
     },
@@ -216,6 +216,7 @@ const CATA_PERMISSION_LABELS: Partial<Record<Cata_Permissions, string>> = {
     [Cata_Permissions.ViewExpenseReport]: 'Expense report',
     [Cata_Permissions.ViewStockTransferReport]: 'Stock transfer report',
     [Cata_Permissions.ViewRestockReport]: 'Restock report',
+    [Cata_Permissions.ViewUserReport]: 'User report',
     // Accounts & finance
     [Cata_Permissions.ViewCatalogueAccounts]: 'Accounts',
     [Cata_Permissions.ViewPartyLedger]: 'Party ledger',
@@ -237,7 +238,6 @@ const CATA_PERMISSION_LABELS: Partial<Record<Cata_Permissions, string>> = {
 // Yeh permissions kabhi bhi UI me nahi dikhani (na kisi group me, na "Other Permissions" me)
 const HIDDEN_CATA_PERMISSIONS = new Set<Cata_Permissions>([
     Cata_Permissions.ViewTaxReport,
-    Cata_Permissions.ViewUserReport,
     Cata_Permissions.ManageUserSettings,
     Cata_Permissions.ManagePermissions,
     Cata_Permissions.ManageMasters,   // ab ViewReports se hi page khulta hai
@@ -269,6 +269,7 @@ const NESTED_PERMISSIONS: Cata_Permissions[] = [
     Cata_Permissions.ViewExpenseReport,
     Cata_Permissions.ViewStockTransferReport,
     Cata_Permissions.ViewRestockReport,
+    Cata_Permissions.ViewUserReport,
     Cata_Permissions.ViewPartyLedger,
     // Settings
     Cata_Permissions.ManageItemSettings,

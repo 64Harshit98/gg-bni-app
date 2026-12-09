@@ -1,8 +1,6 @@
 import type { CartItem, CatalogueSalesSettings } from './checkOut.types';
 import { addOnStockOf } from '../../constants/models';
 import type { OfferLine } from '../../Catalogue/Orders/hooks/offers';
-import type { OfferLine } from '../../Catalogue/Orders/hooks/offers';
-
 /** Identifies one checkout line (item + pack + add-ons). Same format as the storefront cart's line key. */
 export const lineKeyOf = (i: { id: string | number; lineKey?: string }) => i.lineKey ?? String(i.id);
 
@@ -141,7 +139,7 @@ export const computeCartTotals = (
         return acc + itemTotalAmount;
     }, 0);
 
-        const totalPay = Math.round(subtotal);
+    const totalPay = Math.round(subtotal);
 
     return { baseSubtotal, totalTaxAmount, subtotal, totalPay };
 };
@@ -151,7 +149,7 @@ export const cartLineTotals = (cartItems: CartItem[], scheme: string, taxType: s
     cartItems.map((item) => {
         const base = item.salesPrice * item.quantity;
         const total = scheme === 'regular' && taxType === 'exclusive' ? base + base * ((item.tax || 0) / 100) : base;
-                return { itemId: String(item.id), qty: item.quantity, total };
+        return { itemId: String(item.id), qty: item.quantity, total };
     });
 
 /**

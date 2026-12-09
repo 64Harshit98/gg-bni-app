@@ -17,8 +17,12 @@ import { IconClose } from '../../constants/Icons';
 import BackButton from '../../Components/BackButton';
 import { db } from '../../lib/Firebase';
 import { doc, getDoc } from 'firebase/firestore';
-import type { BarcodeSettings, BarcodeFormat, LabelSize } from '../Settings/BarcodeSetting';
-import { getDefaultBarcodeSettings, getLabelSize } from '../Settings/BarcodeSetting';
+import type { BarcodeSettings, BarcodeFormat, LabelSize } from '../../lib/labels/labelProfiles';
+import { getActiveProfile, getActiveProfileId, getDefaultBarcodeSettings, listProfiles, profileSizeLabel } from '../../lib/labels/labelProfiles';
+import { computeLabelLayout, type LabelFields } from '../../lib/labels/autoFitLayout';
+import { AutoLabelPreview } from '../../lib/labels/AutoLabelPreview';
+import { getBarcodeOptions } from '../../lib/labels/presetLabels';
+import { buildLabelPrintHtml, openLabelPrintWindow, writeLabelPrintWindow } from '../../lib/labels/printLabelDocument';
 import { useFormatNumber } from '../../lib/formatNumber';
 import useTutorial from '../../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../../Catalogue/hooks/useCompleteTutorial';
@@ -86,17 +90,17 @@ const IconChevron = () => (
 const IconBarcodeEmpty = () => (
   <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 5v14M8 5v14M11 5v10M14 5v14M17 5v10M20 5v14" /></svg>
 );
-// JsBarcode options. 35x35 is unchanged (margin 8).
-// 28x14 "both": no top/bottom margin so the bars use the full box height.
-// 28x14 "barcode only": margin 0 (spacing is added in CSS, so the quiet zone is exact).
-// NOTE: use `margin: 0`, not `marginTop: 0`. JsBarcode treats a 0 marginTop as "not set".
-const getBarcodeOptions = (compact: boolean, format: BarcodeFormat, height: number) => {
-  if (!compact) return { height, width: 2, margin: 8 };
-  if (format === 'both') {
-    return { height, width: 2, marginTop: 2, marginBottom: 2, marginLeft: 8, marginRight: 8 };
-  }
-  return { height, width: 2, margin: 0 };
+// Names for fields that don't fit on a custom size
+const DROPPED_NAME: Record<keyof LabelFields, string> = {
+  shopName: 'Store name',
+  productName: 'Item name',
+  mrp: 'MRP',
+  salePrice: 'Sale price',
+  barcodeNumber: 'Barcode no.',
+  address: 'Address',
+  phone: 'Phone',
 };
+
 // --- Preview Component ---
 // "both" layout: QR on LEFT, rotated barcode on RIGHT, equal visual height
 const LabelPreview: React.FC<{
@@ -302,6 +306,12 @@ const QRCodeGeneratorPage: React.FC = () => {
     getDefaultBarcodeSettings('')
   );
 
+  // Label size for this print run (session-only). Starts at the saved default.
+  const [profileId, setProfileId] = useState<string>('');
+  useEffect(() => { setProfileId(getActiveProfileId(barcodeSettings)); }, [barcodeSettings]);
+  const activeProfile = useMemo(() => getActiveProfile(barcodeSettings, profileId), [barcodeSettings, profileId]);
+  const profileOptions = useMemo(() => listProfiles(barcodeSettings), [barcodeSettings]);
+
   // "Show on label" toggles (session-only). Start from saved settings.
   const [labelToggles, setLabelToggles] = useState({
     shopName: true,
@@ -319,6 +329,25 @@ const QRCodeGeneratorPage: React.FC = () => {
       salePrice: false,
     });
   }, [barcodeSettings]);
+
+  // Address/phone have no chip here; they follow the saved settings
+  const labelFields: LabelFields = useMemo(() => ({
+    shopName: labelToggles.shopName,
+    productName: labelToggles.productName,
+    mrp: labelToggles.mrp,
+    salePrice: labelToggles.salePrice,
+    barcodeNumber: labelToggles.barcodeNumber,
+    address: barcodeSettings.showAddressOnLabel ?? true,
+    phone: barcodeSettings.showPhoneOnLabel ?? true,
+  }), [labelToggles, barcodeSettings]);
+
+  // Custom sizes: auto-fit layout for the preview (same one the print uses)
+  const customLayout = useMemo(
+    () => activeProfile.builtIn
+      ? null
+      : computeLabelLayout(activeProfile, barcodeSettings.labelFormat ?? 'both', labelFields, { barcodeValue: itemForPreview?.barcode }),
+    [activeProfile, barcodeSettings.labelFormat, labelFields, itemForPreview?.barcode],
+  );
 
   // Item whose edit drawer should be open (used by "Set MRP")
   const [itemToEdit, setItemToEdit] = useState<Item | null>(null);
@@ -498,296 +527,26 @@ const QRCodeGeneratorPage: React.FC = () => {
     if (isPrintButtonDisabled || !dbOperations) return;
     setIsPrinting(true);
 
-    const labelFormat: BarcodeFormat = barcodeSettings.labelFormat ?? 'both';
-    const showShopName = labelToggles.shopName;
-    const showBarcodeNum = labelToggles.barcodeNumber;
-    const showProductName = labelToggles.productName;
-    const showMrp = labelToggles.mrp;
-    const showSale = labelToggles.salePrice;
-    const showAddress = barcodeSettings.showAddressOnLabel ?? true;
-    const showPhone = barcodeSettings.showPhoneOnLabel ?? true;
-    const isCompact = barcodeSettings.labelSize === '14x28';
-    // 28 × 14 mm roll: ek row mein kitne labels. Roll ke hisaab se badlo.
-    const COMPACT_COLS = 3;
-    const COMPACT_GAP_MM = 2.5; // do labels ke beech ka gap
-    const compactPageWidthMm = COMPACT_COLS * 28 + (COMPACT_COLS - 1) * COMPACT_GAP_MM;
-
     try {
       const businessInfo = await dbOperations.getBusinessInfo();
-      const cName = (businessInfo.name || 'Your Company').replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      const businessAddress = (businessInfo.address || '').replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      const businessPhone = (businessInfo.phoneNumber || '').replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-      let allLabelsHtml = '';
-      const canvas = document.createElement('canvas');
-
-      for (const item of printQueue) {
-        if (!item.barcode) continue;
-
-        let qrDataUrl = '';
-        let barcodeDataUrl = '';
-
-        if (labelFormat === 'qr_only' || labelFormat === 'both') {
-          qrDataUrl = await QRCodeLib.toDataURL(item.barcode, { width: 300, margin: 2, errorCorrectionLevel: 'H' });
-        }
-
-        if (labelFormat === 'barcode_only' || labelFormat === 'both') {
-          try {
-            JsBarcode(canvas, item.barcode, { format: 'CODE128', displayValue: false, ...getBarcodeOptions(isCompact, labelFormat, 60) });
-            barcodeDataUrl = canvas.toDataURL('image/png');
-          } catch (e) {
-            console.warn(`Could not generate barcode for ${item.name}`, e);
-            continue;
-          }
-        }
-
-        // Build barcode/QR area HTML
-        // "both": QR LEFT, rotated barcode RIGHT, equal heights (14mm each)
-        let barcodeAreaHtml = '';
-        if (labelFormat === 'both' && barcodeDataUrl && qrDataUrl) {
-          barcodeAreaHtml = `
-            <div class="barcode-area side-by-side">
-              <img class="qr-image" src="${qrDataUrl}" alt="QR" />
-              <div class="barcode-rotated-wrapper">
-                <img class="barcode-image-rotated" src="${barcodeDataUrl}" alt="Barcode" />
-              </div>
-            </div>`;
-        } else {
-          barcodeAreaHtml = `
-            <div class="barcode-area">
-              ${barcodeDataUrl ? `<img class="barcode-image" src="${barcodeDataUrl}" alt="Barcode" />` : ''}
-              ${qrDataUrl ? `<img class="qr-image" src="${qrDataUrl}" alt="QR" />` : ''}
-            </div>`;
-        }
-
-        for (let i = 0; i < item.quantityToPrint; i++) {
-          // 28 × 14 mm: QR left, text + barcode right (no address/phone)
-          if (isCompact) {
-            // Barcode only: text on top, wide barcode below with side spacing
-            if (labelFormat === 'barcode_only') {
-              allLabelsHtml += `
-                <div class="label-container compact compact-single">
-                  <div class="compact-text">
-                    ${showShopName ? `<p class="company-name">${cName}</p>` : ''}
-                    ${showProductName ? `<p class="item-name">${item.name}</p>` : ''}
-                    ${showMrp ? `<p class="item-mrp">${item.mrp && item.mrp > 0 ? `MRP: ₹${item.mrp}` : `Price: ₹${item.salesPrice}`}</p>` : ''}
-                    ${showSale && item.mrp && item.mrp > 0 ? `<p class="item-sale">Sale: ₹${item.salesPrice}</p>` : ''}
-                  </div>
-                  ${barcodeDataUrl ? `<img class="barcode-image" src="${barcodeDataUrl}" alt="Barcode" />` : ''}
-                  ${showBarcodeNum ? `<p class="item-barcode">${item.barcode}</p>` : ''}
-                </div>
-              `;
-              continue;
-            }
-            allLabelsHtml += `
-              <div class="label-container compact">
-                ${qrDataUrl ? `<img class="qr-image" src="${qrDataUrl}" alt="QR" />` : ''}
-                <div class="compact-text">
-                  ${showShopName ? `<p class="company-name">${cName}</p>` : ''}
-                  ${showProductName ? `<p class="item-name">${item.name}</p>` : ''}
-                  ${showMrp ? `<p class="item-mrp">${item.mrp && item.mrp > 0 ? `MRP: ₹${item.mrp}` : `Price: ₹${item.salesPrice}`}</p>` : ''}
-                  ${showSale && item.mrp && item.mrp > 0 ? `<p class="item-sale">Sale: ₹${item.salesPrice}</p>` : ''}
-                  ${barcodeDataUrl ? `<img class="barcode-image" src="${barcodeDataUrl}" alt="Barcode" />` : ''}
-                  ${showBarcodeNum ? `<p class="item-barcode">${item.barcode}</p>` : ''}
-                </div>
-              </div>
-            `;
-            continue;
-          }
-          allLabelsHtml += `
-            <div class="label-container">
-              <div>
-                ${showShopName ? `<p class="company-name">${cName}</p>` : ''}
-                ${(showAddress || showPhone) ? `
-                  <div class="info-row">
-                    <p class="business-info info-left">${showAddress ? businessAddress : ''}</p>
-                    <p class="business-info info-right">${showPhone ? businessPhone : ''}</p>
-                  </div>` : ''}
-              </div>
-              ${barcodeAreaHtml}
-              <div>
-                ${showBarcodeNum ? `<p class="item-barcode">${item.barcode}</p>` : ''}
-                ${showProductName ? `<p class="item-name">${item.name}</p>` : ''}
-               ${showMrp ? `<p class="item-mrp">${item.mrp && item.mrp > 0 ? `MRP: ₹${item.mrp}` : `Price: ₹${item.salesPrice}`}</p>` : ''}
-               ${showSale && item.mrp && item.mrp > 0 ? `<p class="item-sale">Sale: ₹${item.salesPrice}</p>` : ''}
-              </div>
-            </div>
-          `;
-        }
-      }
-
-      const printWindow = window.open('', '', 'height=600,width=800');
-      if (!printWindow) throw new Error("Could not open print window. Please allow pop-ups.");
-
-      printWindow.document.write(`
-        <html>
-        <head>
-          <title>Print Labels</title>
-          <style>
-                                    @page { size: ${isCompact ? `${compactPageWidthMm}mm 14mm` : '110mm 35mm'}; margin: 0; }
-            body {
-              margin: 0;
-              padding-left: 2.5mm;
-              padding-right: 2.5mm;
-              box-sizing: border-box;
-              font-family: sans-serif;
-              display: flex;
-              flex-wrap: wrap;
-              justify-content: space-between;
-            }
-            .label-container {
-              width: 35mm;
-              height: 35mm;
-              box-sizing: border-box;
-              display: flex;
-              flex-direction: column;
-              align-items: center;
-              justify-content: space-between;
-              padding: 0.5mm;
-              page-break-inside: avoid;
-              text-align: center;
-              overflow: hidden;
-            }
-            .company-name { font-size: 7pt; font-weight: bold; margin: 0; text-align: center; }
-            .business-info { font-size: 5pt; margin: 0; }
-            .info-row {
-              display: flex;
-              justify-content: space-between;
-              align-items: center;
-              width: 34mm;
-              max-width: 34mm;
-              margin-top: 0.5mm;
-              gap: 1mm;
-              overflow: hidden;
-            }
-            .info-left { text-align: left; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: clip; }
-            .info-right { text-align: right; flex-shrink: 0; max-width: 12mm; white-space: nowrap; overflow: hidden; text-overflow: clip; }
-
-            /* Default (single-code) barcode area */
-            .barcode-area {
-              display: flex;
-              flex-direction: column;
-              justify-content: center;
-              align-items: center;
-              width: 100%;
-              margin-top: -5mm;
-              margin-bottom: -4mm;
-            }
-
-            /* "both" layout: QR LEFT, rotated barcode RIGHT, equal heights */
-            .barcode-area.side-by-side {
-              flex-direction: row;
-              align-items: center;
-              justify-content: center;
-              margin-top: -2mm;
-              margin-bottom: -1mm;
-            }
-
-            /* QR in side-by-side: 14×14mm */
-            .barcode-area.side-by-side .qr-image {
-              width: 16mm;
-              height: 16mm;
-            }
-
-            /*
-             * Rotated barcode:
-             * Natural SVG = 14mm wide × ~6mm tall.
-             * After rotate(90deg): visually ~6mm wide × 14mm tall.
-             * Container matches the visual footprint.
-             */
-            .barcode-rotated-wrapper {
-              width: 14mm;
-              height: 14mm;
-              overflow: hidden;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-              flex-shrink: 0;
-            }
-            .barcode-image-rotated {
-              width: 14mm;
-              height: 14mm;
-              transform: rotate(90deg);
-              object-fit: contain;
-            }
-
-            /* Single-code QR */
-            .qr-image { width: 20mm; height: 20mm; object-fit: contain; }
-            /* Single-code barcode (horizontal) */
-            .barcode-image { width: 30mm; height: 16mm; object-fit: contain; margin-bottom: -6mm; margin-top: -2mm; }
-
-            /* Keep QR/barcode edges crisp instead of letting the browser smooth/blur them
-               when scaling down for print — blurred edges are what makes scanners slow to lock on. */
-            .qr-image, .barcode-image, .barcode-image-rotated {
-              image-rendering: -webkit-optimize-contrast;
-              image-rendering: crisp-edges;
-              image-rendering: pixelated;
-            }
-
-            .item-barcode { font-size: 4pt; font-weight: bold; margin: 0; }
-            .item-name { font-size: 6pt; font-weight: bold; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 33mm; display: block; }
-                        .item-mrp { font-size: 7pt; font-weight: bold; margin: 0; }
-            .item-sale { font-size: 5pt; font-weight: bold; margin: 0; }
-
-                        ${isCompact ? `
-                       /* 28 × 14 mm landscape: COMPACT_COLS labels per row, QR left, text + barcode right */
-            body {
-              padding: 0;
-              display: flex;
-              flex-wrap: wrap;
-              justify-content: flex-start;
-              gap: 0 ${COMPACT_GAP_MM}mm;
-            }
-            .label-container.compact {
-              width: 28mm;
-              height: 14mm;
-              padding: 0.5mm;
-              flex-direction: row;
-              align-items: center;
-              justify-content: flex-start;
-              gap: 0.8mm;
-              flex-shrink: 0;
-              break-inside: avoid;
-            }
-            .compact .qr-image { width: 11mm; height: 11mm; flex-shrink: 0; }
-            .compact-text {
-              flex: 1;
-              min-width: 0;
-              display: flex;
-              flex-direction: column;
-              align-items: center;
-              justify-content: center;
-              overflow: hidden;
-            }
-            .compact .company-name { font-size: 4pt; white-space: nowrap; max-width: 100%; overflow: hidden; }
-            .compact .item-name { font-size: 4pt; max-width: 100%; }
-            .compact .item-mrp { font-size: 5pt; }
-            .compact .item-sale { font-size: 3.5pt; }
-                       .compact .barcode-image { width: 100%; height: 4.5mm; margin: 0.3mm 0; object-fit: fill; }
-            .compact .item-barcode { font-size: 3pt; }
-
-            /* Barcode only: text on top, 23 x 5 mm barcode below (~2.5mm free on both sides) */
-            .label-container.compact.compact-single {
-              flex-direction: column;
-              align-items: center;
-              justify-content: space-between;
-              gap: 0.3mm;
-            }
-            .compact-single .compact-text { flex: 1 1 auto; width: 100%; }
-            .compact-single p { line-height: 1.1; }
-            .compact-single .barcode-image { width: 23mm; height: 5mm; margin: 0; flex-shrink: 0; object-fit: fill; }
-            ` : ''}
-          </style>
-        </head>
-        <body>
-          ${allLabelsHtml}
-          <script>
-            window.onload = function() { setTimeout(function() { window.print(); }, 500); }
-          </script>
-        </body>
-        </html>
-      `);
-      printWindow.document.close();
+      const html = await buildLabelPrintHtml({
+        items: printQueue.map((item) => ({
+          name: item.name,
+          barcode: item.barcode || '',
+          mrp: item.mrp,
+          salesPrice: item.salesPrice,
+          quantity: item.quantityToPrint,
+        })),
+        profile: activeProfile,
+        format: barcodeSettings.labelFormat ?? 'both',
+        fields: labelFields,
+        business: {
+          name: businessInfo.name || 'Your Company',
+          address: businessInfo.address || '',
+          phone: businessInfo.phoneNumber || '',
+        },
+      });
+      writeLabelPrintWindow(openLabelPrintWindow(), html);
 
     } catch (err: any) {
       console.error("Printing failed:", err);
@@ -795,7 +554,7 @@ const QRCodeGeneratorPage: React.FC = () => {
     } finally {
       setIsPrinting(false);
     }
-  }, [printQueue, isPrintButtonDisabled, dbOperations, barcodeSettings, labelToggles]);
+  }, [printQueue, isPrintButtonDisabled, dbOperations, barcodeSettings, activeProfile, labelFields]);
 
   const formatLabel: Record<BarcodeFormat, string> = {
     qr_only: 'QR Code Only',
@@ -847,9 +606,19 @@ const QRCodeGeneratorPage: React.FC = () => {
                   <span className="inline-flex items-center h-7 px-3 rounded-sm bg-[#e6eeff] text-[#155dfc] text-xs font-semibold">
                     {formatLabel[barcodeSettings.labelFormat ?? 'both']}
                   </span>
-                  <span className="inline-flex items-center h-7 px-3 rounded-sm border border-[#dfe6fb] bg-[#f5f7ff] text-xs text-[#45556c]">
-                    {getLabelSize(barcodeSettings.labelSize).label}
-                  </span>
+                  <label className="sr-only" htmlFor="label-size-select">Label size</label>
+                  <select
+                    id="label-size-select"
+                    value={activeProfile.id}
+                    onChange={(e) => setProfileId(e.target.value)}
+                    className="h-7 max-w-[220px] truncate rounded-sm border border-[#dfe6fb] bg-[#f5f7ff] pl-2 pr-7 text-xs text-[#45556c] outline-none focus:outline focus:outline-2 focus:outline-offset-1 focus:outline-[#155dfc]"
+                  >
+                    {profileOptions.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.builtIn ? p.name : `${p.name} (${profileSizeLabel(p)})`}
+                      </option>
+                    ))}
+                  </select>
                   <button
                     onClick={() => navigate('/barcode-setting')}
                     className="ml-auto text-xs font-medium text-[#155dfc] hover:text-[#1447e6] hover:underline"
@@ -1014,8 +783,8 @@ const QRCodeGeneratorPage: React.FC = () => {
               <span className="block text-base font-semibold text-[#0f172b]">Label preview</span>
               <span className="block text-xs text-[#5b6b86] truncate">
                 {displayPreviewItem
-                  ? `${displayPreviewItem.name} · actual size ${getLabelSize(barcodeSettings.labelSize).label}`
-                  : `Actual size ${getLabelSize(barcodeSettings.labelSize).label}`}
+                  ? `${displayPreviewItem.name} · ${activeProfile.builtIn ? 'actual size ' : ''}${profileSizeLabel(activeProfile)}`
+                  : `${activeProfile.builtIn ? 'Actual size ' : ''}${profileSizeLabel(activeProfile)}`}
               </span>
             </span>
             <span className={`mt-1 text-[#5b6b86] transition-transform duration-200 ${isPreviewOpen ? "rotate-180" : "rotate-0"}`}>
@@ -1037,7 +806,34 @@ const QRCodeGeneratorPage: React.FC = () => {
                   className="relative grid place-items-center rounded-sm border border-[#dfe6fb] px-4 py-2"
                   style={CHECKER_BG}
                 >
-                  {displayPreviewItem ? (
+                  {displayPreviewItem && customLayout ? (
+                    <div className="flex flex-col items-center gap-2 py-1">
+                      <AutoLabelPreview
+                        layout={customLayout}
+                        data={{
+                          shopName: companyName,
+                          address: businessAddress,
+                          phone: businessPhone,
+                          itemName: displayPreviewItem.name,
+                          barcode: displayPreviewItem.barcode || '',
+                          mrp: displayPreviewItem.mrp,
+                          salesPrice: displayPreviewItem.salesPrice,
+                        }}
+                        format={barcodeSettings.labelFormat ?? 'both'}
+                        show={{ address: labelFields.address, phone: labelFields.phone }}
+                        maxWidthPx={290}
+                        maxHeightPx={220}
+                      />
+                      {(customLayout.dropped.length > 0 || customLayout.warnings.length > 0) && (
+                        <div className="w-full rounded-sm bg-white/90 px-2 py-1.5 text-[11px] leading-4 text-[#bb4d00]">
+                          {customLayout.dropped.length > 0 && (
+                            <p className="m-0">Doesn&apos;t fit on this size: {customLayout.dropped.map((f) => DROPPED_NAME[f]).join(', ')}.</p>
+                          )}
+                          {customLayout.warnings.map((w) => <p key={w} className="m-0">{w}</p>)}
+                        </div>
+                      )}
+                    </div>
+                  ) : displayPreviewItem ? (
                     <div>
                       <LabelPreview
                         item={displayPreviewItem}
@@ -1045,7 +841,7 @@ const QRCodeGeneratorPage: React.FC = () => {
                         businessAddress={businessAddress}
                         businessPhone={businessPhone}
                         labelFormat={barcodeSettings.labelFormat ?? 'both'}
-                        labelSize={barcodeSettings.labelSize ?? '35x35'}
+                        labelSize={activeProfile.presetSize ?? '35x35'}
                         showMrp={labelToggles.mrp}
                         showSalePrice={labelToggles.salePrice}
                         showProductName={labelToggles.productName}

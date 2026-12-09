@@ -291,6 +291,7 @@ export const useSalesCart = ({
             addOns: addOns.length > 0 ? addOns : undefined,
             addOnKey: addOns.length > 0 ? addOnKeyOf(addOns) : undefined,
             addOnAmount: addOnAmount > 0 ? addOnAmount : undefined,
+            pointsPerUnit: Math.max(0, Number(itemToAdd.salePoints) || 0),
         };
 
         // Quantity slabs: initial qty (MOQ) might already fall in a slab
@@ -729,6 +730,9 @@ export const useSalesCart = ({
                 mergedItem.customPrice = finalNetPrice;
                 mergedItem.discount = parseFloat(calculatedDiscount.toFixed(2)); // Make sure discount updates!
                 mergedItem.discount2 = existingDiscount2;
+                if (updatedItemData.salePoints !== undefined) {
+                    mergedItem.pointsPerUnit = Math.max(0, Number(updatedItemData.salePoints) || 0);
+                }
                 return mergedItem;
             }
             return cartItem;

@@ -80,6 +80,8 @@ export interface CatalogueInvoiceData {
     unit?: string;
     compressedImageBase64?: string;
     addOnLines?: { name: string; price?: number }[];
+    /** Item-specific points this line earns for the customer (0 / missing = none). */
+    itemPoints?: number;
   }[];
 
   specialInstruction?: string;
@@ -217,9 +219,10 @@ export const CatalogueBill = async (
           amount: finalRowTotal,
           // Pre-tax value + tax of the row, so A5 prints them instead of adding tax
           // on top of `amount` again (which is already tax-inclusive for exclusive rows)
-          taxableAmount: subtotal,
+                    taxableAmount: subtotal,
           taxAmount: gstAmount,
           taxType: rowTaxType,
+          itemPoints: Number(item.itemPoints) || 0,
         };
       }),
       // Bill discount + expenses, so an estimate's recomputed total matches the catalogue A4
@@ -348,6 +351,8 @@ export const CatalogueBill = async (
 
   const totalBillDiscount = Number(data.billDiscount) || 0;
   const hasBillDiscount = totalBillDiscount > 0;
+  // Item points column: only when at least one line earns points (never on an estimate)
+  const showPoints = !isEstimate && data.items.some(i => Number(i.itemPoints) > 0);
   const sumPostDiscountAmounts = data.items.reduce((sum, item) => sum + ((item.price || item.mrp || 0) * (item.qty || 0)), 0);
 
   const addOnTexts: string[] = [];
@@ -470,14 +475,19 @@ export const CatalogueBill = async (
         ? `${disc1Pct.toFixed(2)}%`
         : `${itemDisc.toFixed(2)}`);
 
+    // Item points of this line ('-' when it earns none); the column sits right after Unit
+    const pointsCells = showPoints
+      ? [Number(item.itemPoints) > 0 ? String(Math.round(Number(item.itemPoints))) : '-']
+      : [];
+
     if (!showTaxColumns) {
       return [
-        index + 1, "", itemNameCell, qty, unitText, mrp.toFixed(2), discDisplay, ...(hasBillDiscount ? [billDisc.toFixed(2)] : []), rowAmountAfterDiscount.toFixed(2)
+        index + 1, "", itemNameCell, qty, unitText, ...pointsCells, mrp.toFixed(2), discDisplay, ...(hasBillDiscount ? [billDisc.toFixed(2)] : []), rowAmountAfterDiscount.toFixed(2)
       ];
     }
 
     return [
-      index + 1, "", itemNameCell, qty, unitText, mrp.toFixed(2), discDisplay, ...(hasBillDiscount ? [billDisc.toFixed(2)] : []), taxableAmt.toFixed(2),
+      index + 1, "", itemNameCell, qty, unitText, ...pointsCells, mrp.toFixed(2), discDisplay, ...(hasBillDiscount ? [billDisc.toFixed(2)] : []), taxableAmt.toFixed(2),
       printTaxRate, printTaxAmt, rowAmountAfterDiscount.toFixed(2)
     ];
   });
@@ -707,8 +717,11 @@ export const CatalogueBill = async (
 
     const noTaxHeaders = ['S.N.', 'Image', 'Item', 'Qty', 'Unit', priceHeader, 'Discount', ...(hasBillDiscount ? ['Bill Disc.'] : []), 'Amount'];
 
-    const amountColIndexWithTax = hasBillDiscount ? 11 : 10;
-    const amountColIndexNoTax = hasBillDiscount ? 8 : 7;
+    // Points column goes right after "Unit" (index 4), so everything after it moves one to the right
+    const withPointsHeader = (h: string[]) => (showPoints ? [...h.slice(0, 5), 'Points', ...h.slice(5)] : h);
+    const pointsShift = showPoints ? 1 : 0;
+    const amountColIndexWithTax = (hasBillDiscount ? 11 : 10) + pointsShift;
+    const amountColIndexNoTax = (hasBillDiscount ? 8 : 7) + pointsShift;
 
     const activeColumnStyles = showTaxColumns
       ? { 0: { cellWidth: 8 }, 1: { cellWidth: 15 }, 2: { cellWidth: 'auto', minCellWidth: 45, halign: 'left' }, [amountColIndexWithTax]: { cellWidth: 18, halign: 'right' } }
@@ -716,13 +729,16 @@ export const CatalogueBill = async (
 
     autoTable(doc, {
       startY: cursorY,
-      head: [showTaxColumns ? fullTaxHeaders : noTaxHeaders],
+      head: [withPointsHeader(showTaxColumns ? fullTaxHeaders : noTaxHeaders)],
       body: tableBody,
       theme: 'grid',
       styles: { fontSize: 8, cellPadding: 2, textColor, lineColor, lineWidth: 0.1, halign: 'center', valign: 'middle', minCellHeight: 18, fillColor: false },
       headStyles: { fillColor: false, textColor, fontStyle: 'bold', lineWidth: 0.1, lineColor },
       // @ts-ignore
-      columnStyles: activeColumnStyles as any,
+      columnStyles: {
+        ...activeColumnStyles,
+        ...(showPoints ? { 5: { cellWidth: 13, fontSize: 7, cellPadding: 0.5 } } : {}),
+      } as any,
       margin: { left: margin, right: margin, top: cursorY + 2 },
       // NEW: autoTable jab bhi khud naya page banaye, header+party dobara draw karo
       didDrawPage: (hookData) => {
@@ -957,6 +973,17 @@ export const CatalogueBill = async (
       doc.text(totalDue.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + totalRowY, { align: 'right' });
     }
     finalY += wordsH;
+
+    // Total of the points column
+    const billPointsTotal = showPoints
+      ? data.items.reduce((s, i) => s + (Math.round(Number(i.itemPoints)) || 0), 0)
+      : 0;
+    if (billPointsTotal > 0) {
+      doc.rect(startX, finalY, contentWidth, 6);
+      doc.setFontSize(8); doc.setFont('helvetica', 'bold');
+      doc.text(`Total Points Earned : ${billPointsTotal}`, startX + 2, finalY + 4.2);
+      finalY += 6;
+    }
 
     const loyaltyLine = isEstimate ? '' : loyaltyBillLine(data.printLoyalty);
     if (loyaltyLine) {

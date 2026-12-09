@@ -17,6 +17,7 @@ import { computeOrderTotals, computeLineTax, isTaxEnabled as computeIsTaxEnabled
 import { EDITABLE_STATUSES, markManualPrice, useOrderCustomerPricing } from './useOrderCustomerPricing';
 import { useOptionalLoyaltySettings } from '../../../context/SettingsContext';
 import { syncOrderEarnedPoints } from '../orderLoyalty';
+import { linePoints } from '../../../lib/itemPoints';
 
 // ─── Live MOQ lookup for items currently in the order being edited ─────────
 // Moved verbatim from Orders.tsx (was module-level `useLiveMoqMapHook`).
@@ -124,7 +125,7 @@ export const useOrderEditor = ({
     const { items: catalogueItems } = useCatalogueData();
 
     // Customer-wise fixed discount: applied in the edit modal while the order is open, Undo restores
-        const customerPricing = useOrderCustomerPricing({
+    const customerPricing = useOrderCustomerPricing({
         enabled: !!salesSettings?.enableCustomerPricing,
         companyId,
         editingOrder,
@@ -136,7 +137,7 @@ export const useOrderEditor = ({
     const pricingPhone = (editingOrder?.billingDetails?.phone || editingOrder?.userLoginPhone || '').replace(/\D/g, '').slice(-10);
     const customerPricingEditor =
         companyId && currentUser?.uid && editingOrder && pricingPhone &&
-        salesSettings?.enableCustomerPricing && EDITABLE_STATUSES.includes(editingOrder.status)
+            salesSettings?.enableCustomerPricing && EDITABLE_STATUSES.includes(editingOrder.status)
             ? {
                 companyId,
                 uid: currentUser.uid as string,
@@ -180,6 +181,36 @@ export const useOrderEditor = ({
         }, 0);
         setEditDiscountPercent(itemsBase > 0 ? parseFloat(((savedDiscount / itemsBase) * 100).toFixed(2)) : 0);
         setShowBillDiscountFields(savedDiscount > 0);
+    };
+
+    // Item points for the lines being saved. Lines that already exist keep their points in
+    // proportion to the quantity left; lines added in the editor earn from the item master.
+    const stampItemPoints = (items: any[], originalItems: any[]) => {
+        let total = 0;
+        const stamped = items.map((line: any) => {
+            const qty = Number(line.quantity) || 0;
+            const orig = originalItems.find((l: any) => String(l.id) === String(line.id));
+            let per = Number(line.pointsPerUnit) || 0;
+            let pts = 0;
+            if (orig) {
+                const origQty = Number(orig.quantity) || 0;
+                const origPts = Number(orig.itemPoints) || 0;
+                per = Number(orig.pointsPerUnit) || per;
+                pts = origQty > 0 ? Math.floor((origPts * qty) / origQty + 1e-9) : 0;
+            } else {
+                pts = linePoints({
+                    pointsPerUnit: per,
+                    quantity: qty,
+                    tierId: line.tierId,
+                    tierQuantity: line.tierQuantity,
+                    tierLabel: line.tierLabel,
+                    unitMultiplier: Number(line.unitMultiplier) || 1,
+                });
+            }
+            total += pts;
+            return { ...line, pointsPerUnit: per, itemPoints: pts };
+        });
+        return { items: stamped, total };
     };
 
     const calculatedEditTotal = useMemo(() => {
@@ -530,6 +561,7 @@ export const useOrderEditor = ({
             tierId: tier?.id,                                        // 👈 NEW
             tierLabel: tier?.label,                                  // 👈 NEW
             tierQuantity: tier?.quantity || selectedItem.unitMultiplier || 1,   // 👈 NEW
+            pointsPerUnit: Math.max(0, Number((selectedItem as any).salePoints) || 0),
         };
 
         const updatedItems = [newItem, ...(editingOrder.items || [])];
@@ -827,8 +859,10 @@ export const useOrderEditor = ({
                     return safeItem;
                 });
 
+                const { items: pointedItems, total: itemPointsTotal } = stampItemPoints(safeItems, originalOrder?.items || []);
                 const payload: any = {
-                    items: safeItems,
+                    items: pointedItems,
+                    itemPointsTotal,
                     totalAmount: newTotal,
                     totalTax: newTotalTax,
                     manualDiscount: editDiscount,
@@ -1011,10 +1045,12 @@ export const useOrderEditor = ({
                 });
                 return safeItem;
             });
+            const { items: pointedItems, total: itemPointsTotal } = stampItemPoints(safeItems, liveOrder?.items || []);
             await updateDoc(
                 doc(db, 'companies', currentUser.companyId, 'Orders', editingOrder.id),
                 {
-                    items: safeItems,
+                    items: pointedItems,
+                    itemPointsTotal,
                     totalAmount: totalAmt,
                     totalTax: dynamicTax,
                     gstScheme: salesSettings?.gstScheme ?? null,
@@ -1170,7 +1206,7 @@ export const useOrderEditor = ({
         handleSaveChanges,
         handleCreditNote,
         handleRefund,
-                customerPriceOffer: customerPricing.offer,
+        customerPriceOffer: customerPricing.offer,
         customerPricingEditor,
     };
 };

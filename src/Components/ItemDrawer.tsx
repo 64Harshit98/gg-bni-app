@@ -334,6 +334,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
     const enableQuantitySlabs = !!itemSettings?.enableQuantitySlabs;
     const enableAddOns = !!(itemSettings as any)?.enableAddOns;
     const enableCustomFields = !!(itemSettings as any)?.enableCustomFields;
+    const enableItemPoints = !!(itemSettings as any)?.enableItemPoints;
     const { templates: addOnTemplates, loaded: addOnsLoaded } =
         useAddOnTemplates(enableAddOns ? currentUser?.companyId : undefined);
     const [formData, setFormData] = useState<Partial<Item>>({});
@@ -490,6 +491,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                         packetSize: (liveData as any).packetSize ?? undefined,
                         moq: (liveData as any).moq ?? 1,
                         restockQuantity: (liveData as any).restockQuantity ?? undefined,
+                        salePoints: liveData.salePoints ?? undefined,
                     });
 
                     setSaleDiscMode('percent');
@@ -625,7 +627,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
         const isCheckbox = type === 'checkbox';
         const checked = (e.target as HTMLInputElement).checked;
 
-        const isNumericField = ['stock', 'tax', 'packetSize', 'moq', 'restockQuantity'].includes(name);
+        const isNumericField = ['stock', 'tax', 'packetSize', 'moq', 'restockQuantity', 'salePoints'].includes(name);
 
         setFormData(prev => ({
             ...prev,
@@ -1095,6 +1097,8 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                 } : {}),
                 // Same rule as tiers/slabs: if the feature is off, existing custom fields are not touched
                 ...(enableCustomFields ? { customFields: cleanCustomFields(customFields) } : {}),
+                // Same rule as tiers/slabs: if the feature is off, existing points are not touched
+                ...(enableItemPoints ? { salePoints: Math.max(0, Math.floor(Number(formData.salePoints || 0))) } : {}),
             };
 
             await dbOperations.updateItem(item.id, dataToUpdate);
@@ -1947,6 +1951,23 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                     placeholder="e.g. 123456"
                                                 />
                                             </FieldWrap>
+
+                                            {enableItemPoints && (
+                                                <FieldWrap label="Points on sale" htmlFor="edit-salePoints" hint="Customer earns this per unit sold">
+                                                    <div className="relative">
+                                                        <input
+                                                            type="number" id="edit-salePoints" name="salePoints" min="0" step="1"
+                                                            value={formData.salePoints ?? ''}
+                                                            onChange={handleChange}
+                                                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                            className={`${INPUT_CLS} pr-10`}
+                                                            disabled={isSaving}
+                                                            placeholder="0"
+                                                        />
+                                                        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">pts</span>
+                                                    </div>
+                                                </FieldWrap>
+                                            )}
                                         </div>
                                     </SectionCard>
 

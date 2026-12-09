@@ -8,6 +8,7 @@ import { safeGet, safeRemove } from '../../../lib/safeStorage';
 import { getMaxOrderQty } from '../../storefront/productState';
 import { readLeadData } from '../../storefront/buyerStorage';
 import { reserveOrderNumberInTxn } from '../../../UseComponents/InvoiceCounter';
+import { linePoints } from '../../../lib/itemPoints';
 
 interface UsePlaceOrderParams {
     effectiveCompanyId: string | null;
@@ -45,7 +46,7 @@ export const usePlaceOrder = ({
 }: UsePlaceOrderParams) => {
     const [isPlacing, setIsPlacing] = useState(false);
     const [orderSuccess, setOrderSuccess] = useState(false);
-        const [placedOrderId, setPlacedOrderId] = useState<string | null>(null);
+    const [placedOrderId, setPlacedOrderId] = useState<string | null>(null);
     const [placeError, setPlaceError] = useState<{ kind: 'offer' | 'limit' | 'generic'; title: string; message: string } | null>(null);
 
     const placeOrder = async () => {
@@ -61,7 +62,7 @@ export const usePlaceOrder = ({
             return;
         }
 
-               setIsPlacing(true);
+        setIsPlacing(true);
         setPlaceError(null);
 
         try {
@@ -134,6 +135,8 @@ export const usePlaceOrder = ({
                     ? deriveTaxContext(settingsSnap.data() as any)
                     : { scheme, taxType, applyExclusiveTax };
                 const rateById = new Map(itemSnaps.filter((s) => s.exists()).map((s) => [s.id, Number(s.data()!.tax ?? 0) || 0]));
+                // Item points per unit from the fresh item read (not the buyer's cart copy)
+                const pointsById = new Map(itemSnaps.filter((s) => s.exists()).map((s) => [s.id, Math.max(0, Number(s.data()!.salePoints) || 0)]));
                 const taxedCart = cartItems.map((c) => {
                     const rate = rateById.get(String(c.id));
                     return rate === undefined ? c : { ...c, tax: rate };
@@ -156,13 +159,13 @@ export const usePlaceOrder = ({
                     const eligible = (id: string) => live.scope === 'cart' || (live.itemIds ?? []).includes(id);
                     const applied = applyOfferToCart(taxedCart, ev.discount, liveTax.scheme, liveTax.taxType, eligible);
                     discountedCart = applied.items;
-                                       appliedOffer = { id: live.id, title: offerTitle(live), discountType: live.discountType, discountValue: live.discountValue, amount: ev.discount };
+                    appliedOffer = { id: live.id, title: offerTitle(live), discountType: live.discountType, discountValue: live.discountValue, amount: ev.discount };
                     offersAfterUse = liveOffers.map((o) => (o.id === live.id ? { ...o, usedCount: (o.usedCount ?? 0) + 1 } : o));
                 }
                 const builtItems = buildOrderLineItems(discountedCart, liveTax.scheme, liveTax.taxType, liveTax.applyExclusiveTax);
                 // Orders / bill me naam ke saath amount dikhane ke liye add-on ka naam + price alag save karo.
                 // buildOrderLineItems cartItems ka hi map hai, isliye index se jodte hain (length match hone par hi).
-                const orderItems = builtItems.length === cartItems.length
+                const orderItemsBase = builtItems.length === cartItems.length
                     ? builtItems.map((oi: any, idx: number) => {
                         const addOns = ((cartItems[idx] as any).addOns ?? []) as { name: string; price?: number }[];
                         return addOns.length > 0
@@ -170,6 +173,21 @@ export const usePlaceOrder = ({
                             : oi;
                     })
                     : builtItems;
+                // Item points: fresh pointsPerUnit × quantity (pack lines also × pieces per pack, see linePoints)
+                const orderItems = orderItemsBase.map((oi: any, idx: number) => {
+                    const cartLine: any = builtItems.length === cartItems.length
+                        ? cartItems[idx]
+                        : cartItems.find((c) => String(c.id) === String(oi.id));
+                    const per = pointsById.get(String(cartLine?.id ?? oi.id)) ?? 0;
+                    const pts = linePoints({
+                        pointsPerUnit: per,
+                        quantity: Number(cartLine?.quantity ?? oi.quantity) || 0,
+                        tierLabel: cartLine?.tierLabel,
+                        unitMultiplier: Number(cartLine?.unitMultiplier) || 1,
+                    });
+                    return { ...oi, pointsPerUnit: per, itemPoints: pts };
+                });
+                const itemPointsTotal = orderItems.reduce((s: number, i: any) => s + (Number(i.itemPoints) || 0), 0);
                 const orderTotals = computeOrderLevelTotals(orderItems, [], 0);
 
                 // Upsert a standalone customer master record — same collection/path
@@ -216,6 +234,7 @@ export const usePlaceOrder = ({
                     baseAmount: Number(orderTotals.itemsBase.toFixed(2)),
                     manualDiscount: 0,
                     appliedOffer,
+                    itemPointsTotal,
                     expenses: [],
                     gstScheme: liveTax.scheme,
                     taxType: liveTax.taxType,
@@ -301,7 +320,7 @@ export const usePlaceOrder = ({
         } catch (e) {
             console.error("Critical Transaction Error:", e);
             const msg = e instanceof Error ? e.message : '';
-                        if (msg.startsWith('ORDER_LIMIT::')) {
+            if (msg.startsWith('ORDER_LIMIT::')) {
                 const [, name, limit] = msg.split('::');
                 setPlaceError({
                     kind: 'limit',
@@ -326,5 +345,5 @@ export const usePlaceOrder = ({
         }
     };
 
-        return { isPlacing, orderSuccess, placedOrderId, placeOrder, placeError, clearPlaceError: () => setPlaceError(null) };
+    return { isPlacing, orderSuccess, placedOrderId, placeOrder, placeError, clearPlaceError: () => setPlaceError(null) };
 };

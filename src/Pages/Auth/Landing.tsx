@@ -17,7 +17,7 @@ import {
   NAVY,
   PANEL_MUTED,
   PasswordInput,
-  SUPPORT_WHATSAPP,
+    supportWhatsappUrl,
   authBtn,
   authLink,
 } from './AuthUI';
@@ -257,7 +257,7 @@ const LoginPage: React.FC = () => {
             <p className="text-sm text-slate-600">
               <span className="max-lg:hidden">Need help? </span>
               <a
-                href={SUPPORT_WHATSAPP}
+               href={supportWhatsappUrl('logging in')}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Contact support"

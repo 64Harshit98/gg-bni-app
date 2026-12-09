@@ -418,7 +418,7 @@ const SearchableItemInput: React.FC<SearchableItemInputProps> = ({
                                                     ₹{fmt(item.mrp || item.salesPrice || 0, 2)}
                                                 </span>
                                                 <span className={`text-[10px] px-1.5 py-0.5 rounded-sm font-medium ${stockColor}`}>
-                                                    {fmt(stock, 0, 3)} in stock
+                                                    {fmt(stock, 0, 3)}{item.unit ? ` ${item.unit}` : ''} in stock
                                                 </span>
                                             </div>
                                         </div>

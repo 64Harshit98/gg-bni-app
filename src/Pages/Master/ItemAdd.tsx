@@ -1129,7 +1129,14 @@ const ItemAdd: React.FC<ItemAddProps> = ({
   const removeQuantitySlab = (id: string) => {
     setQuantitySlabs(prev => prev.filter(s => s.id !== id));
   };
-
+  // A pricing option the user added but never filled in at all
+  const isTierEmpty = (t: PriceTierForm) =>
+    !String(t.label ?? '').trim() &&
+    !String(t.quantity ?? '').trim() &&
+    !String(t.mrp ?? '').trim() &&
+    !String(t.salesPrice ?? '').trim() &&
+    !String(t.purchasePrice ?? '').trim() &&
+    !String(t.barcode ?? '').trim();
   const handleAddItem = async () => {
     if (!dbOperations || !currentUser || !itemSettings) {
       setModal({ message: 'App not ready.', type: State.ERROR }); return;
@@ -1158,7 +1165,10 @@ const ItemAdd: React.FC<ItemAddProps> = ({
       setModal({ message: 'Please enter either MRP or Sales Price.', type: State.ERROR }); return;
     }
     // Only validate/save tiers when the feature is enabled in settings
-    const activeTiers = itemSettings.enablePriceTiers ? priceTiers.map(fromPriceTierForm) : [];
+    // Completely empty options are ignored; half-filled ones are still validated below
+    const activeTiers = itemSettings.enablePriceTiers
+      ? priceTiers.filter(t => !isTierEmpty(t)).map(fromPriceTierForm)
+      : [];
 
     // Validate price tiers
     for (const tier of activeTiers) {
@@ -2808,12 +2818,16 @@ const ItemAdd: React.FC<ItemAddProps> = ({
                         <span className="rounded-full bg-[#e6eeff] px-2 text-[11px] font-semibold leading-5 text-[#155dfc]">{addOnGroupIds.length} selected</span>
                       )}
                     </b>
-                    <small className="block text-[11px] leading-4 text-[#5b6b86]">Pick groups created in Item groups, then choose which options this item shows</small>
+                    <small className="block text-[11px] leading-4 text-[#5b6b86]">
+                      <span className="sm:hidden">Choose add-on groups for this item</span>
+                      <span className="hidden sm:inline">Pick groups created in Item groups, then choose which options this item shows</span>
+                    </small>
                   </div>
                 </button>
                 <button type="button" onClick={() => navigate(routes.itemGroup)}
-                  className={`shrink-0 text-xs font-semibold hover:underline ${activeTheme.text}`}>
-                  Manage add-ons
+                  className={`shrink-0 text-[11px] sm:text-xs font-semibold hover:underline ${activeTheme.text}`}>
+                  Manage
+                  <span className="hidden sm:inline"> add-ons</span>
                 </button>
                 <button type="button" className="ai-iconbtn ai-chev" aria-expanded={openCards.addons}
                   aria-label={`${openCards.addons ? 'Collapse' : 'Expand'} Add-ons`} onClick={() => toggleCard('addons')}>

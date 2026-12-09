@@ -142,6 +142,8 @@ export const mapOrderData = (id: string, data: RawOrder): Order => {
         transportDetails: data.transportDetails || undefined,
         // What the order did to loyalty points (read by print / return / delete)
         loyalty: data.loyalty || null,
+        // Item-specific points this order gives the customer
+        itemPointsTotal: Number(data.itemPointsTotal) || 0,
         updatedAt,
         userName: data.userName || data.billingDetails?.name || 'Anonymous',
         userLoginPhone: data.userLoginPhone || data.billingDetails?.phone || '',
@@ -177,6 +179,8 @@ export const mapOrderData = (id: string, data: RawOrder): Order => {
                     finalPrice: Number(i.finalPrice ?? finalPrice * Number(i.quantity || 0)),
                     note: i.note || '',
                     addOnLines: Array.isArray(i.addOnLines) ? i.addOnLines : undefined,
+                    pointsPerUnit: Number(i.pointsPerUnit) || 0,
+                    itemPoints: Number(i.itemPoints) || 0,
                     customerPricingFor: i.customerPricingFor,
                     customerPricingName: i.customerPricingName,
                     customerDiscountPct: i.customerDiscountPct,

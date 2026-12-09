@@ -35,20 +35,22 @@ const mapSale = (snap: QueryDocumentSnapshot): SaleRecord => {
     partyNumber: data.partyNumber || '',
     invoiceNumber: data.invoiceNumber || 'N/A',
     totalAmount: data.totalAmount || 0,
-        paymentMethods: data.paymentMethods || {},
+    paymentMethods: data.paymentMethods || {},
     dueAmount: Number(data.dueAmount) || 0,
     salesmanId: data.salesmanId || '',
     salesmanName: data.salesmanName || '',
     createdAt:
       data.createdAt instanceof Timestamp ? data.createdAt.toMillis() : Date.now(),
-                items: toPlain(data.items || []),
+    items: toPlain(data.items || []),
     returnHistory: mapReturnHistory(data.returnHistory),
     isImported: data.isImported === true,
+    // Item-specific points of this bill (used by the Customer report)
+    itemPointsTotal: Number(data.itemPointsTotal) || 0,
   };
 };
 
 const salesCache = createRangeCache<SaleRecord>({
-  name: 'salesReportCacheV3', // V3: records now carry returnHistory
+  name: 'salesReportCacheV4', // V4: records now carry itemPointsTotal
   collectionName: 'sales',
   mapDoc: mapSale,
 });

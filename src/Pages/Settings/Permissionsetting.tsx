@@ -95,6 +95,7 @@ const PERMISSION_DESCRIPTIONS: Partial<Record<Permissions, string>> = {
     [Permissions.ViewPartyLedger]: 'Who owes whom, per party.',
     [Permissions.ViewTaxReport]: 'GST collected and paid.',
     [Permissions.ViewStockTransferReport]: 'Moves between godowns.',
+    [Permissions.ViewUserReport]: 'Sales and activity per staff.',
     [Permissions.CreatePurchase]: 'Record supplier bills; shows cost prices.',
     [Permissions.CreatePurchaseReturn]: 'Send goods back and raise a debit note.',
     [Permissions.ManageItems]: 'Includes prices, groups and opening stock.',
@@ -176,6 +177,7 @@ const PERMISSION_LABELS: Partial<Record<Permissions, string>> = {
     [Permissions.ViewPartyLedger]: 'Party ledger',
     [Permissions.ViewTaxReport]: 'Tax report',
     [Permissions.ViewStockTransferReport]: 'Stock transfer report',
+    [Permissions.ViewUserReport]: 'User report',
     // Settings
     [Permissions.ManageSalesSetting]: 'Sales settings',
     [Permissions.ManagePurchaseSetting]: 'Purchase settings',
@@ -208,6 +210,7 @@ const NESTED_PERMISSIONS: Permissions[] = [
     Permissions.ViewPartyLedger,
     Permissions.ViewTaxReport,
     Permissions.ViewStockTransferReport,
+    Permissions.ViewUserReport,
     Permissions.ManageSalesSetting,
     Permissions.ManagePurchaseSetting,
     Permissions.ManageItemSetting,
@@ -410,6 +413,7 @@ const permissionGroups = {
             Permissions.ViewPartyLedger,
             Permissions.ViewTaxReport,
             Permissions.ViewStockTransferReport,
+            Permissions.ViewUserReport,
         ],
     },
     settingsAccess: {

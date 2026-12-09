@@ -54,7 +54,6 @@ export interface UserReportSummary {
   refunds: number;
   returns: number;
   salesPerHr: number;
-  ordersPerHr: number;
 
   // Attendance
   clockIn: string;
@@ -127,8 +126,14 @@ export default function useUserReport() {
   const [customEndDate, setCustomEndDate] = useState(
     formatDateForInput(new Date()),
   );
-  const [appliedFilters, setAppliedFilters] =
-    useState<AppliedFilters | null>(null);
+    const [appliedFilters, setAppliedFilters] =
+    useState<AppliedFilters | null>(() => {
+      const s = new Date();
+      s.setHours(0, 0, 0, 0);
+      const e = new Date();
+      e.setHours(23, 59, 59, 999);
+      return { start: s.getTime(), end: e.getTime() };
+    });
 
   // ── 1. Fetch staff list once ──────────────────────────────────────────────
   useEffect(() => {
@@ -387,8 +392,6 @@ export default function useUserReport() {
     const hoursWorked = workingSeconds > 0 ? workingSeconds / 3600 : 8;
     const salesPerHr =
       hoursWorked > 0 ? Math.round(totalSales / hoursWorked) : 0;
-    const ordersPerHr =
-      hoursWorked > 0 ? Math.round(totalOrders / hoursWorked) : 0;
 
     // Efficiency score: simple heuristic (extend with your own logic)
     const efficiencyPct =
@@ -399,7 +402,7 @@ export default function useUserReport() {
             Math.min(totalSales / 5000, 1) * 20),
         )
         : 0;
-    const efficiencyScore = Math.min(100, Math.round(efficiencyPct * 0.95 + 5));
+    const efficiencyScore = Math.min(100, Math.round(efficiencyPct * 0.95));
 
     return {
       totalSales,
@@ -412,7 +415,6 @@ export default function useUserReport() {
       refunds,
       returns,
       salesPerHr,
-      ordersPerHr,
       clockIn,
       clockOut,
       workingHours,

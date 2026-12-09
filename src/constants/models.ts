@@ -49,7 +49,8 @@ export interface Item {
   variants?: string[];
   godownStock?: Record<string, number>;
   priceTiers?: PriceTier[];
-  quantitySlabs?: QuantitySlab[];
+    quantitySlabs?: QuantitySlab[];
+  salePoints?: number;            // fixed points the customer earns per unit sold (0 / missing = none)
   addOnGroups?: AddOnGroup[];     // legacy: groups saved inside the item (older items)
   addOnGroupIds?: string[];       // ids of groups from the add-on library (Item groups page)
   // Per-group overrides for this item. No entry = all options + the group's own limit.

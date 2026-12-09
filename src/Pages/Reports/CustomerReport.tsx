@@ -62,7 +62,7 @@ import { useLoyaltySettings } from '../../context/SettingsContext';
 import { normalizeLoyaltyPhone, pointsToRupees } from '../../lib/loyalty';
 
 type RowFilter = 'all' | 'dues' | 'noname';
-type SortKey = 'name' | 'bills' | 'sales' | 'lastVisit' | 'due' | 'creditNote' | 'loyalty';
+type SortKey = 'name' | 'bills' | 'sales' | 'lastVisit' | 'due' | 'creditNote' | 'loyalty' | 'points';
 type LoyaltyInfo = { balance: number; earned: number; redeemed: number };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -410,6 +410,9 @@ const CustomerReport: React.FC = () => {
     [rows],
   );
 
+  // Item-specific points column: only when someone earned points in this period
+  const showPoints = rows.some((r) => (r.itemPoints || 0) > 0);
+
   // Row filter + sort: drives the list and the downloads.
   const listRows = useMemo(() => {
     const list = rows.filter((r) =>
@@ -419,6 +422,7 @@ const CustomerReport: React.FC = () => {
     list.sort((a, b) => {
       if (sortConfig.key === 'name') return displayCustomerName(a).localeCompare(displayCustomerName(b)) * dir;
       if (sortConfig.key === 'loyalty') return (loyaltyOf(a).balance - loyaltyOf(b).balance) * dir;
+      if (sortConfig.key === 'points') return ((a.itemPoints || 0) - (b.itemPoints || 0)) * dir;
       return (a[sortConfig.key] - b[sortConfig.key]) * dir;
     });
     return list;
@@ -431,6 +435,7 @@ const CustomerReport: React.FC = () => {
       due: listRows.reduce((s, r) => s + r.due, 0),
       credit: listRows.reduce((s, r) => s + r.creditNote, 0),
       loyalty: listRows.reduce((s, r) => s + loyaltyOf(r).balance, 0),
+      points: listRows.reduce((s, r) => s + (r.itemPoints || 0), 0),
     }),
     [listRows, loyaltyOf],
   );
@@ -445,6 +450,7 @@ const CustomerReport: React.FC = () => {
     totalDue: r.due,
     creditNote: r.creditNote,
     loyaltyPoints: loyaltyOf(r).balance,
+    itemPoints: r.itemPoints || 0,
     remark: r.remark,
   }));
   const exportSummary = {
@@ -531,10 +537,12 @@ const CustomerReport: React.FC = () => {
         { header: 'Due (₹)', width: 26 },
         { header: 'Credit Note (₹)', width: 26 },
         ...(showLoyalty ? [{ header: 'Loyalty Pts', width: 14 }] : []),
+        ...(showPoints ? [{ header: 'Item Pts', width: 12 }] : []),
         { header: 'Remark', width: 44 },
       ];
       const colCount = COLS.length;
       const remarkCol = COLS.length - 1;
+      const pointsCol = showLoyalty ? 8 : 7; // Item Pts sits after Loyalty (or right after Credit Note)
 
       // Row layout:
       // 0  → Title  (merged)
@@ -579,6 +587,7 @@ const CustomerReport: React.FC = () => {
         aoa[r][5] = Math.round(Math.max(0, row.totalDue));
         aoa[r][6] = Math.round(row.creditNote || 0);
         if (showLoyalty) aoa[r][7] = row.loyaltyPoints;
+        if (showPoints) aoa[r][pointsCol] = row.itemPoints;
         aoa[r][remarkCol] = row.remark;
       });
 
@@ -591,6 +600,7 @@ const CustomerReport: React.FC = () => {
       aoa[footerRow][5] = Math.round(exportSummary.totalDue);
       aoa[footerRow][6] = Math.round(customerRows.reduce((sum, c) => sum + (c.creditNote || 0), 0));
       if (showLoyalty) aoa[footerRow][7] = listTotals.loyalty;
+      if (showPoints) aoa[footerRow][pointsCol] = listTotals.points;
 
       // ── BUILD WORKSHEET ─────────────────────────────────────────────
       const worksheet = XLSX.utils.aoa_to_sheet(aoa);
@@ -675,7 +685,7 @@ const CustomerReport: React.FC = () => {
         for (let ci = 0; ci < colCount; ci++) {
           const addr = XLSX.utils.encode_cell({ r, c: ci });
           const isCurrency = currencyCols.has(ci);
-          const isNumeric = ci === 3 || isCurrency || (showLoyalty && ci === 7); // Bills + Loyalty cols too
+          const isNumeric = ci === 3 || isCurrency || (showLoyalty && ci === 7) || (showPoints && ci === pointsCol); // Bills + Loyalty + Item Pts cols too
           style(addr, s(
             { sz: 9, color: { rgb: '1E293B' } },
             rowBg,
@@ -1097,12 +1107,15 @@ const CustomerReport: React.FC = () => {
           ...(showLoyalty
             ? [{ content: String(c.loyaltyPoints), styles: { halign: 'right' as const, textColor: c.loyaltyPoints > 0 ? INK : GRAY } }]
             : []),
+          ...(showPoints
+            ? [{ content: String(c.itemPoints), styles: { halign: 'right' as const, textColor: c.itemPoints > 0 ? INK : GRAY } }]
+            : []),
         ]);
         if (c.remark) {
           tableBody.push([
             {
               content: `Remark: ${c.remark}`,
-              colSpan: showLoyalty ? 7 : 6,
+              colSpan: 6 + (showLoyalty ? 1 : 0) + (showPoints ? 1 : 0),
               styles: {
                 fontSize: 9,
                 fontStyle: 'normal',
@@ -1116,12 +1129,17 @@ const CustomerReport: React.FC = () => {
       });
 
       // Customer | Phone | Bills | Sales | Due | Credit [| Loyalty]  (total = contentW = 182mm)
-      const COLW = showLoyalty ? [34, 28, 15, 31, 26, 26, 22] : [42, 28, 22, 34, 28, 28];
+      const extraCols = (showLoyalty ? 1 : 0) + (showPoints ? 1 : 0);
+      const COLW = extraCols === 2
+        ? [28, 26, 12, 28, 24, 24, 20, 20]
+        : extraCols === 1
+          ? [34, 28, 15, 31, 26, 26, 22]
+          : [42, 28, 22, 34, 28, 28];
 
       autoTable(doc, {
         startY: listY + 4,
         margin: { top: 26, bottom: 22, left: M, right: M },
-        head: [['Customer', 'Phone', 'Bills', 'Sales (Rs.)', 'Due (Rs.)', 'Credit (Rs.)', ...(showLoyalty ? ['Loyalty'] : [])]],
+        head: [['Customer', 'Phone', 'Bills', 'Sales (Rs.)', 'Due (Rs.)', 'Credit (Rs.)', ...(showLoyalty ? ['Loyalty'] : []), ...(showPoints ? ['Item pts'] : [])]],
         body: tableBody,
         foot: [
           [
@@ -1136,6 +1154,9 @@ const CustomerReport: React.FC = () => {
             { content: fmt2(totalCredit), styles: { halign: 'right', fontStyle: 'bold' } },
             ...(showLoyalty
               ? [{ content: String(listTotals.loyalty), styles: { halign: 'right' as const, fontStyle: 'bold' as const } }]
+              : []),
+            ...(showPoints
+              ? [{ content: String(listTotals.points), styles: { halign: 'right' as const, fontStyle: 'bold' as const } }]
               : []),
           ],
         ],
@@ -1167,7 +1188,8 @@ const CustomerReport: React.FC = () => {
           3: { cellWidth: COLW[3], halign: 'right' },
           4: { cellWidth: COLW[4], halign: 'right' },
           5: { cellWidth: COLW[5], halign: 'right' },
-          ...(showLoyalty ? { 6: { cellWidth: COLW[6], halign: 'right' as const } } : {}),
+          ...(extraCols >= 1 ? { 6: { cellWidth: COLW[6], halign: 'right' as const } } : {}),
+          ...(extraCols === 2 ? { 7: { cellWidth: COLW[7], halign: 'right' as const } } : {}),
         },
         didParseCell: (data) => {
           data.cell.styles.valign = 'middle';
@@ -1459,6 +1481,7 @@ const CustomerReport: React.FC = () => {
               { label: 'Share of sales', value: `${Math.round(shareOf(row.sales))}%` },
               { label: 'Due', value: row.due > 0 ? formatCurrency(row.due) : 'No due', tone: row.due > 0 ? 'text-amber-700' : 'text-green-700' },
               ...(row.creditNote > 0 ? [{ label: 'Credit note', value: formatCurrency(row.creditNote) }] : []),
+              ...(row.itemPoints > 0 ? [{ label: 'Item points earned', value: `${row.itemPoints} pts`, tone: 'text-blue-700' }] : []),
             ]}
           />
         </DetailSection>
@@ -1498,6 +1521,7 @@ const CustomerReport: React.FC = () => {
                     <div className="shrink-0 text-right">
                       <p className="font-semibold text-slate-900">{formatCurrency(b.amount)}</p>
                       {b.due > 0 && <p className="text-xs font-medium text-amber-700">due {formatCurrency(b.due)}</p>}
+                      {b.itemPoints > 0 && <p className="text-xs font-medium text-blue-700">{b.itemPoints} pts</p>}
                     </div>
                   </div>
 
@@ -2015,6 +2039,7 @@ const CustomerReport: React.FC = () => {
                 <option value="lastVisit">Recent visit</option>
                 <option value="bills">Most bills</option>
                 {showLoyalty && <option value="loyalty">Most points</option>}
+                {showPoints && <option value="points">Most item points</option>}
                 <option value="name">Name A–Z</option>
               </select>
               <ChevronDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
@@ -2035,13 +2060,14 @@ const CustomerReport: React.FC = () => {
                     {renderSortHeader('Total due', 'due', 'right')}
                     {renderSortHeader('Credit note', 'creditNote', 'right')}
                     {showLoyalty && renderSortHeader('Loyalty pts', 'loyalty', 'right')}
+                    {showPoints && renderSortHeader('Item pts', 'points', 'right')}
                     <th className="w-32" />
                   </tr>
                 </thead>
                 <tbody>
                   {listRows.length === 0 && (
                     <tr>
-                      <td colSpan={showLoyalty ? 9 : 8} className="px-4 py-10 text-center text-sm text-slate-500">
+                      <td colSpan={8 + (showLoyalty ? 1 : 0) + (showPoints ? 1 : 0)} className="px-4 py-10 text-center text-sm text-slate-500">
                         No customers in this period. They appear here once a bill has their name or phone.
                       </td>
                     </tr>
@@ -2116,6 +2142,15 @@ const CustomerReport: React.FC = () => {
                               )}
                             </td>
                           )}
+                          {showPoints && (
+                            <td className="whitespace-nowrap px-4 py-3 text-right">
+                              {row.itemPoints > 0 ? (
+                                <span className="font-semibold text-blue-700">{row.itemPoints}</span>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                          )}
                           <td className="px-3 py-3">
                             <div className="flex items-center justify-end gap-2">
                               {row.due > 0 && renderRemindButton(row, true)}
@@ -2140,6 +2175,7 @@ const CustomerReport: React.FC = () => {
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-right">{formatCurrency(listTotals.credit)}</td>
                       {showLoyalty && <td className="whitespace-nowrap px-4 py-3 text-right">{listTotals.loyalty}</td>}
+                      {showPoints && <td className="whitespace-nowrap px-4 py-3 text-right">{listTotals.points}</td>}
                       <td />
                     </tr>
                   </tfoot>
@@ -2179,6 +2215,9 @@ const CustomerReport: React.FC = () => {
                     <p className={`text-xs ${row.due > 0 ? 'font-medium text-amber-700' : 'text-slate-500'}`}>
                       {row.due > 0 ? `Due ${formatCurrency(row.due)}` : 'No due'}
                     </p>
+                    {showPoints && row.itemPoints > 0 && (
+                      <p className="mt-0.5 text-xs font-medium text-blue-700">{row.itemPoints} item pts</p>
+                    )}
                     {showLoyalty && loyaltyOf(row).found && (
                       <p className="mt-0.5 inline-flex items-center gap-1 text-xs text-slate-500">
                         <Star size={10} className="text-amber-600" />

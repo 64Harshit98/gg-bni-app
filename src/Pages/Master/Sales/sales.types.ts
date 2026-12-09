@@ -38,6 +38,8 @@ export interface SalesItem extends OriginalSalesItem {
     addOnKey?: string;               // sorted add-on ids joined; same item + same key = same line
     addOnAmount?: number;            // add-ons total per 1 unit. Not part of mrp / discount
     addOnStock?: { itemId: string; qty: number }[]; // linked inventory items this line takes (saved on the invoice, used when the bill is edited)
+    pointsPerUnit?: number;          // item's fixed points per unit, copied at add-to-cart time (snapshot)
+    itemPoints?: number;             // points this line earns (pointsPerUnit × qty), saved on the bill
     // Customer-wise fixed pricing — set ONLY when the user taps Apply (never automatic)
     customerDiscountPct?: number;      // the agreed % (or effective % for a fixed net price)
     customerDiscountSource?: 'item' | 'category' | 'default';
@@ -108,6 +110,8 @@ export interface SalesInvoice {
     loyalty?: (import('../../../lib/loyalty').SaleLoyalty & { balance?: number | null }) | null;
     /** How the customer's OTP-protected tier price was allowed on this bill (null when none). */
     tierVerification?: SaleTierVerification | null;
+    /** Total item-specific points this bill gives the customer (sum of line itemPoints). */
+    itemPointsTotal?: number;
     expenses?: { id?: string | number; name: string; amount: number }[];
     narration?: string;
     transportDetails?: any;

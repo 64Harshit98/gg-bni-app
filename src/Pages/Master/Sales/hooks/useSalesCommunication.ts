@@ -129,6 +129,7 @@ export const useSalesCommunication = ({
                 sno: index + 1,
                 name: item.name,
                 addOnLines: item.addOnLines,
+                itemPoints: Number(item.itemPoints) || 0,
                 quantity: item.quantity,
                 unit: fullItem?.unit || item.unit || "Pcs",
                 listPrice: item.mrp,

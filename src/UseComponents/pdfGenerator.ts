@@ -83,8 +83,10 @@ export interface InvoiceData {
     amount?: number;
     gstAmount?: number;
     imageBase64?: string;
-    addOns?: { name: string; price?: number }[];
+        addOns?: { name: string; price?: number }[];
     addOnLines?: { name: string; price?: number }[];
+    /** Item-specific points this line earns for the customer (0 / missing = none). */
+    itemPoints?: number;
   }[];
   terms: string;
   transportDetails?: {
@@ -171,8 +173,28 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
   const isComposition = safeScheme === 'COMPOSITION';
   const showGstinDetails = !isEstimate && !isTaxExempt;
   const showTaxColumns = !isEstimate && !isTaxExempt;
-  // NEW: POS-Photos toggle
+    // NEW: POS-Photos toggle
   const showImages = data.enableItemImages === true;
+  // Item points column: only when at least one line earns points (never on an estimate)
+  const showPoints = !isEstimate && data.items.some(i => Number(i.itemPoints) > 0);
+  // Points column sits right after "Unit"
+  const withPointsHeader = (headers: string[]): string[] => {
+    if (!showPoints) return headers;
+    const at = headers.indexOf('Unit') + 1;
+    return [...headers.slice(0, at), 'Points', ...headers.slice(at)];
+  };
+  // Column styles are keyed by index: everything from the Points slot onwards moves one to the right
+  const pointsAwareStyles = (styles: Record<string, any>): Record<string, any> => {
+    if (!showPoints) return styles;
+    const pointsIdx = showImages ? 6 : 5;
+    const shifted: Record<string, any> = {};
+    Object.entries(styles).forEach(([k, v]) => {
+      const idx = Number(k);
+      shifted[String(idx >= pointsIdx ? idx + 1 : idx)] = v;
+    });
+    shifted[String(pointsIdx)] = { cellWidth: 13, fontSize: 7, cellPadding: 0.5 };
+    return shifted;
+  };
   // NEW: Determine IGST based on Place of Supply vs Company State
   const safeCompanyState = (data.companyState || '').trim().toLowerCase();
   const safePos = (data.placeOfSupply || '').trim().toLowerCase();
@@ -342,12 +364,16 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
     nameImgs[itemIdx] = needsImageText(baseName) ? textToImage(baseName, NAME_IMG_W, 8, true) : null;
     const nameCell = nameImgs[itemIdx] ? '' : baseName;
 
+        // Item points of this line ('-' when it earns none)
+    const pointsCell = Number(item.itemPoints) > 0 ? String(Math.round(Number(item.itemPoints))) : '-';
+
     // Unified Columns
     if (!showTaxColumns) {
       const row: any[] = [
         item.sno, nameCell, item.hsn || (item as any).hsnSac || '', qty, item.unit || 'PCS',
         mrp.toFixed(2), itemDiscDisplay, billDisc.toFixed(2), finalAmount.toFixed(2)
       ];
+      if (showPoints) row.splice(5, 0, pointsCell);
       if (showImages) row.splice(1, 0, '');
       return row;
     }
@@ -357,6 +383,7 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
       mrp.toFixed(2), itemDiscDisplay, billDisc.toFixed(2), taxableAmt.toFixed(2),
       isComposition ? '-' : `${taxRate}%`, isComposition ? '-' : taxAmt.toFixed(2), finalAmount.toFixed(2)
     ];
+    if (showPoints) row.splice(5, 0, pointsCell);
     if (showImages) row.splice(1, 0, ''); // NEW
     return row;
   });
@@ -610,7 +637,7 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
 
     autoTable(doc, {
       startY: cursorY,
-      head: [showTaxColumns ? fullTaxHeaders : noTaxHeaders],
+            head: [withPointsHeader(showTaxColumns ? fullTaxHeaders : noTaxHeaders)],
       body: tableBody,
       theme: 'grid',
       styles: {
@@ -619,7 +646,7 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
       },
       headStyles: { fillColor: false, textColor, fontStyle: 'bold', lineWidth: 0.1, lineColor },
       // @ts-ignore
-      columnStyles: activeColumnStyles as any,
+            columnStyles: pointsAwareStyles(activeColumnStyles as any) as any,
       margin: { left: margin, right: margin, top: cursorY + 2 },
       // NEW: autoTable jab bhi khud naya page banaye, header+party dobara draw karo
       didDrawPage: (hookData: any) => {
@@ -812,6 +839,17 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
       doc.text(totalDue.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + totalRowY, { align: 'right' });
     }
     finalY += wordsH;
+
+        // Total of the points column (lines already reflect returns)
+    const billPointsTotal = showPoints
+      ? data.items.reduce((s, i) => s + (Math.round(Number(i.itemPoints)) || 0), 0)
+      : 0;
+    if (billPointsTotal > 0) {
+      doc.rect(startX, finalY, contentWidth, 6);
+      doc.setFontSize(8); doc.setFont('helvetica', 'bold');
+      doc.text(`Total Points Earned : ${billPointsTotal}`, startX + 2, finalY + 4.2);
+      finalY += 6;
+    }
 
     const loyaltyLine = loyaltyBillLine(data.loyalty);
     if (loyaltyLine && !isEstimate) {

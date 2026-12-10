@@ -26,9 +26,10 @@ import { GenericCartList } from '../../../Components/CartItem';
 import { GenericBillFooter } from '../../../Components/Footer';
 import { CartLinesCompact } from '../../../Components/CartLinesCompact';
 import { QuickItemSheet } from '../../../Components/QuickItemSheet';
-import { looksLikeBarcode, normalizeItemName, type QuickItemDetails } from '../../../lib/quickAddItems';
+import { looksLikeBarcode, normalizeItemName, type QuickItemDetails, type NewItemField } from '../../../lib/quickAddItems';
 import { IconScanCircle, IconPrint } from '../../../constants/Icons';
 import { PurchaseGodownAssignModal } from '../../../Components/PurchaseGodownAssign';
+import { ImageCropModal } from '../../../Components/ImageCropModal';
 import type { PurchaseItem, PurchaseDocumentData, Purchase } from './purchase.types';
 import { calculatePurchaseTotals } from './purchase.calculations';
 import { useSupplierPriceAlert } from './hooks/useSupplierPriceAlert';
@@ -271,6 +272,14 @@ const PurchasePage: React.FC = () => {
     const lineId = handleQuickAddItem(name);
     if (lineId) setFocusLineId(lineId);
   };
+  // Barcode ko hook nahi jaanta, isliye yahin line me set karte hain; baaki fields hook ko
+  const handleNewItemFieldChangeWithBarcode = (id: string, field: NewItemField, value: string) => {
+    if (field === 'barcode') {
+      setItems(prev => prev.map(l => (l.id === id ? { ...l, barcode: value } : l)));
+      return;
+    }
+    handleNewItemFieldChange(id, field, value);
+  };
   const openGridQuickAdd = () => {
     if (canGridQuickAdd) setQuickSheet({ mode: 'create', name: gridQuickAddName });
   };
@@ -283,12 +292,16 @@ const PurchasePage: React.FC = () => {
   };
   const quickSheetLine: PurchaseItem | null | undefined = quickSheet?.mode === 'edit' ? items.find(i => i.id === quickSheet.lineId) : null;
   const handleQuickSheetSubmit = (d: QuickItemDetails) => {
+    const code = (d.barcode || '').trim();
     if (quickSheet?.mode === 'edit') {
       applyNewItemDetails(quickSheet.lineId, d);
+      const lineId = quickSheet.lineId;
+      setItems(prev => prev.map(l => (l.id === lineId ? { ...l, barcode: code } : l)));
       setModal({ message: `"${d.name}" details saved. It will be added to inventory when you record this purchase.`, type: State.SUCCESS });
       setTimeout(() => setModal(null), 2500);
     } else {
-      handleQuickAddItem(d.name, d);
+      const lineId = handleQuickAddItem(d.name, d);
+      if (lineId && code) setItems(prev => prev.map(l => (l.id === lineId ? { ...l, barcode: code } : l)));
     }
     setQuickSheet(null);
   };
@@ -304,8 +317,9 @@ const PurchasePage: React.FC = () => {
           tax: Number(quickSheetLine.taxRate) || 0,
           extraPrice: Number(quickSheetLine.salesPrice) || 0,
           quantity: Number(quickSheetLine.quantity) || 1,
+          barcode: quickSheetLine.barcode || '',
         }
-        : { name: quickSheet?.mode === 'create' ? quickSheet.name : '', tax: 0, quantity: 1 }}
+        : { name: quickSheet?.mode === 'create' ? quickSheet.name : '', tax: 0, quantity: 1, barcode: '' }}
       priceLabel="Purchase rate"
       extraLabel="Sale price"
       isNameTaken={isCatalogueName}
@@ -372,6 +386,7 @@ const PurchasePage: React.FC = () => {
 
   const {
     fileInputRef, isScanning, scannedData, setScannedData, processFile, clearScannedData,
+    pendingImage, scanPendingImage, cancelPendingImage,
     scanResolutions,
     showScannerModal, setShowScannerModal,
     isScannerOpen, setIsScannerOpen,
@@ -715,7 +730,7 @@ const PurchasePage: React.FC = () => {
   }, [sortedGridItems, items, selectedOnTop, isTutorialActive]);
 
   // Card view: a new category should always start from the top of the grid
-    const gridScrollRef = useRef<HTMLDivElement>(null);
+  const gridScrollRef = useRef<HTMLDivElement>(null);
   const chipRowRef = useHorizontalWheelScroll<HTMLDivElement>();
   useEffect(() => {
     gridScrollRef.current?.scrollTo({ top: 0 });
@@ -1852,6 +1867,13 @@ const PurchasePage: React.FC = () => {
         className="hidden"
       />
 
+      {/* CROP PROMPT — shown after an image is picked, before the scan starts */}
+      <ImageCropModal
+        file={pendingImage}
+        onUse={scanPendingImage}
+        onCancel={cancelPendingImage}
+      />
+
       {/* SMART SCAN VERIFICATION MODAL */}
       {scannedData && (
         <div className={OVERLAY}>
@@ -2615,7 +2637,7 @@ const PurchasePage: React.FC = () => {
                   onCustomPriceBlur={handlePriceBlur}
                   onQuantityChange={(id, qty) => handleQuantityChange(id, qty)}
                   onQtyUnitChange={handleQtyUnitChange}
-                  onNewItemFieldChange={handleNewItemFieldChange}
+                  onNewItemFieldChange={handleNewItemFieldChangeWithBarcode}
                   newItemExtraPrice={{ key: 'salesPrice', label: 'Sale' }}
                   focusLineId={focusLineId}
                   onAttachNewItem={isTutorialActive ? undefined : handleAttachNewItem}
@@ -2649,9 +2671,11 @@ const PurchasePage: React.FC = () => {
           </TutorialStep>
 
           {/* Mobile checkout bar */}
-          <div className="md:hidden flex-shrink-0">
-            <GenericBillFooter {...footerProps} />
-          </div>
+          <TutorialStep step={4} {...tour} text="Check the total here, then record the purchase." onNext={finishTutorial} isLast position="top">
+            <div className="md:hidden flex-shrink-0">
+              <GenericBillFooter {...footerProps} />
+            </div>
+          </TutorialStep>
           {/* Tablet checkout bar */}
           {renderTabletCheckoutBar()}
 

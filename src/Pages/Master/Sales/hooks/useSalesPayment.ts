@@ -245,6 +245,7 @@ export const useSalesPayment = ({
             items,
             availableItems.map(a => a.name),
             (l) => Number(l.customPrice) || 0,
+            availableItems.map(a => a.barcode || a.id || ''),
         );
         if (newItemError) {
             setModal({ message: newItemError, type: State.ERROR });

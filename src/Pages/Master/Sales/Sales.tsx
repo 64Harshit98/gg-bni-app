@@ -26,7 +26,7 @@ import { formatTierDate, hasOwnDiscount, TIER_OTP_ENABLED } from '../../../lib/c
 import { GenericBillFooter } from '../../../Components/Footer';
 import { CartLinesCompact } from '../../../Components/CartLinesCompact';
 import { QuickItemSheet } from '../../../Components/QuickItemSheet';
-import { looksLikeBarcode, normalizeItemName, type QuickItemDetails } from '../../../lib/quickAddItems';
+import { looksLikeBarcode, normalizeItemName, type QuickItemDetails, type NewItemField } from '../../../lib/quickAddItems';
 import { IconScanCircle, IconPrint } from '../../../constants/Icons';
 import QRCode from 'react-qr-code';
 import { buildUpiUri } from '../../../UseComponents/upiQr';
@@ -434,6 +434,14 @@ const Sales: React.FC = () => {
         const lineId = handleQuickAddItem(name);
         if (lineId) setFocusLineId(lineId);
     };
+    // Barcode ko hook nahi jaanta, isliye yahin line me set karte hain; baaki fields hook ko
+    const handleNewItemFieldChangeWithBarcode = (id: string, field: NewItemField, value: string) => {
+        if (field === 'barcode') {
+            setItems((prev: any[]) => prev.map(l => (l.id === id ? { ...l, barcode: value } : l)));
+            return;
+        }
+        handleNewItemFieldChange(id, field, value);
+    };
     const openGridQuickAdd = () => {
         if (canGridQuickAdd) setQuickSheet({ mode: 'create', name: gridQuickAddName });
     };
@@ -446,8 +454,11 @@ const Sales: React.FC = () => {
     };
     const quickSheetLine: SalesItem | null | undefined = quickSheet?.mode === 'edit' ? items.find(i => i.id === quickSheet.lineId) : null;
     const handleQuickSheetSubmit = (d: QuickItemDetails) => {
-        if (quickSheet?.mode === 'edit') applyNewItemDetails(quickSheet.lineId, d);
-        else handleQuickAddItem(d.name, d, pendingBarcode);
+        if (quickSheet?.mode === 'edit') {
+            applyNewItemDetails(quickSheet.lineId, d);
+            const lineId = quickSheet.lineId;
+            setItems((prev: any[]) => prev.map(l => (l.id === lineId ? { ...l, barcode: (d.barcode || '').trim() } : l)));
+        } else handleQuickAddItem(d.name, d, (d.barcode || pendingBarcode || '').trim());
         setPendingBarcode('');
         setQuickSheet(null);
     };
@@ -463,11 +474,17 @@ const Sales: React.FC = () => {
                     tax: Number(quickSheetLine.tax) || 0,
                     extraPrice: Number(quickSheetLine.purchasePrice) || 0,
                     quantity: Number(quickSheetLine.quantity) || 1,
+                    barcode: quickSheetLine.barcode || '',
                 }
-                : { name: quickSheet?.mode === 'create' ? quickSheet.name : '', tax: Number(salesSettings?.defaultTaxRate ?? 0) || 0, quantity: 1 }}
+                : {
+                    name: quickSheet?.mode === 'create' ? quickSheet.name : '',
+                    tax: Number(salesSettings?.defaultTaxRate ?? 0) || 0,
+                    quantity: 1,
+                    barcode: quickSheet?.mode === 'create' ? pendingBarcode : '',
+                }}
             priceLabel="Selling price"
             extraLabel="Purchase price"
-            note={quickSheet?.mode === 'create' && pendingBarcode ? `Barcode: ${pendingBarcode}` : undefined}
+            // note={quickSheet?.mode === 'create' && pendingBarcode ? `Barcode: ${pendingBarcode}` : undefined}
             isNameTaken={isCatalogueName}
             onSubmit={handleQuickSheetSubmit}
             onClose={() => { setPendingBarcode(''); setQuickSheet(null); }}
@@ -3014,7 +3031,7 @@ ${colClass || ''}`}
                                     onPricePressStart={handlePricePressStart}
                                     onPricePressEnd={handlePricePressEnd}
                                     onPriceClick={handlePriceClick}
-                                    onNewItemFieldChange={handleNewItemFieldChange}
+                                    onNewItemFieldChange={handleNewItemFieldChangeWithBarcode}
                                     newItemExtraPrice={{ key: 'purchasePrice', label: 'Purchase' }}
                                     focusLineId={focusLineId}
                                 />

@@ -512,15 +512,16 @@ const PurchaseSettingsPage: React.FC = () => {
                                 >
                                     {showView && (
                                         <div className="px-4 py-4 md:px-[18px]">
+                                            <p className="mb-2.5 text-sm font-medium text-[#0f172b]">Purchase screen</p>
                                             <div className="grid grid-cols-2 gap-3">
                                                 {/* List View */}
                                                 <button
                                                     type="button"
                                                     aria-pressed={settings.purchaseViewType === 'list'}
                                                     onClick={() => handleChange('purchaseViewType', 'list')}
-                                                    className={`relative grid gap-2 rounded-sm p-3 text-left transition-colors ${FOCUS_RING} ${settings.purchaseViewType === 'list'
-                                                        ? 'border-2 border-[#155dfc] bg-[#e6eeff] p-[11px]'
-                                                        : 'border border-[#7a8aa3] bg-white hover:bg-[#f5f7ff]'
+                                                    className={`relative grid gap-2 cursor-pointer rounded-sm p-3 text-left transition-colors ${FOCUS_RING} ${settings.purchaseViewType === 'list'
+                                                        ? 'border-2 border-[#155dfc] bg-white p-[11px]'
+                                                        : 'border border-[#7a8aa3] bg-white'
                                                         }`}
                                                 >
                                                     {settings.purchaseViewType === 'list' && <ViewTick />}
@@ -532,7 +533,7 @@ const PurchaseSettingsPage: React.FC = () => {
                                                     </div>
                                                     <div>
                                                         <p className="text-sm font-semibold text-[#0f172b]">List view</p>
-                                                        <p className="text-xs leading-[18px] text-[#5b6b86]">POS &amp; barcode scanning</p>
+                                                        <p className="text-xs leading-[18px] text-[#5b6b86]">Desktop &amp; barcode scanners</p>
                                                     </div>
                                                 </button>
 
@@ -541,9 +542,9 @@ const PurchaseSettingsPage: React.FC = () => {
                                                     type="button"
                                                     aria-pressed={settings.purchaseViewType === 'card'}
                                                     onClick={() => handleChange('purchaseViewType', 'card')}
-                                                    className={`relative grid gap-2 rounded-sm p-3 text-left transition-colors ${FOCUS_RING} ${settings.purchaseViewType === 'card'
-                                                        ? 'border-2 border-[#155dfc] bg-[#e6eeff] p-[11px]'
-                                                        : 'border border-[#7a8aa3] bg-white hover:bg-[#f5f7ff]'
+                                                    className={`relative grid cursor-pointer gap-2 rounded-sm p-3 text-left transition-colors ${FOCUS_RING} ${settings.purchaseViewType === 'card'
+                                                        ? 'border-2 border-[#155dfc] bg-white p-[11px]'
+                                                        : 'border border-[#7a8aa3] bg-white'
                                                         }`}
                                                 >
                                                     {settings.purchaseViewType === 'card' && <ViewTick />}
@@ -554,7 +555,7 @@ const PurchaseSettingsPage: React.FC = () => {
                                                     </div>
                                                     <div>
                                                         <p className="text-sm font-semibold text-[#0f172b]">Card view</p>
-                                                        <p className="text-xs leading-[18px] text-[#5b6b86]">Touchscreens</p>
+                                                        <p className="text-xs leading-[18px] text-[#5b6b86]">Touchscreens &amp; tablets</p>
                                                     </div>
                                                 </button>
                                             </div>
@@ -628,7 +629,7 @@ const PurchaseSettingsPage: React.FC = () => {
                                                     Choose where a newly scanned item appears in the cart.
                                                 </p>
                                             </div>
-                                            <div className="flex gap-0.5 rounded-[11px] border border-[#dfe6fb] bg-[#f5f7ff] p-[3px]" role="group" aria-label="Cart item sorting">
+                                            <div className="flex gap-0.5 rounded-sm border border-[#dfe6fb] bg-[#f5f7ff] p-[3px]" role="group" aria-label="Cart item sorting">
                                                 <button
                                                     type="button"
                                                     aria-pressed={settings.cartInsertionOrder === 'top'}
@@ -664,7 +665,7 @@ const PurchaseSettingsPage: React.FC = () => {
                                                     Card view: when an item is added to the bill, should its card stay where it is or move to the top?
                                                 </p>
                                             </div>
-                                            <div className="flex gap-0.5 rounded-[11px] border border-[#dfe6fb] bg-[#f5f7ff] p-[3px]" role="group" aria-label="Selected cards position">
+                                            <div className="flex gap-0.5 rounded-sm border border-[#dfe6fb] bg-[#f5f7ff] p-[3px]" role="group" aria-label="Selected cards position">
                                                 <button
                                                     type="button"
                                                     aria-pressed={!settings.cardSelectedOnTop}

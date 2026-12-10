@@ -1,283 +1,62 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { doc, getDoc } from 'firebase/firestore';
 import { useAuth } from '../../context/auth-context';
 import { PLANS } from '../../enums';
 import BackButton from '../../Components/BackButton';
 import { LegalModal } from '../../Components/LegalModal';
 import { db } from '../../lib/Firebase';
-import { doc, getDoc } from 'firebase/firestore';
-import { useNavigate } from 'react-router-dom';
 import { logoutUser } from '../../lib/AuthOperations';
 import { ROUTES } from '../../constants/routes.constants';
 import { validateCoupon, createIciciOrder } from '../../lib/PaymentOperations';
+import {
+    PAID_PLANS, PLAN_TAX_RATE, getPlanInfo, perDay, planOrderId,
+    type PaidPack, type PlanInfo, type PlanTerm,
+} from '../../constants/planCatalog';
+import { FREE_LIMITS, isLitePlan } from '../../constants/freePlan';
+import { UPGRADE_FEATURES, isUpgradeFeature } from '../../constants/upgradeFeatures';
+import { usePlanUsage } from '../../lib/planUsage';
 
-// --- HELPER: Feature Descriptions ---
-const FEATURE_DESCRIPTIONS: Record<string, string> = {
-    'Calculator Billing': 'A quick-entry billing mode that works like a calculator for fast checkouts.',
-    'Vendor POS Dashboard Access': 'A central hub to manage sales, inventory, and staff from any device.',
-    'Total Sale Board': 'Real-time overview of your total revenue and transaction counts.',
-    'Automated Sales Reports': 'Detailed insights into what is selling, when, and to whom, generated automatically.',
-    'Custom Voucher Numbering': 'Define your own series for invoices (e.g., SAL/2024/001).',
-    'Bar Code + QR Code Scanner': 'Quickly add items to bills using your device camera or a physical scanner.',
-    'Autofill Bill Amount & Balances': 'Automatically calculates change and tracks pending customer balances.',
-    'Bulk Import Items': 'Upload your entire inventory at once using an Excel/CSV file.',
-    'Parent Categorisation of Items': 'Organize products into main categories and sub-categories for better tracking.',
-    'Automated Invoice Generation': 'Create professional GST or non-GST bills instantly after a sale.',
-    'GST composition': 'Handles specific tax rules for businesses under the GST Composition Scheme.',
-    'Daily Performance Board': 'Compare today\'s sales against previous days to track growth.',
-    'Payment Methods Board': 'Track revenue split by Cash, Card, UPI, and other custom modes.',
-    'Top Items Sold Board': 'Identify your best-selling products to manage stock efficiently.',
-    'Top Salesman Board': 'Monitor sales performance of individual staff members.',
-    'Restock Items Board': 'Alerts you when items fall below their minimum stock levels.',
-    'Hide Data Functionality': 'Hide sensitive financial data from staff views.',
-    'Amount vs Quantity in Boards': 'Toggle between volume-based and value-based data visualizations.',
-    'Sales return voucher': 'Process customer returns and automatically update inventory.',
-    'Voucher/Invoice modification': 'Ability to edit and correct invoices after they have been saved.',
-    'Purchase voucher': 'Record stock entry and update purchase prices.',
-    'Shortcut Barcode Printing': 'Quickly generate and print labels for new stock.',
-    'Purchase return voucher': 'Record and track returns made to your suppliers.',
-    'Payment reminder feature': 'Track credit sales and notify customers of pending dues.',
-    'Transaction filter & search': 'Find any past invoice instantly by number, date, or customer.',
-    'Multi-store functionality': 'Manage multiple branch locations and stock transfers from one account.',
-    'Automated business card making': 'Generate digital visiting cards for your business.',
-    'Automated purchase reports': 'Comprehensive logs of all stock buying history.',
-    'Automated Item reports': 'Performance and history logs for every item in your store.',
-    'Automated PnL reports': 'Instant Profit and Loss statements based on your operations.',
-    'Downloadable reports': 'Export any data to Excel or PDF for offline use.',
-    'List vs Card view': 'Choose between a fast list layout or a visual card layout with product images.',
-    'Salesman wise billing': 'Tag specific salesmen to invoices for commission tracking.',
-    'Automated rounding off (upto ₹100)': 'Smartly rounds off bill totals to avoid change issues.',
-    'Item-wise discount setting': 'Set specific discount rules for individual products.',
-    'Negative inventory billing': 'Continue selling items even if they are out of stock in the system.',
-    'Customer database management': 'Store customer names, numbers, and purchase history.',
-    'Custom barcode generation': 'Create unique barcodes for items that don\'t have them.',
-    'Supplier database management': 'Maintain records of your vendors and purchase history.',
-    'Custom users management': 'Add staff members with unique logins.',
-    'Custom user app permissions': 'Control exactly what each staff member can see or edit.',
-    'Discount/Sale amount secret editor': 'A secure tool to adjust past totals for bookkeeping.',
-    'Credit Note functionality': 'Issue credit to customers instead of cash refunds.',
-    'Exchange items functionality': 'Streamlined process for item-for-item swapping.',
-    'Multi-tax Purchase vouchering': 'Handle multiple tax brackets in a single purchase entry.',
-    'Individual barcode printing': 'Print specific barcodes for individual items as needed.',
-    'Credit sales setting': 'Enable or disable the ability to sell items on credit.',
-    'Multiple owners in same company': 'Grant full administrative access to business partners.',
-    'Completed Sales Board': 'Overview of completed orders and total revenue for the day.',
-    'Order Journey Tracking': 'Track every order through Confirmed, Packed, and Completed stages.',
-    'Top 5 Items Sold Board': 'See your best-selling catalogue products in the selected period.',
-    'Restock Alerts': 'Get notified when catalogue items need restocking.',
-    'Sales Report': 'Detailed log of all completed sales transactions.',
-    'Customer Report': 'Insights into your customer base and their order history.',
-    'Profit & Loss Report': 'Instant P&L summary based on catalogue orders.',
-    'Item Report': 'Performance and sales history for every catalogue item.',
-    'Online Catalogue': 'A digital storefront where customers can browse your products online.',
-    'Share on WhatsApp': 'Share your catalogue link directly with customers via WhatsApp.',
-    'Receive Orders': 'Accept and manage incoming customer orders from your catalogue.',
-    'Online Payments': 'Collect payments digitally through your catalogue store.',
-    'Custom Domain': 'Use your own branded domain name for your online catalogue.',
-    'Order Analytics': 'Detailed breakdown of order trends, volumes, and performance.'
+// Upgrade / renew screen. Plans come from src/constants/plans.json (the same
+// prices createIciciOrder charges). Free shops pay in the app only.
 
+const PLAN_POINTS: Record<PaidPack, string[]> = {
+    pos_pro: [
+        'Unlimited bills and items',
+        'Staff logins, roles and attendance',
+        'Purchases, stock and expenses',
+        'All reports: P&L, sales, items, customers, party ledger, tax',
+        'Barcode and label printing',
+        'Your logo, colours and terms on bills',
+        'WhatsApp support group and free setup by our team',
+    ],
+    enterprise: [
+        'Everything in POS',
+        'Online store with unlimited products and orders',
+        'Store design and a store link with your name',
+        'Upcoming orders and customer requests',
+        'Catalogue PDF and catalogue reports',
+    ],
+    catalogue_pro: [
+        'Online store with unlimited products',
+        'Unlimited orders, plus the Upcoming orders list',
+        'Store design and a store link with your name',
+        'Customer requests: bulk pricing, pre-order, out of stock',
+        'Catalogue PDF and catalogue reports',
+    ],
+    pos_basic: [
+        'Calculator billing, no item list needed',
+        'Unlimited bills',
+        "Today's sales and the cash / card / UPI split",
+    ],
 };
 
-const BASIC_FEATURES = [
-    'Calculator Billing',
-    'Vendor POS Dashboard Access',
-    'Total Sale Board',
-    'Automated Sales Reports',
-    'Custom Voucher Numbering',
-    'Autofill Bill Amount & Balances',
-    'Daily Performance Board',
-    'Payment Methods Board',
-    'Hide Data Functionality',
-    'Amount vs Quantity in Boards',
-    'Transaction filter & search',
-    'Automated business card making',
-];
-
-const PRO_FEATURES = [
-    ...BASIC_FEATURES.filter(f => f !== 'Calculator Billing'),
-    'Daily Performance Board',
-    'Payment Methods Board',
-    'Top Items Sold Board',
-    'Top Salesman Board',
-    'Restock Items Board',
-    'Hide Data Functionality',
-    'Amount vs Quantity in Boards',
-    'Sales return voucher',
-    'Voucher/Invoice modification',
-    'Purchase voucher',
-    'Shortcut Barcode Printing',
-    'Purchase return voucher',
-    'Payment reminder feature',
-    'Transaction filter & search',
-    'Multi-store functionality',
-    'Automated business card making',
-    'Automated purchase reports',
-    'Automated Item reports',
-    'Automated PnL reports',
-    'Downloadable reports',
-    'List vs Card view',
-    'Salesman wise billing',
-    'Automated rounding off (upto ₹100)',
-    'Item-wise discount setting',
-    'Negative inventory billing',
-    'Customer database management',
-    'Custom barcode generation',
-    'Supplier database management',
-    'Custom users management',
-    'Custom user app permissions',
-    'Discount/Sale amount secret editor',
-    'Credit Note functionality',
-    'Exchange items functionality',
-    'Multi-tax Purchase vouchering',
-    'Individual barcode printing',
-    'Credit sales setting',
-    'Multiple owners in same company'
-];
-
-const POS_TIERS = [
-    {
-        id: PLANS.POS_BASIC,
-        name: 'POS Basic (Cal-C)',
-        price: { monthly: '₹99', yearly: '₹999' },
-        originalPrice: { monthly: '₹199', yearly: '₹1,999' },
-        description: 'Essential tools for small businesses.',
-        features: BASIC_FEATURES,
-        recommended: false,
-    },
-    {
-        id: PLANS.POS_PRO || 'pro',
-        name: 'POS Pro (POSi)',
-        price: { monthly: '₹299', yearly: '₹2,999' },
-        originalPrice: { monthly: '₹499', yearly: '₹3,999' },
-        description: 'Complete solution for growing businesses.',
-        features: PRO_FEATURES,
-        recommended: true,
-    }
-];
-
-const CATALOGUE_TIERS = [
-    {
-        id: PLANS.CATALOGUE_PRO,
-        name: 'Premium',
-        price: { monthly: '₹499', yearly: '₹4,999' },
-        originalPrice: { monthly: '₹799', yearly: '₹7,999' },
-        description: 'Store + Payments.',
-        features: [
-            'Online Catalogue',
-            'Share on WhatsApp',
-            'Receive Orders',
-            'Online Payments',
-            'Custom Domain',
-            'Order Analytics',
-            'Completed Sales Board',
-            'Order Journey Tracking',
-            'Daily Performance Board',
-            'Top 5 Items Sold Board',
-            'Restock Alerts',
-            'Sales Report',
-            'Customer Report',
-            'Profit & Loss Report',
-            'Item Report',
-        ],
-        recommended: true,
-    }
-];
-const BOTH_TIERS = [
-    {
-        id: 'enterprise',
-        name: 'Enterprise',
-        price: { monthly: '₹799', yearly: '₹7,999' },
-        originalPrice: { monthly: '₹1,299', yearly: '₹12,999' },
-        description: 'Store + Payments + Catalogue.',
-        features: [
-            ...new Set([...PRO_FEATURES, ...CATALOGUE_TIERS[0].features])  // ← merge both, no duplicates
-        ],
-        recommended: true,
-    }
-];
-
-// ---------------------------------------------------------------------------
-// UI-only: SELLAR design system, Tailwind classes (no custom CSS).
-// POS / Both use the blue theme; the Catalogue tab switches to the SELLAR
-// Catalogue orange tokens (primary #c2410c, soft #ffedd5, canvas #fff5ec).
-// NOTE: class names are written out in full (not built dynamically) so
-// Tailwind's JIT can pick them up.
-// ---------------------------------------------------------------------------
-const THEME_POS = {
-    canvas: 'bg-[#eef2ff]',
-    border: 'border-[#dfe6fb]',
-    borderB: 'border-b-[#dfe6fb]',
-    sunken: 'bg-[#f5f7ff]',
-    sunkenHover: 'hover:bg-[#f5f7ff]',
-    soft: 'bg-[#e6eeff]',
-    softHover: 'hover:bg-[#e6eeff]',
-    primaryText: 'text-[#155dfc]',
-    primaryBg: 'bg-[#155dfc]',
-    primaryHover: 'hover:bg-[#1447e6]',
-    primaryBorder: 'border-[#155dfc]',
-    outline: 'focus-visible:outline-[#155dfc]',
-    accent: 'accent-[#155dfc]',
-    chipBg: 'bg-[#fff3dd]',
-    chipText: 'text-[#bb4d00]',
+const LEGACY_PLAN_NAMES: Record<string, string> = {
+    [PLANS.CALC_CATALOG]: 'Calci + Catalogue',
+    [PLANS.ENTERPRISE_LITE]: 'Free',
 };
-const THEME_CAT = {
-    canvas: 'bg-[#fff5ec]',
-    border: 'border-[#f3dfcf]',
-    borderB: 'border-b-[#f3dfcf]',
-    sunken: 'bg-[#fff9f4]',
-    sunkenHover: 'hover:bg-[#fff9f4]',
-    soft: 'bg-[#ffedd5]',
-    softHover: 'hover:bg-[#ffedd5]',
-    primaryText: 'text-[#c2410c]',
-    primaryBg: 'bg-[#c2410c]',
-    primaryHover: 'hover:bg-[#9a3412]',
-    primaryBorder: 'border-[#c2410c]',
-    outline: 'focus-visible:outline-[#c2410c]',
-    accent: 'accent-[#c2410c]',
-    chipBg: 'bg-[#fef3c7]',
-    chipText: 'text-[#a16207]',
-};
-// SELLAR "Both" theme: violet
-const THEME_BOTH = {
-    canvas: 'bg-[#f5f0ff]',
-    border: 'border-[#e5dbfa]',
-    borderB: 'border-b-[#e5dbfa]',
-    sunken: 'bg-[#faf7ff]',
-    sunkenHover: 'hover:bg-[#faf7ff]',
-    soft: 'bg-[#ede5ff]',
-    softHover: 'hover:bg-[#ede5ff]',
-    primaryText: 'text-[#7c3aed]',
-    primaryBg: 'bg-[#7c3aed]',
-    primaryHover: 'hover:bg-[#6d28d9]',
-    primaryBorder: 'border-[#7c3aed]',
-    outline: 'focus-visible:outline-[#7c3aed]',
-    accent: 'accent-[#7c3aed]',
-    chipBg: 'bg-[#f3e8ff]',
-    chipText: 'text-[#7e22ce]',
-};
-const COLLAPSED_FEATURE_COUNT = 6;
-
-type Tier = {
-    id: string;
-    name: string;
-    price: { monthly: string; yearly: string };
-    originalPrice: { monthly: string; yearly: string };
-    description: string;
-    features: string[];
-    recommended: boolean;
-};
-
-const PRODUCT_TABS: { id: 'pos' | 'catalogue' | 'both'; label: string; desc: string }[] = [
-    { id: 'pos', label: 'POS', desc: 'Billing, stock and staff at the counter' },
-    { id: 'catalogue', label: 'Catalogue', desc: 'Online catalogue your customers can order from' },
-    { id: 'both', label: 'Both', desc: 'POS and Catalogue together' },
-];
 
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
-const parseRupees = (s: string) => Number(s.replace(/[^\d]/g, '')) || 0;
-const splitPlanName = (name: string) => {
-    const m = name.match(/^(.*?)\s*\((.*)\)\s*$/);
-    return m ? { title: m[1], code: m[2] } : { title: name, code: '' };
-};
 
 const Svg: React.FC<{ d: string; size?: number; stroke?: number }> = ({ d, size = 16, stroke = 1.75 }) => (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -285,85 +64,69 @@ const Svg: React.FC<{ d: string; size?: number; stroke?: number }> = ({ d, size 
     </svg>
 );
 const IconCrown = ({ size = 20 }: { size?: number }) => <Svg d="M3 8l4 4 5-7 5 7 4-4-2 11H5z" size={size} />;
-const IconChevron: React.FC<{ open?: boolean }> = ({ open }) => (
-    <span className={`inline-flex transition-transform duration-150 ${open ? 'rotate-180' : ''}`}>
-        <Svg d="m6 9 6 6 6-6" size={16} />
-    </span>
-);
+const IconCheck = () => <Svg d="M5 12.5l4.5 4.5L19 7" size={14} stroke={2.5} />;
 
-const Included: React.FC<{ small?: boolean }> = ({ small }) => (
-    <span
-        className={`inline-grid place-items-center rounded-full shrink-0 bg-[#e9faef] text-[#008236] ${small ? 'w-[18px] h-[18px]' : 'w-6 h-6'}`}
-        aria-label="Included"
-    >
-        <Svg d="M5 12.5l4.5 4.5L19 7" size={small ? 11 : 14} stroke={2.5} />
-    </span>
-);
-const NotIncluded: React.FC<{ small?: boolean; bg: string }> = ({ small, bg }) => (
-    <span
-        className={`inline-grid place-items-center rounded-full shrink-0 ${bg} text-[#5b6b86] ${small ? 'w-[18px] h-[18px]' : 'w-6 h-6'}`}
-        aria-label="Not included"
-    >
-        <Svg d="M6 6l12 12M18 6 6 18" size={small ? 11 : 14} stroke={2.5} />
-    </span>
-);
+const UsageRow: React.FC<{ label: string; used: number; limit: number; note?: string }> = ({ label, used, limit, note }) => {
+    const pct = Math.min(100, Math.round((used / limit) * 100));
+    const full = used >= limit;
+    return (
+        <div className="grid gap-1 min-w-0">
+            <div className="flex justify-between gap-2 text-[13px] leading-5">
+                <span className="text-[#45556c]">{label}</span>
+                <b className={`tabular-nums ${full ? 'text-[#d5000c]' : ''}`}>{used} of {limit}</b>
+            </div>
+            <div className="h-1.5 rounded-sm bg-[#e6eeff] overflow-hidden" aria-hidden>
+                <div className={`h-full rounded-sm ${full ? 'bg-[#d5000c]' : pct >= 80 ? 'bg-[#bb4d00]' : 'bg-[#155dfc]'}`} style={{ width: `${pct}%` }} />
+            </div>
+            {note && <span className="text-xs leading-4 text-[#5b6b86]">{note}</span>}
+        </div>
+    );
+};
 
 const SubscriptionPage: React.FC = () => {
     const { currentUser } = useAuth();
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
+    const usage = usePlanUsage();
+
+    const subData = (currentUser as any)?.subscription || (currentUser as any)?.Subscription;
+    const currentPack: string = subData?.pack || PLANS.POS_BASIC;
+    const isLite = isLitePlan(currentPack);
+    const isPlanActive = subData?.isActive || false;
+    const expiryDate = subData?.expiryDate;
+
+    const isCatalogueOnly = currentPack === PLANS.CATALOGUE_PRO || currentPack === PLANS.CALC_CATALOG;
+    const dashboardRoute = isCatalogueOnly ? ROUTES.CHOME : ROUTES.HOME;
+
+    // Arrived from a locked button: say what it unlocks and pick its plan.
+    const fromParam = searchParams.get('from');
+    const fromFeature = isUpgradeFeature(fromParam) ? UPGRADE_FEATURES[fromParam] : null;
+    const recommendedPack: PaidPack = fromFeature?.pack ?? 'pos_pro';
 
     const handleLogout = async () => {
         try { await logoutUser(); navigate(ROUTES.LANDING); }
         catch (err) { console.error('Logout failed:', err); }
     };
-
-    // Go back exactly one page in history (minus 1).
-    // If there is no previous page (e.g. page opened directly / refreshed in a new tab),
-    // fall back to the plan's dashboard so the user is never stuck.
     const handleBack = () => {
-        if (window.history.state && window.history.state.idx > 0) {
-            navigate(-1);
-        } else {
-            navigate(dashboardRoute, { replace: true });
-        }
+        if (window.history.state && window.history.state.idx > 0) navigate(-1);
+        else navigate(dashboardRoute, { replace: true });
     };
 
-    const [activeTab, setActiveTab] = useState<'pos' | 'catalogue' | 'both'>('pos');
-    const [showAllFeatures, setShowAllFeatures] = useState(false);
-
-    // POS → blue, Catalogue → orange, Both → violet
-    const T = activeTab === 'catalogue' ? THEME_CAT : activeTab === 'both' ? THEME_BOTH : THEME_POS;
-
-    const subData = (currentUser as any)?.subscription || (currentUser as any)?.Subscription;
-    const currentPack = subData?.pack || PLANS.POS_BASIC;
-    const isPlanActive = subData?.isActive || false;
-    const expiryDate = subData?.expiryDate;
-
-    // The page the user arrived from may no longer be allowed under their
-    // (possibly just-changed) plan, so send them to their plan's own
-    // dashboard instead of blindly going back through browser history —
-    // mirrors the redirect PermissionWrapper itself uses for isCatalogueOnly.
-    const isCatalogueOnly = currentPack === PLANS.CATALOGUE_PRO || currentPack === PLANS.CALC_CATALOG;
-    const dashboardRoute = isCatalogueOnly ? ROUTES.CHOME : ROUTES.HOME;
-
-    const [userEmail, setUserEmail] = useState<string>('');
+    const [userEmail, setUserEmail] = useState('');
     useEffect(() => {
-        const fetchEmail = async () => {
-            if (!currentUser?.uid || !(currentUser as any)?.companyId) return;
-            const userDocRef = doc(db, 'companies', (currentUser as any).companyId, 'users', currentUser.uid);
-            const snap = await getDoc(userDocRef);
-            if (snap.exists()) setUserEmail(snap.data()?.email || '');
-        };
-        fetchEmail();
+        const companyId = (currentUser as any)?.companyId;
+        if (!currentUser?.uid || !companyId) return;
+        getDoc(doc(db, 'companies', companyId, 'users', currentUser.uid))
+            .then(snap => { if (snap.exists()) setUserEmail(snap.data()?.email || ''); })
+            .catch(() => { /* email is only shown for reference */ });
     }, [currentUser]);
-    //const showActiveView = isPlanActive;
-    const currentTiers: Tier[] = activeTab === 'pos' ? POS_TIERS : activeTab === 'catalogue' ? CATALOGUE_TIERS : BOTH_TIERS;
 
-    const [isContactModalOpen, setIsContactModalOpen] = useState(false);
-    const [selectedPlan, setSelectedPlan] = useState('');
+    // Term chosen per plan card; 3 years is the default and the highlighted one.
+    const [terms, setTerms] = useState<Record<string, PlanTerm>>({});
+    const termOf = (pack: PaidPack): PlanTerm => terms[pack] ?? '3y';
 
-    // --- Checkout modal state ---
-    const [checkoutTier, setCheckoutTier] = useState<{ id: string; name: string; price: number } | null>(null);
+    // --- Checkout ---
+    const [checkout, setCheckout] = useState<{ plan: PlanInfo; term: PlanTerm } | null>(null);
     const [couponInput, setCouponInput] = useState('');
     const [couponApplying, setCouponApplying] = useState(false);
     const [couponError, setCouponError] = useState('');
@@ -373,30 +136,22 @@ const SubscriptionPage: React.FC = () => {
     const [confirmPlanSwitch, setConfirmPlanSwitch] = useState(false);
     const [acceptedTerms, setAcceptedTerms] = useState(false);
     const [legalTab, setLegalTab] = useState<'terms' | 'privacy' | null>(null);
+    const [isContactModalOpen, setIsContactModalOpen] = useState(false);
 
-    const ALL_TIERS = useMemo(() => [...POS_TIERS, ...CATALOGUE_TIERS, ...BOTH_TIERS], []);
-    const currentPlanName = ALL_TIERS.find(t => t.id === currentPack)?.name || currentPack;
-    const isSwitchingPlan = isPlanActive && !!checkoutTier && checkoutTier.id !== currentPack;
-
-    const TAX_RATE = 0.18; // 18% GST, applied on every plan — kept in sync with functions/lib/index.js
-
-    const yearlyPriceToNumber = (price: string) => Number(price.replace(/[^\d]/g, '')) || 0;
+    const currentPlanName = getPlanInfo(currentPack)?.name || LEGACY_PLAN_NAMES[currentPack] || currentPack;
+    const checkoutPrice = checkout ? checkout.plan.prices[checkout.term] : 0;
+    const checkoutPlanId = checkout ? planOrderId(checkout.plan.pack, checkout.term) : '';
+    const isSwitchingPlan = !isLite && isPlanActive && !!checkout && checkout.plan.pack !== currentPack;
 
     const checkoutBreakdown = useMemo(() => {
-        if (!checkoutTier) return null;
-        if (appliedCoupon) {
-            return {
-                discountAmount: appliedCoupon.discountAmount,
-                taxAmount: appliedCoupon.taxAmount,
-                total: appliedCoupon.finalAmount,
-            };
-        }
-        const taxAmount = Math.round(checkoutTier.price * TAX_RATE);
-        return { discountAmount: 0, taxAmount, total: checkoutTier.price + taxAmount };
-    }, [checkoutTier, appliedCoupon]);
+        if (!checkout) return null;
+        if (appliedCoupon) return { discountAmount: appliedCoupon.discountAmount, taxAmount: appliedCoupon.taxAmount, total: appliedCoupon.finalAmount };
+        const taxAmount = Math.round(checkoutPrice * PLAN_TAX_RATE);
+        return { discountAmount: 0, taxAmount, total: checkoutPrice + taxAmount };
+    }, [checkout, checkoutPrice, appliedCoupon]);
 
-    const openCheckout = (tier: { id: string; name: string; price: { yearly: string } }) => {
-        setCheckoutTier({ id: tier.id, name: tier.name, price: yearlyPriceToNumber(tier.price.yearly) });
+    const openCheckout = (plan: PlanInfo) => {
+        setCheckout({ plan, term: termOf(plan.pack) });
         setCouponInput('');
         setCouponError('');
         setAppliedCoupon(null);
@@ -406,11 +161,11 @@ const SubscriptionPage: React.FC = () => {
     };
 
     const handleApplyCoupon = async () => {
-        if (!checkoutTier || !couponInput.trim()) return;
+        if (!checkout || !couponInput.trim()) return;
         setCouponApplying(true);
         setCouponError('');
         try {
-            const result = await validateCoupon(couponInput.trim(), checkoutTier.id);
+            const result = await validateCoupon(couponInput.trim(), checkoutPlanId);
             if (!result.valid) {
                 setCouponError(result.message);
                 setAppliedCoupon(null);
@@ -431,11 +186,11 @@ const SubscriptionPage: React.FC = () => {
     };
 
     const handlePayNow = async () => {
-        if (!checkoutTier || !acceptedTerms) return;
+        if (!checkout || !acceptedTerms) return;
         setPaying(true);
         setPayError('');
         try {
-            const order = await createIciciOrder(checkoutTier.id, appliedCoupon?.code);
+            const order = await createIciciOrder(checkoutPlanId, appliedCoupon?.code);
             window.location.href = order.redirectURI;
         } catch (err: any) {
             setPayError(err.message || 'Failed to start payment.');
@@ -443,286 +198,137 @@ const SubscriptionPage: React.FC = () => {
         }
     };
 
-    const allFeatures = useMemo(() => {
-        if (activeTab === 'pos') {
-            const proOnly = PRO_FEATURES.filter(f => !BASIC_FEATURES.includes(f));
-            return [...BASIC_FEATURES, ...proOnly];
-        }
-        const features = new Set<string>();
-        currentTiers.forEach(tier => tier.features.forEach(f => features.add(f)));
-        return Array.from(features);
-    }, [currentTiers, activeTab]);
-
-    const visibleFeatures = showAllFeatures ? allFeatures : allFeatures.slice(0, COLLAPSED_FEATURE_COUNT);
-    const hasMoreFeatures = allFeatures.length > COLLAPSED_FEATURE_COUNT;
-    const moreLabel = showAllFeatures ? 'Show fewer features' : `Show all ${allFeatures.length} features`;
-
-    // On phones the recommended plan comes first.
-    const mobileTiers = useMemo(
-        () => [...currentTiers].sort((a, b) => Number(b.recommended) - Number(a.recommended)),
-        [currentTiers]
-    );
-
-    // --- Display helpers (UI only) ---
-    const priceInfo = (tier: Tier) => {
-        const yearly = parseRupees(tier.price.yearly);
-        const was = parseRupees(tier.originalPrice?.yearly || '');
-        return { yearly, was, save: was > yearly ? was - yearly : 0, perMonth: Math.round(yearly / 12) };
-    };
-
-    const planButtonLabel = (tier: Tier, isCurrentTier: boolean) => {
-        if (isCurrentTier) return 'Renew plan';
-        if (isPlanActive) return `Switch to ${splitPlanName(tier.name).title}`;
-        return 'Choose plan';
-    };
-    const badgeText = (isCurrentTier: boolean) =>
-        isCurrentTier
-            ? 'Current plan'
-            : activeTab === 'catalogue'
-                ? 'Best seller'
-                : activeTab === 'both'
-                    ? 'Best value'
-                    : 'Recommended';
-
-    const currentSplit = splitPlanName(String(currentPlanName));
     const expiryText = expiryDate
         ? new Date((expiryDate as any).toDate ? (expiryDate as any).toDate() : expiryDate).toLocaleDateString('en-IN', { year: 'numeric', month: 'short', day: 'numeric' })
-        : 'Lifetime / Unknown';
-    const accountName = (currentUser as any)?.name || (currentUser as any)?.displayName || '—';
+        : '—';
+    const accountName = (currentUser as any)?.name || '—';
+    const checkoutTotal = (checkoutBreakdown?.total ?? checkoutPrice).toLocaleString('en-IN');
 
-    const showEnterpriseNote = isPlanActive && currentPack === BOTH_TIERS[0].id;
-    const colWidth = currentTiers.length === 1 ? '40%' : '26%';
-    const checkoutTotal = (checkoutBreakdown?.total ?? checkoutTier?.price ?? 0).toLocaleString('en-IN');
-
-    // --- Tailwind class building blocks ---
+    // --- Tailwind building blocks (SELLAR blue) ---
     const btn = 'inline-flex items-center justify-center gap-2 h-10 px-4 rounded-sm border border-transparent text-sm font-medium leading-5 whitespace-nowrap transition-colors disabled:opacity-45 disabled:cursor-not-allowed';
-    const btnPrimary = `${btn} ${T.primaryBg} ${T.primaryHover} text-white`;
-    const btnSecondary = `${btn} bg-white text-[#0f172b] !border-[#7a8aa3] ${T.sunkenHover}`;
+    const btnPrimary = `${btn} bg-[#155dfc] hover:bg-[#1447e6] text-white`;
+    const btnSecondary = `${btn} bg-white text-[#0f172b] !border-[#7a8aa3] hover:bg-[#f5f7ff]`;
     const btnGhost = `${btn} text-[#45556c] hover:bg-[#f5f7ff] hover:text-[#0f172b]`;
     const btnDangerSm = `${btn} !h-8 !px-3 !text-[13px] text-[#d5000c] hover:bg-[#ffeef0]`;
-    const card = `bg-white border ${T.border} rounded-sm shadow-sm min-w-0`;
-    const recBadge = 'inline-flex items-center h-[22px] px-2.5 rounded-full text-[10px] font-semibold tracking-[.06em] uppercase text-white whitespace-nowrap';
-    const saveChip = 'inline-block text-[11px] leading-5 font-semibold text-[#008236] bg-[#e9faef] px-2 rounded-full';
+    const card = 'bg-white border border-[#dfe6fb] rounded-sm shadow-sm min-w-0';
     const caption = 'text-xs leading-[18px] text-[#5b6b86]';
-
-    const planBtnClass = (tier: Tier, isCurrentTier: boolean) =>
-        `${isCurrentTier || tier.recommended ? btnPrimary : btnSecondary} w-full`;
+    const label = 'text-[11px] leading-4 font-semibold tracking-[.06em] uppercase text-[#5b6b86]';
 
     return (
-        <div className={`min-h-screen ${T.canvas} text-[#0f172b] font-[Poppins,system-ui,-apple-system,'Segoe_UI',sans-serif] text-sm leading-[22px] pb-20 transition-colors`}>
+        <div className="min-h-screen bg-[#eef2ff] text-[#0f172b] text-sm leading-[22px] pb-20">
             {/* Top bar */}
-            <div className={`sticky top-0 z-20 bg-white border-b ${T.borderB}`}>
+            <div className="sticky top-0 z-20 bg-white border-b border-b-[#dfe6fb]">
                 <div className="flex items-center gap-2 h-14 px-2 max-w-[1000px] mx-auto md:h-16 md:pl-4 md:pr-6 md:gap-3">
                     <BackButton onClick={handleBack} />
                     <div className="flex-1 min-w-0">
                         <div className="hidden md:block text-xs leading-4 text-[#5b6b86]">Account /</div>
                         <h1 className="m-0 text-lg leading-[26px] font-semibold truncate md:text-[22px] md:leading-[30px]">Plan &amp; subscription</h1>
                     </div>
-                    <span className="hidden lg:block text-xs text-[#5b6b86]">Your SELLAR plan and what each plan includes</span>
                     <button onClick={handleLogout} className={btnDangerSm}>Log out</button>
                 </div>
             </div>
 
             <div className="max-w-[1000px] mx-auto px-4 pt-3 pb-6 grid grid-cols-1 gap-3 md:px-6 md:pt-5 md:pb-8 md:gap-4">
 
-                <div className={`${card} flex items-start gap-3 p-3.5 md:items-center md:gap-4 md:px-5 md:py-[18px]`}>
-                    <span className={`shrink-0 w-10 h-10 rounded-sm grid place-items-center ${T.chipBg} ${T.chipText}`}><IconCrown /></span>
-                    <div className="flex-1 min-w-0">
-                        <div className={caption}>Your plan</div>
-                        <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1">
-                            <b className="text-[17px] leading-[26px] font-semibold md:text-[22px] md:leading-[30px]">{currentSplit.title}</b>
-                            {currentSplit.code && <span className={caption}>{currentSplit.code}</span>}
-                            <span className={`inline-flex items-center h-[22px] px-2 rounded-full text-[11px] font-semibold tracking-[.03em] leading-[22px] whitespace-nowrap text-white ${isPlanActive ? 'bg-[#0f172b]' : 'bg-[#d5000c]'}`}>
-                                {isPlanActive ? 'CURRENT' : 'EXPIRED'}
-                            </span>
+                {/* Why they are here */}
+                {fromFeature && (
+                    <div className="flex gap-3 items-start px-4 py-3 rounded-sm bg-[#e6eeff] text-[#155dfc]">
+                        <span className="shrink-0 mt-0.5"><IconCrown size={18} /></span>
+                        <div className="min-w-0">
+                            <b className="block text-[15px] leading-[22px]">{fromFeature.title}</b>
+                            <span className="text-[13px] leading-5 text-[#1e3a8a]">{fromFeature.unlocks} Available on {getPlanInfo(fromFeature.pack)?.name} and above.</span>
                         </div>
-                        <div className="flex flex-wrap gap-x-7 gap-y-2.5 mt-2.5 md:mt-2">
-                            <div className="flex flex-col gap-0.5 text-[13px] leading-5 min-w-0">
-                                <small className="text-[11px] leading-4 font-semibold tracking-[.06em] uppercase text-[#5b6b86]">Status</small>
-                                <span className={`inline-flex items-center gap-1.5 font-semibold ${isPlanActive ? 'text-[#008236]' : 'text-[#d5000c]'}`}>
-                                    <i className={`inline-block w-2 h-2 rounded-full ${isPlanActive ? 'bg-[#008236]' : 'bg-[#d5000c]'}`} />{isPlanActive ? 'Active' : 'Expired'}
-                                </span>
-                            </div>
-                            <div className="flex flex-col gap-0.5 text-[13px] leading-5 min-w-0">
-                                <small className="text-[11px] leading-4 font-semibold tracking-[.06em] uppercase text-[#5b6b86]">{isPlanActive ? 'Expires on' : 'Expired on'}</small>
-                                <b className="tabular-nums">{expiryText}</b>
-                            </div>
-                            <div className="flex flex-col gap-0.5 text-[13px] leading-5 min-w-0">
-                                <small className="text-[11px] leading-4 font-semibold tracking-[.06em] uppercase text-[#5b6b86]">Account</small>
-                                <span className="break-all">{accountName}{userEmail ? ` · ${userEmail}` : ''}</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                {showEnterpriseNote && (
-                    <div className={`flex gap-2 items-start px-3 py-2.5 rounded-sm text-xs leading-[19px] ${T.soft} ${T.primaryText} md:text-[13px] md:items-center`}>
-                        <span className="shrink-0 mt-0.5 md:mt-0"><IconCrown size={16} /></span>
-                        <span>Enterprise already includes everything in the plans below. Paying for another plan replaces it.</span>
                     </div>
                 )}
 
-                {/* Product switch */}
-                <div className="grid gap-2.5">
-                    <h2 className="hidden md:block m-0 text-base leading-6 font-semibold">Compare plans</h2>
+                {/* Current plan */}
+                <div className={`${card} flex items-start gap-3 p-3.5 md:gap-4 md:px-5 md:py-[18px]`}>
+                    <span className="shrink-0 w-10 h-10 rounded-sm grid place-items-center bg-[#fff3dd] text-[#bb4d00]"><IconCrown /></span>
+                    <div className="flex-1 min-w-0">
+                        <div className={caption}>Your plan</div>
+                        <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1">
+                            <b className="text-[17px] leading-[26px] font-semibold md:text-[22px] md:leading-[30px]">
+                                {isLite ? 'Free plan' : currentPlanName}
+                            </b>
+                            {isLite && <span className={caption}>Enterprise Lite · free forever</span>}
+                            <span className={`inline-flex items-center h-[22px] px-2 rounded-sm text-[11px] font-semibold tracking-[.03em] leading-[22px] whitespace-nowrap text-white ${isLite ? 'bg-[#008236]' : isPlanActive ? 'bg-[#0f172b]' : 'bg-[#d5000c]'}`}>
+                                {isLite ? 'FREE' : isPlanActive ? 'CURRENT' : 'EXPIRED'}
+                            </span>
+                        </div>
 
-                    {/* phones: segmented control */}
-                    <div className={`grid grid-cols-3 gap-0.5 p-[3px] ${T.sunken} border ${T.border} rounded-sm md:hidden`} role="group" aria-label="Product">
-                        {PRODUCT_TABS.map(tab => (
-                            <button
-                                key={tab.id}
-                                aria-pressed={activeTab === tab.id}
-                                onClick={() => setActiveTab(tab.id)}
-                                className={`h-9 rounded-sm border-0 text-sm font-medium transition-colors ${activeTab === tab.id ? `bg-white ${T.primaryText} shadow-sm` : 'bg-transparent text-[#45556c]'}`}
-                            >
-                                {tab.label}
-                            </button>
-                        ))}
-                    </div>
-
-                    {/* tablet / desktop: product cards */}
-                    <div className="hidden md:grid grid-cols-3 gap-2.5" role="group" aria-label="Product">
-                        {PRODUCT_TABS.map(tab => {
-                            const on = activeTab === tab.id;
-                            return (
-                                <button
-                                    key={tab.id}
-                                    aria-pressed={on}
-                                    onClick={() => setActiveTab(tab.id)}
-                                    className={`flex flex-col items-start justify-start gap-0.5 text-left rounded-sm text-[#0f172b] transition-colors ${on
-                                        ? `border-2 ${T.primaryBorder} ${T.soft} px-[13px] py-[11px]`
-                                        : `border border-[#7a8aa3] bg-white px-3.5 py-3 ${T.sunkenHover}`}`}
-                                >
-                                    <b className={`text-sm leading-[22px] font-semibold ${on ? T.primaryText : ''}`}>{tab.label}</b>
-                                    <small className="text-xs leading-4 text-[#5b6b86]">{tab.desc}</small>
-                                </button>
-                            );
-                        })}
+                        {isLite ? (
+                            <div className="grid gap-3 mt-3 sm:grid-cols-3">
+                                <UsageRow label="Bills this month" used={usage.sales} limit={FREE_LIMITS.salesPerMonth} note="Resets on the 1st" />
+                                <UsageRow label="Orders this month" used={usage.orders} limit={FREE_LIMITS.ordersPerMonth}
+                                    note={usage.heldOrders > 0 ? `${usage.heldOrders} more waiting. Upgrade to open them.` : 'Resets on the 1st'} />
+                                <UsageRow label="Items" used={usage.items} limit={FREE_LIMITS.items} note={`${FREE_LIMITS.liveItems} can be live in your store`} />
+                            </div>
+                        ) : (
+                            <div className="flex flex-wrap gap-x-7 gap-y-2.5 mt-2.5 md:mt-2">
+                                <div className="flex flex-col gap-0.5 text-[13px] leading-5 min-w-0">
+                                    <small className={label}>{isPlanActive ? 'Renews on' : 'Ended on'}</small>
+                                    <b className="tabular-nums">{expiryText}</b>
+                                </div>
+                                <div className="flex flex-col gap-0.5 text-[13px] leading-5 min-w-0">
+                                    <small className={label}>Account</small>
+                                    <span className="break-all">{accountName}{userEmail ? ` · ${userEmail}` : ''}</span>
+                                </div>
+                            </div>
+                        )}
                     </div>
                 </div>
 
-                {/* ---------- Desktop / tablet: comparison table ---------- */}
-                <div className={`${card} hidden md:block overflow-hidden`}>
-                    <div className="overflow-x-auto">
-                        <table className="w-full border-separate border-spacing-0">
-                            <thead>
-                                <tr>
-                                    <th className={`align-bottom text-left font-normal px-4 py-3 text-[13px] bg-white border-b ${T.border}`}>
-                                        <span className="text-[11px] leading-4 font-semibold tracking-[.08em] uppercase text-[#5b6b86]">Compare features</span>
-                                    </th>
-                                    {currentTiers.map(tier => {
-                                        const isCurrentTier = isPlanActive && tier.id === currentPack;
-                                        const { title, code } = splitPlanName(tier.name);
-                                        const p = priceInfo(tier);
-                                        return (
-                                            <th
-                                                key={tier.id}
-                                                className={`align-top text-center font-normal px-4 pt-5 pb-4 border-b ${T.border} ${tier.recommended ? T.soft : 'bg-white'}`}
-                                                style={{ width: colWidth }}
-                                            >
-                                                <div className="h-[22px] mb-1.5 flex justify-center">
-                                                    {(isCurrentTier || tier.recommended) && (
-                                                        <span className={`${recBadge} ${isCurrentTier ? 'bg-[#0f172b]' : T.primaryBg}`}>{badgeText(isCurrentTier)}</span>
-                                                    )}
-                                                </div>
-                                                <div className="text-[17px] leading-6 font-semibold">{title}</div>
-                                                <div className="text-[11px] leading-4 text-[#5b6b86] min-h-4">{code ? `Plan code ${code}` : ''}</div>
-                                                <div className="text-[30px] leading-9 font-semibold mt-2 tabular-nums">
-                                                    {p.was > p.yearly && <span className="text-[13px] text-[#5b6b86] line-through mr-2 font-normal">{rupees(p.was)}</span>}
-                                                    {rupees(p.yearly)}
-                                                </div>
-                                                <div className={caption}>per year · about {rupees(p.perMonth)} a month</div>
-                                                <div className="min-h-5 mt-1.5 mb-3">
-                                                    {p.save > 0 && <span className={saveChip}>Save {rupees(p.save)}</span>}
-                                                </div>
-                                                <button onClick={() => openCheckout(tier)} className={planBtnClass(tier, isCurrentTier)}>
-                                                    {planButtonLabel(tier, isCurrentTier)}
-                                                </button>
-                                            </th>
-                                        );
-                                    })}
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {visibleFeatures.map(feature => (
-                                    <tr key={feature}>
-                                        <td className={`text-left px-4 py-3 text-[13px] bg-white border-b ${T.border}`}>
-                                            <div className="font-medium text-[#0f172b] leading-5">{feature}</div>
-                                            {FEATURE_DESCRIPTIONS[feature] && <div className="text-xs leading-[18px] text-[#5b6b86] mt-px">{FEATURE_DESCRIPTIONS[feature]}</div>}
-                                        </td>
-                                        {currentTiers.map(tier => (
-                                            <td key={tier.id} className={`text-center px-4 py-3 border-b ${T.border} ${tier.recommended ? T.soft : 'bg-white'}`}>
-                                                <span className="inline-flex">
-                                                    {tier.features.includes(feature) ? <Included /> : <NotIncluded bg={T.sunken} />}
-                                                </span>
-                                            </td>
-                                        ))}
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                    {hasMoreFeatures && (
-                        <button
-                            className={`flex items-center gap-2 w-full px-4 py-3 border-0 ${T.sunken} ${T.primaryText} ${T.softHover} text-[13px] font-medium text-left transition-colors`}
-                            aria-expanded={showAllFeatures}
-                            onClick={() => setShowAllFeatures(v => !v)}
-                        >
-                            <IconChevron open={showAllFeatures} />{moreLabel}
-                        </button>
-                    )}
-                </div>
+                <h2 className="m-0 mt-1 text-base leading-6 font-semibold">{isLite ? 'Upgrade' : 'Plans'}</h2>
 
-                {/* ---------- Phones: one card per plan ---------- */}
-                <div className="grid gap-3 md:hidden">
-                    {mobileTiers.map(tier => {
-                        const isCurrentTier = isPlanActive && tier.id === currentPack;
-                        const { title, code } = splitPlanName(tier.name);
-                        const p = priceInfo(tier);
-                        const frame = isCurrentTier
-                            ? 'border-2 border-[#0f172b] p-[13px]'
-                            : tier.recommended
-                                ? `border-2 ${T.primaryBorder} p-[13px]`
-                                : 'border border-[#7a8aa3] p-3.5';
+                {/* Plans, in the agreed order */}
+                <div className="grid gap-3 md:grid-cols-2">
+                    {PAID_PLANS.map(plan => {
+                        const term = termOf(plan.pack);
+                        const price = plan.prices[term];
+                        const isCurrent = !isLite && isPlanActive && plan.pack === currentPack;
+                        const recommended = plan.pack === recommendedPack;
                         return (
-                            <div key={tier.id} className={`relative grid gap-1.5 min-w-0 rounded-sm bg-white ${frame}`}>
-                                {(isCurrentTier || tier.recommended) && (
-                                    <span className={`${recBadge} absolute -top-[11px] right-3.5 ${isCurrentTier ? 'bg-[#0f172b]' : T.primaryBg}`}>{badgeText(isCurrentTier)}</span>
+                            <div key={plan.pack} className={`relative grid gap-2 content-start rounded-sm bg-white p-4 ${recommended ? 'border-2 border-[#155dfc] p-[15px]' : 'border border-[#dfe6fb]'}`}>
+                                {(recommended || isCurrent) && (
+                                    <span className={`absolute -top-[11px] right-3.5 inline-flex items-center h-[22px] px-2.5 rounded-sm text-[10px] font-semibold tracking-[.06em] uppercase text-white ${isCurrent ? 'bg-[#0f172b]' : 'bg-[#155dfc]'}`}>
+                                        {isCurrent ? 'Current plan' : 'Recommended'}
+                                    </span>
                                 )}
-                                <div className="flex items-baseline gap-2">
-                                    <b className="text-base leading-6 font-semibold">{title}</b>
-                                    {code && <span className={caption}>{code}</span>}
-                                </div>
                                 <div>
-                                    <span className="text-2xl leading-8 font-semibold tabular-nums">{rupees(p.yearly)}</span>{' '}
-                                    <span className={caption}>/ year{p.was > p.yearly && <> · <s>{rupees(p.was)}</s></>}</span>
+                                    <b className="text-[17px] leading-6 font-semibold">{plan.name}</b>
+                                    <p className="m-0 text-[13px] leading-5 text-[#45556c]">{plan.tagline}</p>
                                 </div>
-                                <div className="flex items-center gap-2 flex-wrap">
-                                    <span className={caption}>About {rupees(p.perMonth)} a month</span>
-                                    {p.save > 0 && <span className={saveChip}>Save {rupees(p.save)}</span>}
-                                </div>
-                                <ul className="grid gap-2 my-1.5 mx-0 p-0 list-none text-[13px] leading-5">
-                                    {visibleFeatures.map(feature => {
-                                        const has = tier.features.includes(feature);
+
+                                {/* Term choice: 3 years highlighted */}
+                                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={`${plan.name} term`}>
+                                    {(['3y', '1y'] as PlanTerm[]).map(t => {
+                                        const on = term === t;
                                         return (
-                                            <li key={feature} className={`flex gap-2 items-center ${has ? '' : 'text-[#5b6b86]'}`}>
-                                                {has ? <Included small /> : <NotIncluded small bg={T.sunken} />}
-                                                {feature}
-                                            </li>
+                                            <button key={t} type="button" role="radio" aria-checked={on}
+                                                onClick={() => setTerms(prev => ({ ...prev, [plan.pack]: t }))}
+                                                className={`grid gap-0.5 text-left rounded-sm px-3 py-2 transition-colors ${on ? 'border-2 border-[#155dfc] bg-[#e6eeff] px-[11px] py-[7px]' : 'border border-[#7a8aa3] bg-white hover:bg-[#f5f7ff]'}`}>
+                                                <span className="flex items-center justify-between gap-1">
+                                                    <span className="text-xs font-semibold text-[#45556c]">{t === '3y' ? '3 years' : '1 year'}</span>
+                                                    {t === '3y' && <span className="text-[10px] font-semibold uppercase tracking-[.06em] text-[#008236]">Best value</span>}
+                                                </span>
+                                                <b className="text-lg leading-6 tabular-nums">{rupees(plan.prices[t])}</b>
+                                                <span className={caption}>about ₹{perDay(plan.prices[t], t)} a day</span>
+                                            </button>
                                         );
                                     })}
+                                </div>
+
+                                <ul className="grid gap-1.5 my-1 p-0 list-none text-[13px] leading-5">
+                                    {PLAN_POINTS[plan.pack].map(point => (
+                                        <li key={point} className="flex gap-2 items-start">
+                                            <span className="mt-0.5 inline-grid place-items-center w-[18px] h-[18px] shrink-0 rounded-sm bg-[#e9faef] text-[#008236]"><IconCheck /></span>
+                                            {point}
+                                        </li>
+                                    ))}
                                 </ul>
-                                {hasMoreFeatures && (
-                                    <button
-                                        className={`inline-flex items-center gap-1.5 self-start border-0 bg-transparent p-0 mb-1.5 ${T.primaryText} text-[13px] font-medium`}
-                                        aria-expanded={showAllFeatures}
-                                        onClick={() => setShowAllFeatures(v => !v)}
-                                    >
-                                        <IconChevron open={showAllFeatures} />{moreLabel}
-                                    </button>
-                                )}
-                                <button onClick={() => openCheckout(tier)} className={planBtnClass(tier, isCurrentTier)}>
-                                    {planButtonLabel(tier, isCurrentTier)}
+
+                                <button onClick={() => openCheckout(plan)} className={`${recommended || isCurrent ? btnPrimary : btnSecondary} w-full`}>
+                                    {isCurrent ? 'Renew' : isLite ? `Upgrade to ${plan.name}` : `Choose ${plan.name}`} · {rupees(price)}
                                 </button>
                             </div>
                         );
@@ -730,42 +336,36 @@ const SubscriptionPage: React.FC = () => {
                 </div>
 
                 <div className="grid gap-1 text-center text-xs leading-[18px] text-[#5b6b86]">
-                    <p className="m-0">All plans are billed yearly</p>
-                    <p className="m-0">
-                        No refunds, exchanges, swaps or transfers are possible after purchase, as technical enablement is allotted immediately.
-                    </p>
+                    <p className="m-0">All prices are plus 18% GST. Your bills, items, customers and udhaar carry straight over.</p>
+                    <p className="m-0">No refunds, exchanges, swaps or transfers are possible after purchase, as technical enablement is allotted immediately.</p>
                 </div>
             </div>
 
-            {/* ---------- Checkout pop-up (bottom sheet on phones) ---------- */}
-            {checkoutTier && (
+            {/* Checkout pop-up (bottom sheet on phones) */}
+            {checkout && (
                 <div className="fixed inset-0 z-50 bg-[rgba(2,6,24,.45)] flex items-end justify-center sm:items-center sm:p-4">
-                    <div
-                        className="bg-white w-full max-w-[448px] rounded-t-sm sm:rounded-sm shadow-2xl p-5 max-h-[92vh] overflow-y-auto text-[#0f172b]"
-                        role="dialog"
-                        aria-modal="true"
-                        aria-labelledby="sp-checkout-title"
-                    >
+                    <div className="bg-white w-full max-w-[448px] rounded-t-sm sm:rounded-sm shadow-2xl p-5 max-h-[92vh] overflow-y-auto text-[#0f172b]"
+                        role="dialog" aria-modal="true" aria-labelledby="sp-checkout-title">
                         <h3 id="sp-checkout-title" className="m-0 text-lg leading-[26px] font-semibold">Checkout</h3>
-                        <p className="m-0 mt-0.5 mb-4 text-sm text-[#5b6b86]">{checkoutTier.name} — billed yearly</p>
+                        <p className="m-0 mt-0.5 mb-4 text-sm text-[#5b6b86]">{checkout.plan.name} — {checkout.term === '3y' ? '3 years' : '1 year'}</p>
 
-                        <dl className={`grid gap-1.5 m-0 mb-4 p-4 ${T.sunken} border ${T.border} rounded-sm text-sm tabular-nums`}>
+                        <dl className="grid gap-1.5 m-0 mb-4 p-4 bg-[#f5f7ff] border border-[#dfe6fb] rounded-sm text-sm tabular-nums">
                             <div className="flex justify-between gap-3">
                                 <dt className="text-[#45556c]">Plan price</dt>
-                                <dd className="m-0 text-right">₹{checkoutTier.price.toLocaleString('en-IN')}</dd>
+                                <dd className="m-0 text-right">{rupees(checkoutPrice)}</dd>
                             </div>
                             {appliedCoupon && (
                                 <div className="flex justify-between gap-3 text-[#008236]">
                                     <dt>Coupon ({appliedCoupon.code})</dt>
-                                    <dd className="m-0 text-right">-₹{appliedCoupon.discountAmount.toLocaleString('en-IN')}</dd>
+                                    <dd className="m-0 text-right">-{rupees(appliedCoupon.discountAmount)}</dd>
                                 </div>
                             )}
                             <div className="flex justify-between gap-3">
                                 <dt className="text-[#45556c]">GST (18%)</dt>
-                                <dd className="m-0 text-right">+₹{(checkoutBreakdown?.taxAmount ?? 0).toLocaleString('en-IN')}</dd>
+                                <dd className="m-0 text-right">+{rupees(checkoutBreakdown?.taxAmount ?? 0)}</dd>
                             </div>
-                            <div className={`flex justify-between gap-3 items-baseline font-semibold text-base pt-2 mt-1 border-t ${T.border}`}>
-                                <dt className="text-[#0f172b]">Total</dt>
+                            <div className="flex justify-between gap-3 items-baseline font-semibold text-base pt-2 mt-1 border-t border-[#dfe6fb]">
+                                <dt>Total</dt>
                                 <dd className="m-0 text-right text-xl">₹{checkoutTotal}</dd>
                             </div>
                         </dl>
@@ -773,25 +373,15 @@ const SubscriptionPage: React.FC = () => {
                         <div className="mb-4">
                             <label htmlFor="sp-coupon" className="block text-[13px] font-medium mb-1.5">Coupon code</label>
                             <div className="flex gap-2">
-                                <input
-                                    id="sp-coupon"
-                                    type="text"
-                                    className={`flex-1 min-w-0 h-10 text-sm bg-white text-[#0f172b] border border-[#7a8aa3] rounded-sm px-3 placeholder:text-[#5b6b86] disabled:bg-[#f5f7ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${T.outline}`}
+                                <input id="sp-coupon" type="text"
+                                    className="flex-1 min-w-0 h-10 text-sm bg-white border border-[#7a8aa3] rounded-sm px-3 placeholder:text-[#5b6b86] disabled:bg-[#f5f7ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#155dfc]"
                                     value={couponInput}
                                     onChange={(e) => { setCouponInput(e.target.value.toUpperCase()); setAppliedCoupon(null); setCouponError(''); }}
-                                    placeholder="Enter code"
-                                    disabled={!!appliedCoupon}
-                                />
+                                    placeholder="Enter code" disabled={!!appliedCoupon} />
                                 {appliedCoupon ? (
-                                    <button className={btnSecondary} onClick={() => { setAppliedCoupon(null); setCouponInput(''); }}>
-                                        Remove
-                                    </button>
+                                    <button className={btnSecondary} onClick={() => { setAppliedCoupon(null); setCouponInput(''); }}>Remove</button>
                                 ) : (
-                                    <button
-                                        className={btnSecondary}
-                                        onClick={handleApplyCoupon}
-                                        disabled={couponApplying || !couponInput.trim()}
-                                    >
+                                    <button className={btnSecondary} onClick={handleApplyCoupon} disabled={couponApplying || !couponInput.trim()}>
                                         {couponApplying ? 'Checking…' : 'Apply'}
                                     </button>
                                 )}
@@ -801,88 +391,59 @@ const SubscriptionPage: React.FC = () => {
                         </div>
 
                         {isSwitchingPlan && (
-                            <div className={`${T.chipBg} ${T.chipText} rounded-sm p-3 mb-4`}>
+                            <div className="bg-[#fff3dd] text-[#bb4d00] rounded-sm p-3 mb-4">
                                 <p className="m-0 mb-2 text-[13px] leading-[19px]">
-                                    You have an active <b>{currentPlanName}</b> plan. Paying for <b>{checkoutTier.name}</b> will replace it — your current plan will no longer be active.
+                                    You have an active <b>{currentPlanName}</b> plan. Paying for <b>{checkout.plan.name}</b> will replace it — your current plan will no longer be active.
                                 </p>
                                 <label className="flex items-start gap-2 text-xs leading-[18px] cursor-pointer">
-                                    <input
-                                        type="checkbox"
-                                        className={`mt-0.5 w-4 h-4 ${T.accent}`}
-                                        checked={confirmPlanSwitch}
-                                        onChange={(e) => setConfirmPlanSwitch(e.target.checked)}
-                                    />
+                                    <input type="checkbox" className="mt-0.5 w-4 h-4 accent-[#155dfc]" checked={confirmPlanSwitch} onChange={(e) => setConfirmPlanSwitch(e.target.checked)} />
                                     I understand this will replace my current plan.
                                 </label>
                             </div>
                         )}
 
-                        {/* The links sit outside the <label> so opening them doesn't toggle the checkbox. */}
                         <div className="flex items-start gap-2 mb-4 text-xs leading-[18px] text-[#45556c]">
-                            <input
-                                id="sp-terms"
-                                type="checkbox"
-                                className={`mt-0.5 w-4 h-4 shrink-0 cursor-pointer ${T.accent}`}
-                                checked={acceptedTerms}
-                                onChange={(e) => setAcceptedTerms(e.target.checked)}
-                                aria-label="I agree to the Terms & Conditions and Privacy Policy"
-                            />
+                            <input id="sp-terms" type="checkbox" className="mt-0.5 w-4 h-4 shrink-0 cursor-pointer accent-[#155dfc]"
+                                checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)}
+                                aria-label="I agree to the Terms & Conditions and Privacy Policy" />
                             <div>
                                 <label htmlFor="sp-terms" className="cursor-pointer">I agree to the</label>{' '}
-                                <button type="button" className={`bg-transparent border-0 p-0 underline cursor-pointer ${T.primaryText}`} onClick={() => setLegalTab('terms')}>
-                                    Terms &amp; Conditions
-                                </button>{' '}
+                                <button type="button" className="bg-transparent border-0 p-0 underline cursor-pointer text-[#155dfc]" onClick={() => setLegalTab('terms')}>Terms &amp; Conditions</button>{' '}
                                 and{' '}
-                                <button type="button" className={`bg-transparent border-0 p-0 underline cursor-pointer ${T.primaryText}`} onClick={() => setLegalTab('privacy')}>
-                                    Privacy Policy
-                                </button>
-                                .
+                                <button type="button" className="bg-transparent border-0 p-0 underline cursor-pointer text-[#155dfc]" onClick={() => setLegalTab('privacy')}>Privacy Policy</button>.
                             </div>
                         </div>
 
                         {payError && <p className="m-0 mb-3 text-sm text-[#d5000c]">{payError}</p>}
 
                         <div className="flex items-center justify-end gap-2">
-                            <button className={btnGhost} onClick={() => setCheckoutTier(null)}>Cancel</button>
-                            <button
-                                className={`${btnPrimary} flex-1 sm:flex-none sm:min-w-[160px]`}
-                                onClick={handlePayNow}
-                                disabled={paying || !acceptedTerms || (isSwitchingPlan && !confirmPlanSwitch)}
-                            >
+                            <button className={btnGhost} onClick={() => setCheckout(null)}>Cancel</button>
+                            <button className={`${btnPrimary} flex-1 sm:flex-none sm:min-w-[160px]`} onClick={handlePayNow}
+                                disabled={paying || !acceptedTerms || (isSwitchingPlan && !confirmPlanSwitch)}>
                                 {paying ? 'Processing…' : `Pay ₹${checkoutTotal}`}
                             </button>
                         </div>
 
-                        <div className="mt-3 text-center">
-                            <button
-                                className="bg-transparent border-0 p-0 text-xs text-[#45556c] underline cursor-pointer hover:text-[#0f172b]"
-                                onClick={() => {
-                                    setSelectedPlan(checkoutTier.name);
-                                    setCheckoutTier(null);
-                                    setIsContactModalOpen(true);
-                                }}
-                            >
-                                Prefer to pay offline? Contact admin instead
-                            </button>
-                        </div>
+                        {/* Free shops upgrade through the in-app payment only. */}
+                        {!isLite && (
+                            <div className="mt-3 text-center">
+                                <button className="bg-transparent border-0 p-0 text-xs text-[#45556c] underline cursor-pointer hover:text-[#0f172b]"
+                                    onClick={() => { setCheckout(null); setIsContactModalOpen(true); }}>
+                                    Prefer to pay offline? Contact admin instead
+                                </button>
+                            </div>
+                        )}
                     </div>
                 </div>
             )}
             {isContactModalOpen && (
                 <div className="fixed inset-0 z-50 bg-[rgba(2,6,24,.45)] flex items-end justify-center sm:items-center sm:p-4">
-                    <div
-                        className="bg-white w-full max-w-[448px] rounded-t-sm sm:rounded-sm shadow-2xl p-5 max-h-[92vh] overflow-y-auto text-[#0f172b]"
-                        role="dialog"
-                        aria-modal="true"
-                        aria-labelledby="sp-contact-title"
-                    >
+                    <div className="bg-white w-full max-w-[448px] rounded-t-sm sm:rounded-sm shadow-2xl p-5 text-[#0f172b]" role="dialog" aria-modal="true" aria-labelledby="sp-contact-title">
                         <h3 id="sp-contact-title" className="m-0 mb-2 text-lg leading-[26px] font-semibold">Contact admin</h3>
-                        <p className="m-0 mb-4 text-[#45556c]">
-                            To subscribe to <b className="text-[#0f172b]">{selectedPlan}</b>, please contact our admin:
-                        </p>
-                        <div className={`${T.sunken} border ${T.border} rounded-sm p-4 mb-5 text-center`}>
+                        <p className="m-0 mb-4 text-[#45556c]">To renew offline, please contact our admin:</p>
+                        <div className="bg-[#f5f7ff] border border-[#dfe6fb] rounded-sm p-4 mb-5 text-center">
                             <p className={`m-0 mb-1 ${caption}`}>Call us at</p>
-                            <a href="tel:9818815838" className={`text-2xl leading-8 font-semibold ${T.primaryText} no-underline tabular-nums`}>98188 15838</a>
+                            <a href="tel:9818815838" className="text-2xl leading-8 font-semibold text-[#155dfc] no-underline tabular-nums">98188 15838</a>
                         </div>
                         <div className="flex items-center justify-end gap-2">
                             <button className={`${btnPrimary} flex-1 sm:flex-none sm:min-w-[160px]`} onClick={() => setIsContactModalOpen(false)}>Done</button>
@@ -892,7 +453,6 @@ const SubscriptionPage: React.FC = () => {
             )}
             <LegalModal isOpen={legalTab !== null} defaultTab={legalTab ?? 'terms'} onClose={() => setLegalTab(null)} />
         </div>
-
     );
 };
 

@@ -21,6 +21,8 @@ import useTutorial from '../../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../../Catalogue/hooks/useCompleteTutorial';
 import { useCollapsingPageHeader } from '../../lib/useCollapsingPageHeader';
 import { ORDER_STATUSES } from './orders.types';
+import UsageMeter from '../../Components/plan/UsageMeter';
+import { usePlanUsage } from '../../lib/planUsage';
 import { useOrdersList, useOrderEditor, useOrderStatus, useOrderPayment, useOrderDeletion, usePendingRequestCount, useOrderCommunication } from './hooks';
 import { OrderListFilters, PaymentSwitch, OrderEditModal, TransportDetailsModal, ZeroAmountConfirmModal, AdjustmentConfirmModal, StatusConfirmModal, DeleteConfirmModal, OrderActionSheet, PrintSubMenuModal, QrCodeModal, OrderCard, DuplicateItemPromptModal } from './components';
 
@@ -53,6 +55,7 @@ const OrdersPage: React.FC = () => {
     const { items: catalogueItems, itemsLoading: catalogueItemsLoading, itemGroups: catalogueItemGroups } = useCatalogueData();
 
     const { currentUser } = useAuth();
+    const planUsage = usePlanUsage();
     // ─── Tutorial state (mirrors Journal.tsx pattern) ─────────────────────────
     const [tutorialStep, setTutorialStep] = useState(0);
     const next = (n: number) => setTutorialStep(n <= TOTAL_STEPS ? n : 0);
@@ -430,7 +433,7 @@ const OrdersPage: React.FC = () => {
                             customDateRange,
                         }
                     })}
-                    orderStatuses={ORDER_STATUSES}
+                    orderStatuses={planUsage.isLite ? ORDER_STATUSES.filter(st => st !== 'Upcoming') : ORDER_STATUSES}
                     activeStatusTab={activeStatusTab}
                     setActiveStatusTab={setActiveStatusTab}
                     statusCounts={statusCounts}
@@ -439,6 +442,9 @@ const OrdersPage: React.FC = () => {
                     paymentCounts={paymentCounts}
                     isDesktop={isDesktop}
                 />
+
+                {/* Free plan: orders this month, and any held past the limit */}
+                <UsageMeter kind="orders" className="mx-3 mt-1 md:mx-6 lg:mt-3" />
 
                 {/* --- 7. ORDERS LIST --- */}
 

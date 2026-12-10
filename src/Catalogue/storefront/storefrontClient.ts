@@ -4,6 +4,8 @@ import { getSubdomain } from '../../lib/subdomain';
 import type { Item, ItemGroup } from '../../constants/models';
 import type { CatalogueSalesSettings } from '../Settings/CatalogueSalesSetting';
 import type { StorePageDoc } from './storePage.types';
+import { isLitePlan } from '../../constants/freePlan';
+import { capFreeStoreItems, setStorefrontPlanTier } from './storefrontPlan';
 
 // Single data layer for the public storefront pages (StorePage, CategoryPage,
 // CheckOut). Replaces per-page subdomain resolvers and serial Firestore
@@ -52,6 +54,8 @@ export interface StorefrontData {
   storePage: StorePageDoc | null;
   enableAddOns: boolean;
   addOnTemplates: ({ id: string } & Record<string, unknown>)[];
+  /** 'lite' = free plan: default layout, 25 live products, no Upcoming carts. */
+  planTier?: 'lite' | 'paid';
 }
 
 export type StorefrontTarget =
@@ -171,7 +175,7 @@ const loadViaFirestore = async (target: StorefrontTarget): Promise<StorefrontDat
   // (src/lib/ItemsFirebase.ts), but server-only for the reason above.
   const [
     groupsSnap, itemsSnap, infoSnap, salesSnap, pinnedCategoriesSnap, pinnedItemsSnap,
-    storePageSnap, itemSettingsSnap, addOnTemplatesSnap,
+    storePageSnap, itemSettingsSnap, addOnTemplatesSnap, companySnap,
   ] = await Promise.all([
     getDocsFromServer(collection(companyRef, 'itemGroups')),
     getDocsFromServer(query(collection(companyRef, 'items'), where('isListed', '==', true))),
@@ -183,7 +187,11 @@ const loadViaFirestore = async (target: StorefrontTarget): Promise<StorefrontDat
     // Optional for the storefront: if these reads are not allowed, add-ons simply stay off
     settingsDoc('item-settings').catch(() => null),
     getDocsFromServer(collection(companyRef, 'addOnTemplates')).catch(() => null),
+    getDocFromServer(companyRef),
   ]);
+  // Same free-plan rules as the API (loadStorefrontPayload in functions/lib/index.js)
+  const isLite = companySnap.exists() && isLitePlan(companySnap.data()?.pack);
+  const listedItems = itemsSnap.docs.map((d) => ({ id: d.id, ...d.data() })) as Item[];
 
   return {
     companyId,
@@ -192,8 +200,9 @@ const loadViaFirestore = async (target: StorefrontTarget): Promise<StorefrontDat
     pinnedCategoryIds: (pinnedCategoriesSnap.exists() && pinnedCategoriesSnap.data().ids) || [],
     pinnedItemIds: (pinnedItemsSnap.exists() && pinnedItemsSnap.data().ids) || [],
     itemGroups: groupsSnap.docs.map((d) => ({ id: d.id, ...d.data() })) as ItemGroup[],
-    items: itemsSnap.docs.map((d) => ({ id: d.id, ...d.data() })) as Item[],
-    storePage: storePageSnap.exists() ? (storePageSnap.data() as StorePageDoc) : null,
+    items: isLite ? capFreeStoreItems(listedItems) : listedItems,
+    storePage: !isLite && storePageSnap.exists() ? (storePageSnap.data() as StorePageDoc) : null,
+    planTier: isLite ? 'lite' : 'paid',
     enableAddOns: !!itemSettingsSnap?.exists() && itemSettingsSnap.data()?.enableAddOns === true,
     addOnTemplates: addOnTemplatesSnap?.docs.map((d) => ({ ...d.data(), id: d.id })) ?? [],
   };
@@ -226,6 +235,7 @@ export const loadStorefront = (target: StorefrontTarget): Promise<StorefrontData
 
   const promise = loadUncached(target, key).then(
     (data) => {
+      setStorefrontPlanTier(data.planTier);
       resolved.set(key, data);
       return data;
     },

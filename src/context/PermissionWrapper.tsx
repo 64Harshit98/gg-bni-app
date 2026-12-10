@@ -4,6 +4,8 @@ import { Navigate, Outlet, useMatches } from 'react-router-dom';
 import { ROUTES } from '../constants/routes.constants';
 import { Permissions, PLANS, ROLES } from '../enums';
 import { Cata_Permissions } from '../Catalogue/enum/cata_permissions.enum';
+import { planLockedFeature } from './Plan';
+import UpgradeRequired from '../Components/plan/UpgradeRequired';
 
 interface RouteHandle {
     isPublic?: boolean;
@@ -46,6 +48,10 @@ const PermissionWrapper = () => {
             : hasPermission(required as Permissions);
 
         if (!isAuthorized) {
+            // Free plan: a paid page offers the upgrade instead of "access denied".
+            const lockedFeature = planLockedFeature(currentUser.plan, required, isCataloguePerm);
+            if (lockedFeature) return <UpgradeRequired feature={lockedFeature} />;
+
             // Catalogue-only user (koi POS permission nahi) ne POS route khola
             // -> Access Denied dikhane ki jagah seedha catalogue dashboard pe bhejo
             const isCatalogueOnlyUser =

@@ -6,12 +6,14 @@ import { loadAliases, linkedNumbersForToken, type AliasMap } from '../../Reports
 interface UseJournalListParams {
   companyId?: string;
   isTutorialActive: boolean;
+  /** Free plan: only Today and This month, plus every unpaid bill. */
+  isLite?: boolean;
 }
 
 // Owns All/Paid/Unpaid tab, Credit/Debit type, date filter, search, and
 // expand/collapse state for the journal (transactions) list, and composes
 // useJournalData internally.
-export const useJournalList = ({ companyId, isTutorialActive }: UseJournalListParams) => {
+export const useJournalList = ({ companyId, isTutorialActive, isLite = false }: UseJournalListParams) => {
   const [activeTab, setActiveTab] = useState<'All' | 'Paid' | 'Unpaid'>('All');
   const [activeType, setActiveType] = useState<'Debit' | 'Credit'>('Credit');
   const [searchQuery, setSearchQuery] = useState('');
@@ -49,6 +51,7 @@ export const useJournalList = ({ companyId, isTutorialActive }: UseJournalListPa
       case 'last7': return { start: daysAgo(today, 6), end: endOfDay(today) };
       case 'last15': return { start: daysAgo(today, 14), end: endOfDay(today) };
       case 'last30': return { start: daysAgo(today, 29), end: endOfDay(today) };
+      case 'thisMonth': return { start: new Date(today.getFullYear(), today.getMonth(), 1), end: endOfDay(today) };
       case 'custom': {
         if (!customStartDate || !customEndDate) return null;
         const start = new Date(customStartDate);
@@ -61,7 +64,8 @@ export const useJournalList = ({ companyId, isTutorialActive }: UseJournalListPa
     }
   }, [activeDateFilter, customStartDate, customEndDate, isTutorialActive]);
 
-    const { invoices, loading: dataLoading, error } = useJournalData(companyId, dateRange);
+    // Free plan: unpaid bills from any month stay in the list so udhaar can always be settled
+    const { invoices, loading: dataLoading, error } = useJournalData(companyId, dateRange, { includeAllUnpaid: isLite && !isTutorialActive });
 
   // Merged numbers: ek number search karo to us customer ke saare numbers ke bills aate hain.
   const [aliases, setAliases] = useState<AliasMap>({});
@@ -168,6 +172,7 @@ export const useJournalList = ({ companyId, isTutorialActive }: UseJournalListPa
       case 'last7': return `${formatDate(new Date(today.setDate(today.getDate() - 6)))} - ${formatDate(now)}`;
       case 'last15': return `${formatDate(new Date(today.setDate(today.getDate() - 14)))} - ${formatDate(now)}`;
       case 'last30': return `${formatDate(new Date(today.setDate(today.getDate() - 29)))} - ${formatDate(now)}`;
+      case 'thisMonth': return now.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
       case 'custom':
         if (customStartDate && customEndDate) {
           return `${new Date(customStartDate).toLocaleDateString('en-IN', options)} - ${new Date(customEndDate).toLocaleDateString('en-IN', options)}`;
@@ -177,14 +182,19 @@ export const useJournalList = ({ companyId, isTutorialActive }: UseJournalListPa
     }
   }, [activeDateFilter, customStartDate, customEndDate]);
 
-  const dateFilters = [
-    { label: 'Today', value: 'today' },
-    { label: 'Yesterday', value: 'yesterday' },
-    { label: 'Last 7 Days', value: 'last7' },
-    { label: 'Last 15 Days', value: 'last15' },
-    { label: 'Last 30 Days', value: 'last30' },
-    { label: 'Custom Range', value: 'custom' },
-  ];
+  const dateFilters = isLite
+    ? [
+      { label: 'Today', value: 'today' },
+      { label: 'This month', value: 'thisMonth' },
+    ]
+    : [
+      { label: 'Today', value: 'today' },
+      { label: 'Yesterday', value: 'yesterday' },
+      { label: 'Last 7 Days', value: 'last7' },
+      { label: 'Last 15 Days', value: 'last15' },
+      { label: 'Last 30 Days', value: 'last30' },
+      { label: 'Custom Range', value: 'custom' },
+    ];
 
   const handleDateFilterSelect = (value: string) => {
     setActiveDateFilter(value);

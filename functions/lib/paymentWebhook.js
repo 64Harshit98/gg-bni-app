@@ -322,9 +322,14 @@ exports.paymentWebhook = (0, https_1.onRequest)({ secrets: [ICICI_SECRET_KEY], r
                 const newExpiryDate = istEndOfDay(baseDate, order.planDays || 365);
                 tx.set(targetRef, {
                     expiryDate: admin.firestore.Timestamp.fromDate(newExpiryDate),
-                    pack: order.planId,
+                    // Orders made before 1y/3y plans carry a bare pack in planId.
+                    pack: order.pack || order.planId.split(":")[0],
+                    planTerm: order.planTerm || "1y",
                     validity: "active",
                     isTrial: false,
+                    // Paid once: when this plan ends the shop is locked, not moved to the free plan.
+                    hasPaid: true,
+                    paidAt: admin.firestore.FieldValue.serverTimestamp(),
                 }, { merge: true });
                 recordCouponRedemption(tx, order, orderRef.id);
             }

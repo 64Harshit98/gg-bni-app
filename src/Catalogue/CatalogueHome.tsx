@@ -23,6 +23,7 @@ import { TutorialStep } from '../Components/TutorialStep';
 import useTutorial from '../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../Catalogue/hooks/useCompleteTutorial';
 import ShowWrapper from '../context/ShowWrapper';
+import UsageMeter from '../Components/plan/UsageMeter';
 import { Cata_Permissions } from '../Catalogue/enum/cata_permissions.enum';
 
 
@@ -408,6 +409,9 @@ const HomePageContent: React.FC = () => {
                             </div>
                         </TutorialStep>
                     </ShowWrapper>
+
+                    {/* Free plan: orders confirmed this month */}
+                    {!isTutorialActive && <UsageMeter kind="orders" className="mb-3 md:mb-5" />}
 
                     {/* Full-page loader shown only on the very first load */}
                     {(loading && !data && !isTutorialActive) ? (

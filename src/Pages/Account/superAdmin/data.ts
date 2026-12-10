@@ -24,6 +24,7 @@ export const PLAN_META: Record<string, { label: string; color: string }> = {
   [PLANS.CATALOGUE_PRO]: { label: 'CATALOGUE_PRO', color: 'bg-violet-500' },
   [PLANS.CALC_CATALOG]: { label: 'CALC_CATALOG', color: 'bg-teal-500' },
   [PLANS.ENTERPRISE]: { label: 'ENTERPRISE', color: 'bg-gray-900' },
+  [PLANS.ENTERPRISE_LITE]: { label: 'FREE', color: 'bg-emerald-500' },
 };
 
 // ─── Generic helpers ──────────────────────────────────────
@@ -151,6 +152,10 @@ export interface AdminCompany {
   pack: string;
   validity: 'active' | 'inactive';
   isTrial: boolean;
+  /** On the free plan (Enterprise Lite): no expiry. */
+  isFree: boolean;
+  /** Has paid for a plan at least once. */
+  hasPaid: boolean;
   isTestAccount: boolean;
   expiry: Date | null;
   createdAt: Date | null;
@@ -164,6 +169,7 @@ export interface AdminCompany {
 export type CompanyStatus = 'active' | 'expiring' | 'expired' | 'check_date';
 
 export const companyStatus = (c: AdminCompany): CompanyStatus => {
+  if (c.isFree) return 'active'; // the free plan never expires
   const days = daysUntil(c.expiry);
   if (days === null || days < 0) return 'expired';
   if (days > 365 * MAX_EXPIRY_YEARS_AHEAD) return 'check_date';
@@ -180,8 +186,8 @@ export const COMPANY_STATUS_META: Record<CompanyStatus, { label: string; cls: st
 
 export const looksLikeTest = (c: AdminCompany) => !c.isTestAccount && /\btest/i.test(c.name);
 
-// A company counts as paying when it's past its trial and its plan is live.
-export const isPaying = (c: AdminCompany) => !c.isTrial && companyStatus(c) !== 'expired';
+// A company counts as paying when it's on a paid plan that is live (not free, not trial).
+export const isPaying = (c: AdminCompany) => !c.isFree && !c.isTrial && companyStatus(c) !== 'expired';
 
 // ─── Payments ─────────────────────────────────────────────
 export interface PaidOrder {
@@ -229,6 +235,8 @@ export const loadCompanies = (force = false) => cached<AdminCompany[]>('companie
       pack: data.pack || '',
       validity: data.validity || 'inactive',
       isTrial: !!data.isTrial,
+      isFree: data.pack === PLANS.ENTERPRISE_LITE,
+      hasPaid: data.hasPaid === true,
       isTestAccount: !!data.isTestAccount,
       expiry: toDate(data.expiryDate),
       createdAt: toDate(data.createdAt),
@@ -296,13 +304,14 @@ export const estimateMrr = (companies: AdminCompany[], orders: PaidOrder[]) => {
 // ─── App registration leads ───────────────────────────────
 // Signup writes leads/{email} at two points: after the account form
 // (currentStep "Step 2: Business Info") and after business details
-// ("Completed"), which also starts the free trial. Paid is inferred from the
-// company the lead became.
+// ("Completed"), which puts the shop on the free plan (older leads: the free
+// trial). Paid is inferred from the company the lead became.
+// The 'trial' stage key is kept for old rows; it now reads "On free plan".
 export type LeadStage = 'details' | 'trial' | 'trial_ended' | 'paid';
 
 export const LEAD_STAGE_META: Record<LeadStage, { label: string; step: number }> = {
   details: { label: 'Business details', step: 1 },
-  trial: { label: 'On trial', step: 2 },
+  trial: { label: 'On free plan', step: 2 },
   trial_ended: { label: 'Trial ended', step: 2 },
   paid: { label: 'Paid', step: 3 },
 };
@@ -363,8 +372,8 @@ export const buildLeads = (raw: any[], companies: AdminCompany[]): AdminLead[] =
 
     let stage: LeadStage = 'details';
     if (completed) {
-      if (company && !company.isTrial) stage = 'paid';
-      else if (company && companyStatus(company) === 'expired') stage = 'trial_ended';
+      if (company && (company.hasPaid || (!company.isTrial && !company.isFree))) stage = 'paid';
+      else if (company && !company.isFree && companyStatus(company) === 'expired') stage = 'trial_ended';
       else stage = 'trial';
     }
 

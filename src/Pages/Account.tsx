@@ -490,7 +490,10 @@ const Account: React.FC = () => {
                       </RowLink>
                     </TutorialStep>
                   </div>
+                </ShowWrapper>
 
+                {/* Settings is gated on its own: on the free plan Reports is locked but Settings is not */}
+                <ShowWrapper requiredPermission={Permissions.ManageSalesSetting}>
                   {/* Step 4 — Settings */}
                   <div ref={settingRef} className={CELL}>
                     <TutorialStep
@@ -509,6 +512,14 @@ const Account: React.FC = () => {
                     </TutorialStep>
                   </div>
                 </ShowWrapper>
+
+                {/* Export: open on every plan */}
+                <div className={CELL}>
+                  <RowLink to={ROUTES.DATA_EXPORT} tint="green" title="Export my data" desc="Bills, items, customers and orders in Excel">
+                    <path d="M12 3v12M7 10l5 5 5-5" />
+                    <path d="M4 19h16" />
+                  </RowLink>
+                </div>
 
                 {/* Step 5 — Plans */}
                 <div ref={plansRef} className={CELL}>

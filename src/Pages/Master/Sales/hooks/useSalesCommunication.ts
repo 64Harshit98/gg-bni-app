@@ -18,6 +18,7 @@ import { creditNoteUsedOf, creditNoteIssuedOf } from '../../../../lib/creditNote
 import { warmUpMobilePrint } from '../../../../lib/print/pdfPreviewPrint';
 import type { PrinterRoute } from '../../../../lib/print/bluetoothPrinter';
 import { useBluetoothPrint } from '../../../../lib/print/useBluetoothPrint';
+import { isLitePlan } from '../../../../constants/freePlan';
 
 interface UseSalesCommunicationParams {
     currentUser: any;
@@ -189,7 +190,8 @@ export const useSalesCommunication = ({
             companyAddress: businessInfo?.address || 'Your Address',
             companyContact: businessInfo?.phoneNumber || 'Your Phone',
             companyEmail: businessInfo?.email || '',
-            companyLogoBase64: companyLogoBase64 || undefined,
+            // Free plan bills: no shop logo and no custom terms (paid plans unlock them)
+            companyLogoBase64: isLitePlan(currentUser?.plan) ? undefined : companyLogoBase64 || undefined,
             signatureBase64: billSettings.signatureBase64 || '',
             companyGstin: billSettings.companyGstin || businessInfo?.gstin || '',
             msmeNumber: billSettings.msmeNumber || '',
@@ -218,7 +220,7 @@ export const useSalesCommunication = ({
             // settings/bill is auto-provisioned with real defaults the first
             // time any user from the company loads the app (see
             // SettingsContext.tsx), so this is reliably populated by print time.
-            terms: billSettings.posTermsAndConditions || '',
+            terms: isLitePlan(currentUser?.plan) ? '' : billSettings.posTermsAndConditions || '',
             finalAmount: invoice.amount,
             expenses: invoice.expenses || [],
             advance: (() => {

@@ -229,7 +229,7 @@ export const AppRegistry: AppModule[] = [
             { path: ROUTES.PARTY_LEDGER, component: PartyLedger, permission: Permissions.ViewPartyLedger },
             { path: ROUTES.GALLA_HISAAB_TOOL, component: GallaHisaabTool, permission: Permissions.ViewSalesReport },
             { path: ROUTES.ITEM_SOLD_REPORT, component: ItemSoldReport, permission: Permissions.ViewItemSoldReport },
-            { path: ROUTES.USER_REPORT, component: UserReport, permission: Permissions.ViewSalesReport },
+            { path: ROUTES.USER_REPORT, component: UserReport, permission: Permissions.ViewUserReport },
             { path: ROUTES.EXPENSE_REPORT, component: ExpenseReport, permission: Permissions.ViewExpenseReport },
             { path: ROUTES.STOCK_TRANSFER, component: StockTransferReport, permission: Permissions.ViewStockTransferReport },
         ],

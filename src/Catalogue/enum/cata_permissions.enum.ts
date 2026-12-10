@@ -14,7 +14,7 @@ export enum Cata_Permissions {
     ViewSalesReport = 'ViewCatalogueSalesReport',
     ViewPNLReport = 'ViewCataloguePNLReport',
     ViewCustomerReport = 'ViewCatalogueCustomerReport',
-    ViewUserReport = 'ViewUserReport',
+    ViewUserReport = 'ViewCatalogueUserReport',
     ViewTaxReport = 'ViewCatalogueTaxReport',
     ViewStockTransferReport = 'ViewCatalogueStockTransferReport',
     ViewRestockReport = 'ViewCatalogueRestockReport',
@@ -23,8 +23,8 @@ export enum Cata_Permissions {
     ManageSalesSettings = 'manage_sales_settings',
     ManageBillSettings = 'manage_bill_settings',
     ManageCustomerPricing = 'cata_manage_customer_pricing',
-ManageLoyaltyPoints = 'cata_manage_loyalty_points',
-ManageOrderLimit = 'cata_manage_order_limit',            // NEW
+    ManageLoyaltyPoints = 'cata_manage_loyalty_points',
+    ManageOrderLimit = 'cata_manage_order_limit',            // NEW
     ManageItemSettings = 'ManageItemSettings',
     ManageUserSettings = 'ManageUserSettings',
     ManagePermissions = 'ManagePermissions',
@@ -57,6 +57,7 @@ const RENAMED_CATA_PERMISSION_VALUES: Record<string, Cata_Permissions> = {
     'ViewPNLReport': Cata_Permissions.ViewPNLReport, // -> 'ViewCataloguePNLReport', collided with core Permissions.ViewPNLReport
     'ViewCustomerReport': Cata_Permissions.ViewCustomerReport, // -> 'ViewCatalogueCustomerReport', collided with core Permissions.ViewCustomerReport
     'ViewTaxReport': Cata_Permissions.ViewTaxReport, // -> 'ViewCatalogueTaxReport', collided with core Permissions.ViewTaxReport
+    'ViewUserReport': Cata_Permissions.ViewUserReport, // -> 'ViewCatalogueUserReport', collided with core Permissions.ViewUserReport
     'ManageEditProfile': Cata_Permissions.ManageEditProfile, // -> 'ManageCatalogueEditProfile', collided with core Permissions.ManageEditProfile
     'ViewExpenseReport': Cata_Permissions.ViewExpenseReport, // -> 'ViewCatalogueExpenseReport', collided with core Permissions.ViewExpenseReport
     'ViewTopSoldItems': Cata_Permissions.ViewTopSoldItems, // -> 'ViewCatalogueTopSoldItems', collided with core Permissions.ViewTopSoldItems

@@ -507,6 +507,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
   // Add-ons show in both POS and Catalogue when enabled in Item settings
   const addOnsActive = !!(itemSettings as any)?.enableAddOns;
   const enableCustomFields = !!(itemSettings as any)?.enableCustomFields;
+  const enableItemPoints = !!(itemSettings as any)?.enableItemPoints;
   const { templates: addOnTemplates, loaded: addOnsLoaded } =
     useAddOnTemplates(addOnsActive ? currentUser?.companyId : undefined);
   // Needed to resolve a Location column value (e.g. "Warehouse A") to a godown id during bulk import.
@@ -521,6 +522,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
   const [purchaseDiscountMode, setPurchaseDiscountMode] = useState<DiscountMode>('percent');
   const [itemTax, setItemTax] = useState<string>('');
   const [itemAmount, setItemAmount] = useState<string>('');
+  const [itemPoints, setItemPoints] = useState<string>('');
   const [restockQuantity, setRestockQuantity] = useState<string>('');
   const [itemDescription, setItemDescription] = useState<string>('');
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
@@ -887,6 +889,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     if (!keep) { setItemDiscountMode('percent'); setPurchaseDiscountMode('percent'); }
     if (!keep) setItemTax('');
     setItemAmount('');
+    setItemPoints('');
     setRestockQuantity('');
     setItemDescription('');
     setHsnCode('');
@@ -1220,6 +1223,12 @@ const ItemAdd: React.FC<ItemAddProps> = ({
       setModal({ message: 'Sales Price cannot be greater than MRP', type: State.ERROR }); return;
     }
 
+    const pointsValue = enableItemPoints ? Math.floor(parseFloat(itemPoints) || 0) : 0;
+    if (pointsValue < 0) {
+      openCard('pricing');
+      setModal({ message: 'Points on sale cannot be negative.', type: State.ERROR }); return;
+    }
+
     if (itemSettings.requireImage && !imageFile && !imageUrl.trim()) {
       setModal({ message: 'Product Image is required.', type: State.ERROR }); return;
     }
@@ -1384,6 +1393,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
         barcode: finalBarcode,
         restockQuantity: parseQty(restockQuantity, itemUnit),
         moq: parseQty(moq, itemUnit) || 1,
+        salePoints: pointsValue,
         unit: itemUnit.trim(),
         unitMultiplier: currentMultiplier,
         packetSize: itemUnit === 'pkt' ? parseInt(packetSize, 10) : null,
@@ -2647,6 +2657,12 @@ const ItemAdd: React.FC<ItemAddProps> = ({
                       )}
                     </div>,
                     { div: true, hint: 'Sales price − purchase price' })}
+                  {enableItemPoints && fl('Points on sale',
+                    <div className="ai-field">
+                      <input type="number" min="0" step="1" value={itemPoints} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemPoints(e.target.value)} placeholder="0" />
+                      <i>pts</i>
+                    </div>,
+                    { hint: 'Customer earns this many points per unit sold' })}
                 </div>
               )}
             </div>

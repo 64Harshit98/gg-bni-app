@@ -487,6 +487,11 @@ export const OrderCard: React.FC<OrderCardProps> = ({
                                                 <p className="text-xs text-slate-500 mt-0.5">
                                                     ₹{money2(displayUnitPrice)} per {item.unit || "pcs"}
                                                 </p>
+                                                {Number(item.itemPoints) > 0 && (
+                                                    <p className="text-[11px] font-medium text-[#9a3412] mt-0.5 tabular-nums">
+                                                        {Number(item.itemPoints)} pts
+                                                    </p>
+                                                )}
                                             </div>
                                         </div>
                                         <p className="text-right text-[13px] tabular-nums text-slate-900">{remainingQty}</p>
@@ -596,6 +601,12 @@ export const OrderCard: React.FC<OrderCardProps> = ({
                         <span>Order total</span>
                         <span className="tabular-nums">₹{money2(total)}</span>
                     </div>
+                    {Number(Order.itemPointsTotal) > 0 && (
+                        <div className="flex justify-between items-center text-xs">
+                            <span className="text-slate-500">Points earned</span>
+                            <span className="font-semibold text-[#9a3412] tabular-nums">{Number(Order.itemPointsTotal)} pts</span>
+                        </div>
+                    )}
                 </div>
             )}
         </div>

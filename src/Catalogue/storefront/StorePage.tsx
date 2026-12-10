@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../../context/auth-context';
@@ -38,9 +38,28 @@ const StorePage: React.FC = () => {
         const withTier: Item = tier ? { ...item, mrp: tier.mrp, salesPrice: tier.salesPrice, discount: tier.discount ?? 0, tierLabel: tier.label, unitMultiplier: tier.quantity } as CartLineItem : item;
         cart.addToCart(withTier, tier?.id, findItemGroup(item, data?.groups || [])?.id, qty, addOns);
     };
-    const listed = useMemo(() => (data?.items || []).filter((i) => i.isListed === true), [data]);
-        const options = useItemOptions({
-        listed, settings, pricesVisible, requireLead: actions.requireLead, addLine,
+        const listed = useMemo(() => (data?.items || []).filter((i) => i.isListed === true), [data]);
+
+    // Add to cart ne lead popup khola ho toh details submit hote hi wahi item add hoga
+    const pendingAfterLead = useRef<(() => void) | null>(null);
+    const requireLead = (fn: () => void) => {
+        const run = () => {
+            if (pendingAfterLead.current !== run) return; // sirf ek baar chalega
+            pendingAfterLead.current = null;
+            fn();
+        };
+        pendingAfterLead.current = run;
+        actions.requireLead(run);
+    };
+    const handleLeadSubmit = (...args: Parameters<typeof actions.onLeadSubmit>) => {
+        actions.onLeadSubmit(...args);
+        pendingAfterLead.current?.();
+    };
+    // Popup submit kiye bina band hua toh pending add clear
+    useEffect(() => { if (!actions.leadOpen) pendingAfterLead.current = null; }, [actions.leadOpen]);
+
+    const options = useItemOptions({
+        listed, settings, pricesVisible, requireLead, addLine,
         quantityOf: cart.quantityOf,
         onLimit: (item, limit) => actions.setToast(`You can order up to ${limit} of ${item.name}.`),
     });
@@ -106,7 +125,7 @@ const StorePage: React.FC = () => {
     return (
         <div className={`flex min-h-[100dvh] flex-col bg-sf-canvas font-sans text-slate-900 ${cart.cartCount > 0 ? 'pb-24' : ''}`}>
             <LeadPopUp companyId={companyId} companyName={name} autoPopup={false} detailsOnly={!approvalEnabled}
-                forceOpen={actions.leadOpen} onLeadSubmit={actions.onLeadSubmit} />
+                forceOpen={actions.leadOpen} onLeadSubmit={handleLeadSubmit} />
             <StoreHeader name={name} logo={business.companyLogo} tagline={[business.businessCategory, business.city].filter(Boolean).join(' · ')}
                 homeTo={links.home()} cartCount={cart.cartCount} onCart={() => navigate(links.checkout())}
                 onAsk={() => actions.askQuestion()} search={search} />

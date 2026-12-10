@@ -26,6 +26,8 @@ export interface InvoiceItem {
   salesPrice?: number;
   discountPercentage?: number;
   addOnLines?: { name: string; price?: number }[];
+  /** Item-specific points this line earns for the customer. */
+  itemPoints?: number;
 }
 
 export interface Invoice {
@@ -74,8 +76,10 @@ export interface Invoice {
     stationFrom?: string;
     pinCode?: string;
   };
-    /** What this bill did to the customer's loyalty points (see lib/loyalty.ts). */
+  /** What this bill did to the customer's loyalty points (see lib/loyalty.ts). */
   loyalty?: import('../../lib/loyalty').SaleLoyalty | null;
+  /** Total item-specific points this bill gives the customer. */
+  itemPointsTotal?: number;
   /** Set when the bill came from an Excel/CSV import. */
   isImported?: boolean;
   /** True for item-wise imported bills (they never moved stock). */

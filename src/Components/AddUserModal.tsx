@@ -113,9 +113,9 @@ const TUTORIAL_KEY = 'addUserModalTutorialDone';
 
 // Shown only while the tutorial is running (never submitted)
 const SAMPLE_USER = {
-  fullName: 'Ravi Kumar',
-  phoneNumber: '9876543210',
-  email: 'ravi.kumar@gmail.com',
+  fullName: 'Sample User',
+  phoneNumber: '0000000000', // invalid on purpose: can never be a real number
+  email: 'name@example.com', // example.com is reserved for docs/examples
   password: 'Sample@123',
   role: ROLES.MANAGER, // shows a mix of allowed / not-allowed access items
 };

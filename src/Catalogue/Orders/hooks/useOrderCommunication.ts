@@ -43,6 +43,7 @@ interface BillItem {
     discount: number;
     discount2: number;
     addOnLines?: { name: string; price?: number }[];
+    itemPoints?: number;
 }
 
 // Builds the per-item array (with base64 images + discount-display math) used
@@ -98,6 +99,7 @@ const buildBillItems = async (
             discount: Number(effectiveDiscount1.toFixed(2)),
             discount2: Number(item.discount2 ?? 0),
             addOnLines: item.addOnLines,
+            itemPoints: Number(item.itemPoints) || 0,
         };
     }));
 };

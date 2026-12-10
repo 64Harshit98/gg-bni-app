@@ -43,7 +43,7 @@ const MIN_LONG_SIDE = 1800;
  * photos sideways), scales it into the range above, and re-encodes it as JPEG.
  * Falls back to the original file if the browser can't decode it.
  */
-const prepareImageForOcr = async (file: File): Promise<string> => {
+const prepareImageForOcr = async (file: Blob): Promise<string> => {
     try {
         const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' } as ImageBitmapOptions);
         const longSide = Math.max(bitmap.width, bitmap.height);
@@ -109,7 +109,7 @@ const buildExtractedData = (text: string, backendItems: BackendScanItem[]): Pars
 };
 
 // Helper to convert the physical File object into a Base64 string for the Cloud Function
-const fileToBase64 = (file: File): Promise<string> => {
+const fileToBase64 = (file: Blob): Promise<string> => {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.readAsDataURL(file);
@@ -122,15 +122,15 @@ export const useSmartScanner = () => {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [isScanning, setIsScanning] = useState(false);
     const [scannedData, setScannedData] = useState<ParsedData | null>(null);
+    // Image picked by the user, waiting for the "crop or not?" answer
+    const [pendingImage, setPendingImage] = useState<File | null>(null);
 
     // Initialize Firebase Functions
     const functions = getFunctions();
     const scanSmartInvoice = httpsCallable(functions, 'scanSmartInvoice');
 
-    const processFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-
+    // Runs the actual OCR (this is what processFile used to do)
+    const scanFile = async (file: File) => {
         setIsScanning(true);
         let extractedData: ParsedData | null = null;
 
@@ -183,11 +183,33 @@ export const useSmartScanner = () => {
             alert("Could not process the document automatically.");
         } finally {
             setIsScanning(false);
-            if (fileInputRef.current) fileInputRef.current.value = ''; // Reset input
         }
     };
 
+    // File input onChange: images wait for the crop prompt, everything else scans directly
+    const processFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (fileInputRef.current) fileInputRef.current.value = ''; // Reset input (same file can be picked again)
+        if (!file) return;
+
+        if (file.type.startsWith('image/')) {
+            setPendingImage(file);
+            return;
+        }
+        void scanFile(file);
+    };
+
+    // Called by the crop dialog with the original or the cropped image
+    const scanPendingImage = (file: File) => {
+        setPendingImage(null);
+        void scanFile(file);
+    };
+    const cancelPendingImage = () => setPendingImage(null);
+
     const clearScannedData = () => setScannedData(null);
 
-    return { fileInputRef, isScanning, scannedData, setScannedData, processFile, clearScannedData };
+    return {
+        fileInputRef, isScanning, scannedData, setScannedData, processFile, clearScannedData,
+        pendingImage, scanPendingImage, cancelPendingImage,
+    };
 };

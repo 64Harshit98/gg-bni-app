@@ -26,9 +26,11 @@ interface BarcodeScannerProps {
      * in one go. The parent closes the scanner (via `isOpen`) when the user taps
      * Done. Default false: stop after the first scan.
      */
-    continuous?: boolean;
+        continuous?: boolean;
     qrboxWidth?: number;
     qrboxHeight?: number;
+    /** Tailwind z-index class for the overlay. Default z-[1000]; pass a higher one when opened over a sheet. */
+    zIndexClass?: string;
 }
 
 interface ScanLogEntry {
@@ -115,9 +117,10 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
     isOpen,
     onClose,
     onScanSuccess,
-    continuous = false,
+       continuous = false,
     qrboxWidth,
     qrboxHeight,
+    zIndexClass = 'z-[1000]',
 }) => {
     const containerId = 'barcode-scanner-' + useId().replace(/[^a-zA-Z0-9_-]/g, '');
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -370,7 +373,7 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="Barcode scanner"
-            className="fixed inset-0 bg-black z-[1000] flex flex-col items-center px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+                        className={`fixed inset-0 bg-black ${zIndexClass} flex flex-col items-center px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]`}
         >
             <div className="w-full max-w-md flex items-center justify-between gap-2 text-white mb-3 shrink-0">
                 <p className="text-sm font-semibold truncate">

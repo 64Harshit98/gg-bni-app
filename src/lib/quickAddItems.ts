@@ -40,12 +40,14 @@ export interface QuickItemDetails {
     /** The other price: purchase price in Sales, sale price in Purchase. */
     extraPrice: number;
     quantity: number;
+    /** Optional barcode typed / scanned for the new item. Empty = auto barcode on save. */
+    barcode?: string;
 }
 
 /** Fields the inline NEW strip can change. `extraPrice` = purchase price (Sales) / sale price (Purchase). */
-export type NewItemField = 'name' | 'mrp' | 'tax' | 'extraPrice';
+export type NewItemField = 'name' | 'mrp' | 'tax' | 'extraPrice' | 'barcode';
 
-export const isNewItemLine =(line: { isNewItem?: boolean } | null | undefined): boolean =>
+export const isNewItemLine = (line: { isNewItem?: boolean } | null | undefined): boolean =>
     !!line && line.isNewItem === true;
 
 export const newTempProductId = (): string => `${NEW_ITEM_PREFIX}${crypto.randomUUID()}`;
@@ -122,6 +124,7 @@ export const itemDocFromPurchaseLine = (line: QuickAddLineBase): QuickItemDoc =>
         purchasePrice,
         ...NO_PRESET_DISCOUNTS,
         tax: num(line.taxRate ?? line.tax), // purchase lines keep GST in taxRate
+        barcode: String(line.barcode || '').trim(),
     };
 };
 
@@ -133,7 +136,7 @@ export const buildQuickItemPayload = (data: QuickItemDoc, barcode: string, compa
     itemGroupId: '',
     itemGroupIds: [] as string[],
     stock: 0, // the bill's own stock update (−sold / +purchased) runs right after in the same transaction
-        amount: 0,
+    amount: 0,
     barcode: data.barcode?.trim() || barcode,   // scanned code wins; else the reserved id
     restockQuantity: 0,
     moq: 1,
@@ -165,6 +168,7 @@ export const validateNewItemLines = <T extends QuickAddLineBase>(
     lines: T[],
     catalogueNames: string[],
     priceOf: (line: T) => number,
+    catalogueBarcodes: string[] = [],
 ): string | null => {
     const newLines = lines.filter(isNewItemLine);
     if (newLines.length === 0) return null;
@@ -181,6 +185,22 @@ export const validateNewItemLines = <T extends QuickAddLineBase>(
     if (clash.length > 0) {
         return `Already in your items: ${clash.map(l => l.name.trim()).join(', ')}. Pick it from search instead.`;
     }
+        const takenCodes = new Set(catalogueBarcodes.map(b => String(b).trim()).filter(Boolean));
+    const codeClash = newLines.filter(l => {
+        const code = String(l.barcode || '').trim();
+        return code && takenCodes.has(code);
+    });
+    if (codeClash.length > 0) {
+        return `Barcode already used by another item: ${codeClash.map(l => `${l.name.trim()} (${l.barcode})`).join(', ')}`;
+    }
+    const seenCodes = new Set<string>();
+    for (const l of newLines) {
+        const code = String(l.barcode || '').trim();
+        if (!code) continue;
+        if (seenCodes.has(code)) return `Barcode ${code} is used on two new items. Change one.`;
+        seenCodes.add(code);
+    }
+
     const seen = new Set<string>();
     for (const l of newLines) {
         const key = normalizeItemName(l.name);
@@ -278,7 +298,7 @@ export const remapNewItemIds = <T extends { id?: string; productId?: string; isN
         const rest: T = { ...line };
         delete rest.isNewItem;
         if (!temp) return rest;
-               const real = idMap.get(temp)!;
+        const real = idMap.get(temp)!;
         return {
             ...rest,
             productId: real,

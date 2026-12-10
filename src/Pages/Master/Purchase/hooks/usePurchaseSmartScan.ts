@@ -113,7 +113,10 @@ export const usePurchaseSmartScan = ({
     setModal,
     companyId,
 }: UsePurchaseSmartScanParams) => {
-    const { fileInputRef, isScanning, scannedData, setScannedData, processFile, clearScannedData } = useSmartScanner();
+    const {
+        fileInputRef, isScanning, scannedData, setScannedData, processFile, clearScannedData,
+        pendingImage, scanPendingImage, cancelPendingImage,
+    } = useSmartScanner();
     const [showScannerModal, setShowScannerModal] = useState(false);
     const [isScannerOpen, setIsScannerOpen] = useState(false);
 
@@ -259,6 +262,7 @@ export const usePurchaseSmartScan = ({
 
     return {
         fileInputRef, isScanning, scannedData, setScannedData, processFile, clearScannedData,
+        pendingImage, scanPendingImage, cancelPendingImage,
         scanResolutions,
         showScannerModal, setShowScannerModal,
         isScannerOpen, setIsScannerOpen,

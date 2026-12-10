@@ -88,6 +88,7 @@ export const DESTINATIONS: Destination[] = [
   { label: 'Item Settings', hint: 'Item preferences', to: ROUTES.ITEMSETTING },
   { label: 'Bill Settings', hint: 'Invoice / bill format', to: ROUTES.BILLSETTING, keywords: 'invoice print' },
   { label: 'Barcode Settings', hint: 'Barcode label settings', to: ROUTES.BARCODE_SETTING },
+    { label: 'Company Setup', hint: 'Import sales, purchases and expenses', to: ROUTES.COMPANY_SETUP, keywords: 'import excel csv migrate data setup reset', ownerOnly: true },
 
   // --- Others ---
   { label: 'Plans', hint: 'Manage your subscription', to: ROUTES.SUBSCRIPTION_PAGE, keywords: 'subscription upgrade' },
@@ -140,7 +141,7 @@ export const CATALOGUE_DESTINATIONS: Destination[] = [
   { label: 'Sales Settings', hint: 'Sales preferences', to: `${C}/${ROUTES.CATA_SALE_SETTING}` },
   { label: 'Bill Settings', hint: 'Invoice format', to: `${C}/${ROUTES.CATA_BILL_SETTING}` },
   { label: 'Party Pricing', hint: 'Fixed discount per customer', to: `${C}/${ROUTES.CATA_CUSTOMER_PRICING}`, keywords: 'customer party discount special price dealer wholesale rate' },
-    { label: 'Order Limits', hint: 'Max quantity per item a customer can order', action: 'order-limits', keywords: 'maximum max quantity qty limit restrict cap', permission: Cata_Permissions.ManageOrderLimit },
+  { label: 'Order Limits', hint: 'Max quantity per item a customer can order', action: 'order-limits', keywords: 'maximum max quantity qty limit restrict cap', permission: Cata_Permissions.ManageOrderLimit },
   { label: 'Loyalty Settings', hint: 'Earn and redeem rules for customer points', to: `${C}/${ROUTES.CATA_LOYALTY_SETTING}`, keywords: 'loyalty points reward redeem earn' },
   { label: 'Customer Points', hint: 'Loyalty balances and history', to: `${C}/${ROUTES.CATA_LOYALTY_POINTS}`, keywords: 'loyalty points reward balance customer' },
   { label: 'Item Settings', hint: 'Item preferences', to: `${C}/${ROUTES.CATA_ITEM_SETTING}` },

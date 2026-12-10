@@ -97,6 +97,9 @@ export const PLAN_ALLOWED_FEATURES: Record<string, Partial<Record<keyof SalesSet
     },
     'enterprise': {
         allowedViews: ['list', 'card', 'calculator']
+    },
+    'enterprise_lite': {
+        allowedViews: ['list', 'card', 'calculator']
     }
 };
 

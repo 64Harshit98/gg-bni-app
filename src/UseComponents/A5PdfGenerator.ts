@@ -3,7 +3,7 @@ import autoTable from "jspdf-autotable";
 import { makeBillUpiQr, qrPayAmount, scanToPayLabel } from "./upiQr";
 import { ACTION } from "../enums";
 import type { InvoiceData } from "./pdfGenerator";
-import { drawWatermark } from "../Components/pdfWatermark";
+import { drawWatermark, shouldDrawWatermark } from "../Components/pdfWatermark";
 import { splitAddOns, reserveAddOnSpace, nameWithBase, drawAddOnText } from './addOnText';
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from './textToImage';
 import { loyaltyBillLine } from './loyaltyBillLine';
@@ -984,7 +984,7 @@ export const generateA5Invoice = async (
         }
     }
 
-    if ((data as any).enableWatermark !== false) {
+    if (shouldDrawWatermark((data as any).enableWatermark)) {
         const totalPages = (doc as any).getNumberOfPages();
         for (let i = 1; i <= totalPages; i++) {
             doc.setPage(i);

@@ -114,5 +114,7 @@ export interface SalesInvoice {
     userId?: string;
     companyId?: string;
     voucherName?: string;
+    /** IST month ("2027-01") whose usage counter this bill bumped. Checked by firestore.rules. */
+    usageMonth?: string;
     [key: string]: any;
 }

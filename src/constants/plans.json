@@ -1,0 +1,28 @@
+{
+  "_note": "Subscription plans and prices (pre-GST). Two copies must match: functions/lib/plans.json and src/constants/plans.json (checked by src/constants/planCatalog.test.ts).",
+  "taxRate": 0.18,
+  "order": ["pos_pro", "enterprise", "catalogue_pro", "pos_basic"],
+  "termDays": { "1y": 365, "3y": 1095 },
+  "plans": {
+    "pos_pro": {
+      "name": "POS",
+      "tagline": "Billing, stock, purchases, staff and reports",
+      "prices": { "1y": 2999, "3y": 4999 }
+    },
+    "enterprise": {
+      "name": "Enterprise",
+      "tagline": "POS + Catalogue: billing and your online store",
+      "prices": { "1y": 4999, "3y": 9999 }
+    },
+    "catalogue_pro": {
+      "name": "Catalogue",
+      "tagline": "Your online store and orders",
+      "prices": { "1y": 3999, "3y": 7999 }
+    },
+    "pos_basic": {
+      "name": "Calci",
+      "tagline": "Only for carts and thelas, billing without items",
+      "prices": { "1y": 999, "3y": 2499 }
+    }
+  }
+}

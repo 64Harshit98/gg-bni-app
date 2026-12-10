@@ -355,7 +355,8 @@ const SuperAdminDashboard: React.FC = () => {
                           <p className="font-semibold text-gray-900">{fmtDate(c.expiry)}</p>
                           {st === 'check_date' ? <p className="text-xs font-semibold text-purple-600">looks wrong — check</p>
                             : st === 'expired' ? <p className="text-xs font-semibold text-red-600">expired {d !== null ? `${Math.abs(d)} days ago` : ''}</p>
-                              : <p className="text-xs text-green-700">{isPaying(c) ? 'paid' : c.isTrial ? 'trial' : 'active'} · {d} days left</p>}
+                              : c.isFree ? <p className="text-xs text-green-700">free plan</p>
+                                : <p className="text-xs text-green-700">{isPaying(c) ? 'paid' : c.isTrial ? 'trial' : 'active'} · {d} days left</p>}
                         </td>
                         <td className="py-3">
                           <div className="flex items-center gap-1.5">

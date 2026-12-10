@@ -14,6 +14,7 @@ import { ACTION } from '../../../enums/action.enum';
 import type { Item } from '../../../constants/models';
 import type { Order } from '../orders.types';
 import { CatalogueBill, prepareCatalogueBillData } from '../../CatalogueBill/CatalogueBill';
+import { isLitePlan } from '../../../constants/freePlan';
 
 interface UseOrderCommunicationParams {
     currentUser: any;
@@ -404,7 +405,8 @@ export const useOrderCommunication = ({
 
             const preparedData = await prepareCatalogueBillData({
                 ...rawBillData,
-                isEstimate: billType === 'estimate'
+                isEstimate: billType === 'estimate',
+                freePlanBill: isLitePlan(currentUser?.plan),
             });
 
             if (action === ACTION.PRINT) {
@@ -464,7 +466,8 @@ export const useOrderCommunication = ({
 
             const preparedData = await prepareCatalogueBillData({
                 ...rawBillData,
-                isEstimate: billType === 'estimate'
+                isEstimate: billType === 'estimate',
+                freePlanBill: isLitePlan(currentUser?.plan),
             });
 
             const pdfBlob = await CatalogueBill(preparedData, "blob");
@@ -555,7 +558,8 @@ export const useOrderCommunication = ({
 
             const preparedData = await prepareCatalogueBillData({
                 ...rawBillData,
-                isEstimate: billType === 'estimate'
+                isEstimate: billType === 'estimate',
+                freePlanBill: isLitePlan(currentUser?.plan),
             });
 
             const pdfBlob = await CatalogueBill(preparedData, "blob");
@@ -646,7 +650,8 @@ export const useOrderCommunication = ({
 
             const preparedData = await prepareCatalogueBillData({
                 ...rawBillData,
-                isEstimate: billType === 'estimate'
+                isEstimate: billType === 'estimate',
+                freePlanBill: isLitePlan(currentUser?.plan),
             });
 
             const pdfBlob = await CatalogueBill(preparedData, "blob");
@@ -734,7 +739,8 @@ export const useOrderCommunication = ({
 
             const preparedData = await prepareCatalogueBillData({
                 ...rawBillData,
-                isEstimate: billType === 'estimate'
+                isEstimate: billType === 'estimate',
+                freePlanBill: isLitePlan(currentUser?.plan),
             });
 
             const pdfBlob = await CatalogueBill(preparedData, "blob");
@@ -811,7 +817,8 @@ export const useOrderCommunication = ({
 
             const preparedData = await prepareCatalogueBillData({
                 ...rawBillData,
-                isEstimate: billType === 'estimate'
+                isEstimate: billType === 'estimate',
+                freePlanBill: isLitePlan(currentUser?.plan),
             });
 
             const pdfBlob = await CatalogueBill(preparedData, "blob");

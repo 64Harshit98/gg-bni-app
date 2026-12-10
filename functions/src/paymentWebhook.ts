@@ -157,6 +157,9 @@ interface PaymentOrder {
     targetCollection?: string;
     targetDocId?: string;
     planId?: string;
+    /** Subscription orders: the pack to switch to and its term (planId is "{pack}:{term}"). */
+    pack?: string;
+    planTerm?: string;
     planDays?: number;
     planQuota?: number;
     waKind?: "sellar" | "official";
@@ -381,9 +384,14 @@ export const paymentWebhook = onRequest(
                         targetRef,
                         {
                             expiryDate: admin.firestore.Timestamp.fromDate(newExpiryDate),
-                            pack: order.planId,
+                            // Orders made before 1y/3y plans carry a bare pack in planId.
+                            pack: order.pack || order.planId.split(":")[0],
+                            planTerm: order.planTerm || "1y",
                             validity: "active",
                             isTrial: false,
+                            // Paid once: when this plan ends the shop is locked, not moved to the free plan.
+                            hasPaid: true,
+                            paidAt: admin.firestore.FieldValue.serverTimestamp(),
                         },
                         {merge: true}
                     );

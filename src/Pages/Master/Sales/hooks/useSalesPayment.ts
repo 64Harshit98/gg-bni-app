@@ -13,6 +13,8 @@ import type { Item } from '../../../../constants/models';
 import { addOnStockOf, roundQty } from '../../../../constants/models';
 import type { User } from '../../../../Role/permission';
 import { State } from '../../../../enums';
+import { FREE_LIMITS, ITEM_LIMIT_MESSAGE, isLitePlan } from '../../../../constants/freePlan';
+import { FreeLimitError, readUsageInTxn, usageTotalsRef } from '../../../../lib/planUsage';
 import { ROUTES } from '../../../../constants/routes.constants';
 import { peekNextInvoiceNumber, getFinancialYear, nextNumberFromCounter } from '../../../../UseComponents/InvoiceCounter';
 import type { PaymentCompletionData } from '../../../../Components/PaymentDrawer';
@@ -438,6 +440,12 @@ export const useSalesPayment = ({
         let itemsForDb = finalizedItems;
         let createdItems: Item[] = [];
         const reserveAndRemapNewItems = async (transaction: Transaction) => {
+            // Free plan: quick-added items count toward the 100-item limit.
+            if (tempNewItemIds.length && isLitePlan(currentUser.plan)) {
+                const totals = await transaction.get(usageTotalsRef(db, resolvedCompanyId));
+                const itemCount = Number(totals.data()?.items) || 0;
+                if (itemCount + new Set(tempNewItemIds).size > FREE_LIMITS.items) throw new FreeLimitError('items');
+            }
             const reservation = await reserveNewItemIdsInTxn(transaction, db, resolvedCompanyId, tempNewItemIds);
             itemsForDb = remapNewItemIds(finalizedItems, reservation.idMap);
             const docs = newItemDocs(items, reservation.idMap, itemDocFromSalesLine);
@@ -537,10 +545,16 @@ export const useSalesPayment = ({
                 const counterRef = doc(db, 'companies', resolvedCompanyId, 'counters', 'invoiceCounter');
                 const settingsRef = doc(db, 'companies', resolvedCompanyId, 'settings', 'sales-settings');
 
-                const [counterDoc, settingsDoc] = await Promise.all([
+                // Monthly bill counter (free plan limit). Every new bill bumps it;
+                // firestore.rules rejects a free shop's bill past the limit.
+                const [counterDoc, settingsDoc, usage] = await Promise.all([
                     transaction.get(counterRef),
-                    transaction.get(settingsRef)
+                    transaction.get(settingsRef),
+                    readUsageInTxn(transaction, db, resolvedCompanyId, 'sales'),
                 ]);
+                if (isLitePlan(currentUser.plan) && usage.used >= FREE_LIMITS.salesPerMonth) {
+                    throw new FreeLimitError('sales');
+                }
 
                 const prefix = settingsDoc.exists() ? (settingsDoc.data().voucherPrefix || 'INV') : 'INV';
                 const nextNumber = nextNumberFromCounter(counterDoc.exists() ? counterDoc.data() : null);
@@ -583,9 +597,11 @@ export const useSalesPayment = ({
                 saleData.userId = currentUser.uid;
                 saleData.companyId = resolvedCompanyId;
                 saleData.voucherName = salesSettings?.voucherName ?? 'Sales';
+                saleData.usageMonth = usage.key;
 
                 const newSaleRef = doc(collection(db, "companies", resolvedCompanyId, "sales"));
                 transaction.set(newSaleRef, sanitizeForFirestore(saleData));
+                usage.bump();
                 transaction.set(registryRef, { saleId: newSaleRef.id, createdAt: serverTimestamp() });
 
                 if (counterNext !== null) {
@@ -814,7 +830,13 @@ export const useSalesPayment = ({
         } catch (e: any) {
             console.error("Save error:", e?.code, e?.message);
 
-            if (e instanceof LoyaltyBalanceError) {
+            if (e instanceof FreeLimitError) {
+                // Keep the drawer open with the bill intact; the Sales page
+                // shows the upgrade card from usePlanUsage as well.
+                throw new Error(e.limit === 'items'
+                    ? `${ITEM_LIMIT_MESSAGE} Pick the item from your list instead of adding a new one.`
+                    : `All ${FREE_LIMITS.salesPerMonth} free bills for this month are used. Upgrade to keep billing, or wait till the 1st.`);
+            } else if (e instanceof LoyaltyBalanceError) {
                 // Re-throw so the payment drawer stays open (with the customer and
                 // payments still filled in) and shows this message.
                 throw new Error(`${e.message} The points may have been used on another bill — please lower the points used.`);

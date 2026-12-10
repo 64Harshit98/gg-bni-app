@@ -10,6 +10,9 @@ import { normalizePlan } from '../../context/Plan';
 import { Modal } from '../../constants/Modal';
 import { useNavigate } from 'react-router';
 import BackButton from '../../Components/BackButton';
+import { WATERMARK_ALWAYS_ON } from '../../Components/pdfWatermark';
+import PlanLockNote from '../../Components/plan/PlanLockNote';
+import { isLitePlan } from '../../constants/freePlan';
 import {
     BillPaper,
     DEFAULT_TERMS_AND_CONDITIONS,
@@ -990,7 +993,8 @@ const BillSettings: React.FC = () => {
                             />
                         </div>
 
-                        {/* Watermark toggle */}
+                        {/* Watermark toggle: hidden while every bill carries the watermark */}
+                        {!WATERMARK_ALWAYS_ON && (
                         <div className={`${OPT} ${optBg(chg.watermark)}`}>
                             <div>
                                 <div className={OPT_T}><Icon name="doc" />Show watermark{chg.watermark && <ChangedTag />}</div>
@@ -1001,6 +1005,7 @@ const BillSettings: React.FC = () => {
                                 onChange={v => setSettings(prev => ({ ...prev, enableWatermark: v }))}
                             />
                         </div>
+                        )}
 
                         {/* Discount display format */}
                         <div className={`${OPT} ${optBg(chg.discount)}`}>
@@ -1164,9 +1169,13 @@ const BillSettings: React.FC = () => {
                         />
                         <div className={`${OPT} ${optBg(chg.terms)}`}>
                             <div className={OPT_X}>
+                                {isLitePlan(currentUser?.plan) && (
+                                    <PlanLockNote feature="billLook">Bills on the free plan print without your terms and logo.</PlanLockNote>
+                                )}
                                 {chg.terms && <div><ChangedTag /></div>}
                                 <textarea
                                     name="termsAndConditions"
+                                    disabled={isLitePlan(currentUser?.plan)}
                                     value={settings.termsAndConditions}
                                     onChange={handleChange}
                                     rows={5}

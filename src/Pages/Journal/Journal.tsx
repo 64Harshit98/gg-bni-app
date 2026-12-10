@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { db } from '../../lib/Firebase';
 import {
   doc,
@@ -31,6 +31,9 @@ import { useWhatsappProvider } from '../Additional/Whatsapp/useWhatsappProvider'
 import { useCatalogueData } from '../../context/CatalogueDataContext';
 import { printItemLabels } from '../../lib/printLabels';
 import { usePurchaseCommunication } from '../Master/Purchase/hooks/usePurchaseCommunication';
+import { isLitePlan } from '../../constants/freePlan';
+import UsageMeter from '../../Components/plan/UsageMeter';
+import PlanLockNote from '../../Components/plan/PlanLockNote';
 // ─── Total tutorial steps for Journal ───────────────────────────────────────
 const TOTAL_STEPS = 6;
 
@@ -207,7 +210,7 @@ const Journal: React.FC = () => {
     dateFilters,
     handleDateFilterSelect,
     handleInvoiceClick,
-  } = useJournalList({ companyId: currentUser?.companyId, isTutorialActive });
+  } = useJournalList({ companyId: currentUser?.companyId, isTutorialActive, isLite: isLitePlan(currentUser?.plan) });
 
   // Single source of truth for which WhatsApp sender is connected — same hook
   // InvoiceActionSheet uses, so only one Remind/"Send on WhatsApp" button ever
@@ -729,6 +732,16 @@ const Journal: React.FC = () => {
             hasPermission={hasPermission}
             summary={summary}
           />
+          {/* Free plan: bills used, and where older bills went */}
+          {isLitePlan(currentUser?.plan) && !isTutorialActive && (
+            <div className="grid gap-2 px-4 pt-3 lg:px-6">
+              <UsageMeter kind="bills" />
+              <PlanLockNote feature="history">
+                Showing today and this month, plus every unpaid bill. Older bills are in{' '}
+                <Link to={ROUTES.DATA_EXPORT} className="font-semibold text-[#155dfc]">Export my data</Link>.
+              </PlanLockNote>
+            </div>
+          )}
         </div>
 
         {/* ── LIST (left) + DETAIL (right, desktop only): each scrolls inside its own card ── */}

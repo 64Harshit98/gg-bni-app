@@ -6,6 +6,7 @@ import { Spinner } from '../../constants/Spinner';
 import { resetPassword } from '../../lib/AuthOperations';
 import { useEmailCheck } from '../../lib/useEmailCheck';
 import { useAuth } from '../../context/auth-context';
+import WhatsAppReset from './WhatsAppReset';
 import {
   AccountSafeNote,
   AccountSafePanel,
@@ -23,6 +24,7 @@ const ForgotPasswordPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentTo, setSentTo] = useState<string | null>(null);
+  const [method, setMethod] = useState<'whatsapp' | 'email'>('whatsapp');
   const emailCheck = useEmailCheck(email);
 
   const handleReset = async (e: React.FormEvent) => {
@@ -76,7 +78,24 @@ const ForgotPasswordPage: React.FC = () => {
         </Link>
 
         <div className="rounded-sm border border-line bg-white shadow-card">
-          {sentTo ? (
+          {/* WhatsApp first: most shops remember their number, not their email */}
+          <div className="grid grid-cols-2 gap-0.5 border-b border-line p-1.5" role="tablist" aria-label="Reset with">
+            {([['whatsapp', 'Mobile (WhatsApp)'], ['email', 'Email']] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={method === id}
+                onClick={() => { setMethod(id); setError(null); }}
+                className={`h-10 rounded-sm text-sm font-medium ${method === id ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-50'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {method === 'whatsapp' ? (
+            <WhatsAppReset />
+          ) : sentTo ? (
             <div role="status" className="flex flex-col gap-5 px-5 py-5 lg:px-7 lg:py-6">
               <CardHeading icon={MailCheck} tone="green" title="Check your email" subtitle="The link is on its way." />
               <p className="text-sm leading-[21px] text-slate-600">

@@ -7,6 +7,7 @@ import {
 import { useAuth } from "./auth-context"; // Adjust path if necessary
 import { safeGetJSON, safeSetJSON } from "../lib/safeStorage";
 import { subscribeOrders } from "../Catalogue/Orders/ordersSync";
+import { usePlanUsage } from "../lib/planUsage";
 
 interface Notification {
   id: string;
@@ -153,6 +154,35 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }
     });
   }, [currentUser?.companyId]);
+
+  // ------------------------------------------------------------------
+  // 3. FREE PLAN: an order held past the monthly limit
+  // ------------------------------------------------------------------
+  // Held orders can't be read until the shop upgrades, so this rings and
+  // says "an order is waiting" without any customer or amount details.
+  const planUsage = usePlanUsage();
+  useEffect(() => {
+    const companyId = currentUser?.companyId;
+    if (!companyId || !planUsage.isLite || planUsage.loading) return;
+    const key = `seenHeldOrders_${companyId}_${planUsage.monthKey}`;
+    const seen = safeGetJSON<number | null>(key, null);
+    const held = planUsage.heldOrders;
+    // First look this month (or a fresh device): remember the count quietly.
+    if (seen === null || held <= seen) {
+      if (seen === null || held < seen) safeSetJSON(key, held);
+      return;
+    }
+    safeSetJSON(key, held);
+    if (!audioRef.current) audioRef.current = new Audio('/notification.mp3');
+    audioRef.current.currentTime = 0;
+    audioRef.current.play().catch(console.error);
+    const waiting = held === 1 ? "A new order is waiting" : `${held} orders are waiting`;
+    setDoc(
+      doc(db, "companies", companyId, "notifications", `notif_HELD_${planUsage.monthKey}_${held}`),
+      { message: `🔒 ${waiting}. Upgrade to open ${held === 1 ? "it" : "them"}.`, status: "HELD_ORDER", read: false, createdAt: serverTimestamp(), amount: 0 },
+      { merge: true },
+    ).catch(err => console.error("Failed to save held-order notification:", err));
+  }, [currentUser?.companyId, planUsage.isLite, planUsage.loading, planUsage.heldOrders, planUsage.monthKey]);
 
   useEffect(() => {
     if (!currentUser?.companyId) return;

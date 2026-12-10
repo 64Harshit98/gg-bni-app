@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import { shouldDrawWatermark } from '../../Components/pdfWatermark';
 
 // Sample bill drawn with the same layouts as the real printed bills. Used by the
 // Bill settings preview and the bill slideshow on the sign-up business details page.
@@ -106,7 +107,7 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
     const today = new Date().toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
     const showPhotos = !!settings.enableItemImages;
     // Default ON: only an explicit `false` hides the watermark (matches the PDF generators).
-    const showWatermark = settings.enableWatermark !== false;
+    const showWatermark = shouldDrawWatermark(settings.enableWatermark);
 
     const qr = upi ? (
         <div className="inline-grid justify-items-center text-[9px]">

@@ -12,6 +12,7 @@ import { safeGet, safeRemove, safeSet } from '../../lib/safeStorage';
 import { randomId, readSavedCart } from './buyerStorage';
 import { getMaxOrderQty } from './productState';
 import { getLeadData, isLeadSubmitted, type CartLineItem } from './storefront.utils';
+import { isFreeStore } from './storefrontPlan';
 
 export type CartLine = { item: Item; quantity: number };
 
@@ -71,6 +72,7 @@ export const useStorefrontCart = ({ companyId, settings, allItems, currentUser }
 
     const syncToUpcoming = useCallback(async (updatedCart: CartLine[]) => {
         if (!companyId || updatedCart.length === 0) return;
+        if (isFreeStore()) return; // Upcoming carts are a paid feature
         if (approvalEnabled && !isLeadSubmitted()) return;
 
         try {

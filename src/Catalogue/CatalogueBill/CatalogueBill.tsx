@@ -6,7 +6,7 @@ import { resolveCompanyLogoBase64 } from "../hooks/useCompanyLogo";
 import { generateA5Invoice } from "../../UseComponents/A5PdfGenerator";
 import { ACTION } from "../../enums/index";
 import { makeBillUpiQr, qrPayAmount, scanToPayLabel } from '../../UseComponents/upiQr';
-import { drawWatermark } from "../../Components/pdfWatermark";
+import { drawWatermark, shouldDrawWatermark } from "../../Components/pdfWatermark";
 import { splitAddOns, nameWithBase, reserveAddOnSpace, drawAddOnText } from "../../UseComponents/addOnText";
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from "../../UseComponents/textToImage";
 import { loyaltyBillLine, type BillLoyalty } from "../../UseComponents/loyaltyBillLine";
@@ -972,7 +972,7 @@ export const CatalogueBill = async (
       renderPage(true);
     }
   }
-  if (data.enableWatermark !== false) {
+  if (shouldDrawWatermark(data.enableWatermark)) {
     const totalPages = (doc as any).getNumberOfPages();
     for (let i = 1; i <= totalPages; i++) {
       doc.setPage(i);
@@ -1122,8 +1122,10 @@ export const prepareCatalogueBillData = async (invoiceData: any) => {
       console.error("Catalogue company fetch error:", err);
     }
   }
-  let logoBase64 = invoiceData.companyLogoBase64 || "";
-  if (!logoBase64 && invoiceData.companyId) {
+  // Free plan bills: no shop logo and no custom terms (paid plans unlock them)
+  const freePlanBill = invoiceData.freePlanBill === true;
+  let logoBase64 = freePlanBill ? "" : invoiceData.companyLogoBase64 || "";
+  if (!freePlanBill && !logoBase64 && invoiceData.companyId) {
     try {
       logoBase64 = await resolveCompanyLogoBase64(invoiceData.companyId) || "";
     } catch (err) {
@@ -1205,7 +1207,7 @@ export const prepareCatalogueBillData = async (invoiceData: any) => {
     // is now auto-provisioned with real defaults the first time any user from
     // the company loads the app (see SettingsContext.tsx), so by the time
     // anyone reaches print, this field is reliably populated.
-    termsAndConditions: billSettings.catalogueTermsAndConditions || '',
+    termsAndConditions: freePlanBill ? '' : billSettings.catalogueTermsAndConditions || '',
     signatureBase64: billSettings.signatureBase64 || "",
     enableTriplicate: billSettings.enableTriplicate || false,
     enableWatermark: billSettings.enableWatermark ?? true,

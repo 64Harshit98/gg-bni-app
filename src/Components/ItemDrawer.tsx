@@ -28,6 +28,8 @@ import { ItemStockLocations } from './ItemStockLocation';
 import SearchableSelect from './SearchableSelect';
 import { UnitConversionModal } from './UnitConversionModal';
 import { validateUnitConversion, alternateUnitsFor, LOOSE_UNITS, isLooseUnit, roundQty, describeConversion, type UnitConversion } from '../constants/models';
+import { isLitePlan, LIVE_LIMIT_MESSAGE } from '../constants/freePlan';
+import { liveSlotsLeft } from '../lib/planUsage';
 
 interface ItemEditDrawerProps {
     item: Item | null;
@@ -894,6 +896,16 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
             openCard('stock');
             setModal({ message: 'Restock Level is required.', type: State.ERROR });
             return;
+        }
+
+        // Free plan: at most 25 live products (checked only when going live)
+        if (formData.isListed === true && item.isListed !== true && isLitePlan(currentUser?.plan)) {
+            const slots = await liveSlotsLeft(db, companyId, currentUser?.plan).catch(() => Infinity);
+            if (slots <= 0) {
+                setModal({ message: LIVE_LIMIT_MESSAGE, type: State.ERROR });
+                setIsSaving(false);
+                return;
+            }
         }
 
         // 👇 NEW — same validation jaisi ItemAdd.tsx mein hai

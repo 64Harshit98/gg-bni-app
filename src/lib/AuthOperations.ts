@@ -47,10 +47,12 @@ export const registerUserWithDetails = async (
   salesSettings: any,
   catalogueSalesSettings: any,
   items: any[] = [],
-  finalReferralCode: string | null = null
+  finalReferralCode: string | null = null,
+  otpToken: string | null = null,
 ): Promise<any> => {
   const register = httpsCallable(getFunctions(), 'registerCompanyAndUser', { timeout: 120_000 });
   const payload = {
+    otpToken,
     name,
     phoneNumber,
     email,
@@ -76,7 +78,8 @@ export const registerUserWithDetails = async (
       // "Already exists" or a lost reply can both mean the company was made (by an
       // earlier tap, or this one). If the login works with this password, it's
       // theirs: finish instead of showing an error.
-      if (code === 'functions/already-exists' || transient) {
+      const isEmailTaken = code === 'functions/already-exists' && (error as CallError)?.message === 'Email registered.';
+      if (isEmailTaken || transient) {
         if (await signInIfRegistered(email, password)) {
           clearOnboardingDraft();
           return { status: 'recovered' };
@@ -103,8 +106,8 @@ export const registerUserWithDetails = async (
 
 /** A sign-up failure with a message to show as-is, and the field it belongs to. */
 export class SignupError extends Error {
-  field: 'email' | 'referral' | null;
-  constructor(message: string, field: 'email' | 'referral' | null = null) {
+  field: 'email' | 'referral' | 'phone' | 'gstin' | null;
+  constructor(message: string, field: 'email' | 'referral' | 'phone' | 'gstin' | null = null) {
     super(message);
     this.name = 'SignupError';
     this.field = field;
@@ -125,6 +128,13 @@ type CallError = { code?: string; message?: string } | null | undefined;
 
 const signupErrorFrom = (error: unknown): SignupError => {
   const { code, message } = (error as CallError) ?? {};
+  if (code === 'functions/failed-precondition' && message === 'PHONE_NOT_VERIFIED') {
+    return new SignupError('Verify your mobile number again with the WhatsApp code, then finish setup.', 'phone');
+  }
+  if (code === 'functions/already-exists' && message && message !== 'Email registered.') {
+    // One shop per mobile number and per GSTIN; the server says which.
+    return new SignupError(message, /^This GSTIN/.test(message) ? 'gstin' : 'phone');
+  }
   if (code === 'functions/already-exists') {
     return new SignupError('This email already has a Sellar account. Log in with it, or go back and use a different email.', 'email');
   }
@@ -152,13 +162,13 @@ const signInIfRegistered = async (email: string, password: string): Promise<bool
   return false;
 };
 
-export type SignupCheck = { emailTaken?: boolean; referralValid?: boolean };
+export type SignupCheck = { emailTaken?: boolean; referralValid?: boolean; phoneTaken?: boolean; gstinTaken?: boolean };
 
 /**
  * Live check for the sign-up form: is the email free, does the referral code exist.
  * Null when the check itself couldn't run — the form shouldn't block on that.
  */
-export const checkSignupDetails = async (details: { email?: string; referralCode?: string }): Promise<SignupCheck | null> => {
+export const checkSignupDetails = async (details: { email?: string; referralCode?: string; phone?: string; gstin?: string }): Promise<SignupCheck | null> => {
   try {
     const check = httpsCallable(getFunctions(), 'checkSignupDetails', { timeout: 15_000 });
     return (await check(details)).data as SignupCheck;
@@ -166,6 +176,43 @@ export const checkSignupDetails = async (details: { email?: string; referralCode
     console.warn('Sign-up check unavailable:', error);
     return null;
   }
+};
+
+// ─── WhatsApp OTP: sign-up and forgot password ───
+
+export type OtpSent = { sentTo: string; expiresInSec: number; resendInSec: number } | { skipped: true };
+export type OtpCheck = { ok: true; token?: string; email?: string } | { ok: false; reason: 'wrong' | 'expired' | 'locked' | 'none'; triesLeft?: number };
+
+/** Readable message from a callable error (the server's own text when it sent one). */
+export const callErrorMessage = (error: unknown, fallback: string): string => {
+  const { code, message } = (error as CallError) ?? {};
+  if (code && code !== 'functions/internal' && code !== 'functions/unknown' && message) return message;
+  return fallback;
+};
+
+/** Sends a 6-digit code to the number on WhatsApp. `skipped` when sign-up OTP isn't set up. */
+export const sendPhoneOtp = async (phone: string, purpose: 'signup' | 'reset'): Promise<OtpSent> => {
+  const send = httpsCallable(getFunctions(), 'sendPhoneOtp', { timeout: 30_000 });
+  return (await send({ phone, purpose })).data as OtpSent;
+};
+
+/** Sign-up: checks the code; on success returns a token for registration. */
+export const verifySignupOtp = async (phone: string, code: string): Promise<OtpCheck> => {
+  const verify = httpsCallable(getFunctions(), 'verifySignupOtp', { timeout: 20_000 });
+  return (await verify({ phone, code })).data as OtpCheck;
+};
+
+/** Forgot password: checks the code and sets the new password; returns the login email. */
+export const resetPasswordWithOtp = async (phone: string, code: string, newPassword: string): Promise<OtpCheck> => {
+  const reset = httpsCallable(getFunctions(), 'resetPasswordWithOtp', { timeout: 30_000 });
+  return (await reset({ phone, code, newPassword })).data as OtpCheck;
+};
+
+export const OTP_FAIL_TEXT: Record<'wrong' | 'expired' | 'locked' | 'none', string> = {
+  wrong: "That code isn't right.",
+  expired: 'This code has expired. Ask for a new one.',
+  locked: 'Too many wrong tries. Ask for a new code.',
+  none: 'Ask for a code first.',
 };
 
 export const processManualSubscription = async (

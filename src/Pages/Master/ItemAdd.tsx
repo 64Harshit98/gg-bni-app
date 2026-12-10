@@ -31,6 +31,9 @@ import BackButton from '../../Components/BackButton';
 import useTutorial from '../../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../../Catalogue/hooks/useCompleteTutorial';
 import { TutorialStep } from '../../Components/TutorialStep';
+import UpgradePrompt from '../../Components/plan/UpgradePrompt';
+import { FREE_LIMITS, ITEM_LIMIT_MESSAGE, freeItemSlotsLeft } from '../../constants/freePlan';
+import { usePlanUsage } from '../../lib/planUsage';
 import { UnitConversionModal } from '../../Components/UnitConversionModal';
 import { validateUnitConversion, alternateUnitsFor, LOOSE_UNITS, parseQty, isLooseUnit, describeConversion, type UnitConversion } from '../../constants/models';
 interface ItemAddProps {
@@ -554,6 +557,8 @@ const ItemAdd: React.FC<ItemAddProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [modal, setModal] = useState<{ message: string; type: State } | null>(null);
+  const planUsage = usePlanUsage();
+  const [itemLimitNote, setItemLimitNote] = useState<string | null>(null);
 
   const [isImageCompressing, setIsImageCompressing] = useState(false);
   const [showCropModal, setShowCropModal] = useState(false);
@@ -1133,6 +1138,11 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     }
     setError(null); setSuccess(null); setModal(null);
 
+    // Free plan: 100 items
+    if (freeItemSlotsLeft(currentUser.plan, planUsage.items) <= 0) {
+      setItemLimitNote(ITEM_LIMIT_MESSAGE); return;
+    }
+
     // Open any collapsed card that still has a required field empty, so the error is visible
     const st: any = itemSettings;
     if ((st.requireTax && !itemTax.trim()) || (st.requireHsnCode && !hsnCode.trim())) openCard('tax');
@@ -1526,7 +1536,9 @@ const ItemAdd: React.FC<ItemAddProps> = ({
       // Breaks down WHY rows failed, since "missing prices or Name" was a
       // catch-all covering several unrelated validation rules — makes the
       // actual rejection reason visible instead of a single opaque count.
-      const failReasons = { missingPrice: 0, invalidPricing: 0, purchasePriceRequired: 0, unknownLocation: 0, negativeValue: 0, invalidBarcode: 0, invalidDiscount: 0, other: 0 };
+      const failReasons = { missingPrice: 0, invalidPricing: 0, purchasePriceRequired: 0, unknownLocation: 0, negativeValue: 0, invalidBarcode: 0, invalidDiscount: 0, planLimit: 0, other: 0 };
+      // Free plan: new rows beyond the 100-item limit are refused (updates still apply)
+      const itemSlots = freeItemSlotsLeft(currentUser.plan, planUsage.items);
       // Details of every failed row (Excel row number, item name, barcode, reason)
       const failedRows: { row: number; name: string; barcode: string; reason: string }[] = [];
 
@@ -1816,6 +1828,10 @@ const ItemAdd: React.FC<ItemAddProps> = ({
             if (existingItem) {
               await dbOperations.updateItem(existingItem.id, itemData);
               updatedCount++;
+            } else if (createdCount >= itemSlots) {
+              failedCount++;
+              failReasons.planLimit++;
+              failedRows.push({ row: rowNum, name: rawName, barcode: finalRowBarcode, reason: `Free plan holds ${FREE_LIMITS.items} items. Upgrade to add more.` });
             } else {
               await dbOperations.createItem(itemData, finalRowBarcode);
               createdCount++;
@@ -1856,6 +1872,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
         if (failReasons.unknownLocation > 0) reasonParts.push(`${failReasons.unknownLocation} unknown Location`);
         if (failReasons.negativeValue > 0) reasonParts.push(`${failReasons.negativeValue} negative values`);
         if (failReasons.invalidDiscount > 0) reasonParts.push(`${failReasons.invalidDiscount} invalid discount`);
+        if (failReasons.planLimit > 0) reasonParts.push(`${failReasons.planLimit} over the free plan's ${FREE_LIMITS.items} items`);
         if (failReasons.other > 0) reasonParts.push(`${failReasons.other} save errors`);
         setImportFailures(failedRows);
         setImportReasonSummary(reasonParts);
@@ -2224,6 +2241,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
 
       <BarcodeScanner isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} onScanSuccess={handleBarcodeScanned} />
       {modal && <Modal message={modal.message} onClose={() => setModal(null)} type={modal.type} theme={theme === 'orange' ? 'catalogue' : 'pos'} />}
+      {itemLimitNote && <UpgradePrompt feature="items" message={itemLimitNote} tone={theme === 'orange' ? 'catalogue' : 'pos'} onClose={() => setItemLimitNote(null)} />}
 
       {showUnitConv && (
         <UnitConversionModal

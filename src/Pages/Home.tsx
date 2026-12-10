@@ -21,6 +21,7 @@ import { TutorialStep } from '../Components/TutorialStep';
 import { CACHE_DURATION } from '../lib/fetchDashboardData';
 import useTutorial from '../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../Catalogue/hooks/useCompleteTutorial';
+import UsageMeter from '../Components/plan/UsageMeter';
 
 const NEW_SALE_ROUTE = ROUTES.SALES;
 const ADD_USER_ROUTE = ROUTES.USER_ADD;
@@ -448,6 +449,9 @@ const DashboardContent = () => {
               </div>
             </TutorialStep>
           </ShowWrapper>
+
+          {/* Free plan: bills used this month */}
+          {!isTutorialActive && <UsageMeter kind="bills" className="mb-3 md:mb-5" />}
 
           {(loading && !data && !isTutorialActive) ? (
             <div className="flex h-64 items-center justify-center text-[#45556c]"><FiLoader className="mr-2 animate-spin" /> Loading Dashboard...</div>

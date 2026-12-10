@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { ArrowLeft, Check, ChevronDown, Gift, Hash, House, LoaderCircle, MapPin, ReceiptText, RotateCcw, Store } from 'lucide-react';
 import { ROUTES } from '../../constants/routes.constants';
-import { PLANS, ROLES } from '../../enums';
+import { ROLES } from '../../enums';
 import {
   ONBOARDING_STORAGE_KEY as LOCAL_STORAGE_KEY,
   SignupError,
@@ -352,11 +352,21 @@ const BusinessInfoPage: React.FC = () => {
 
     // Last check of what the server will reject, while the form is still on screen.
     // If the check can't run, carry on: registration checks the same things itself.
-    const check = await checkSignupDetails({ email: previousData.email, referralCode: finalReferralCode || undefined });
+    const check = await checkSignupDetails({
+      email: previousData.email,
+      referralCode: finalReferralCode || undefined,
+      gstin: finalGstin || undefined,
+    });
     if (check?.emailTaken) {
       setEmailTaken(true);
       setIsSubmitting(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (check?.gstinTaken) {
+      setErrors((prev) => ({ ...prev, gstin: 'This GSTIN already has a Sellar account. Log in to it instead.' }));
+      setIsSubmitting(false);
+      document.getElementById('gstin')?.focus();
       return;
     }
     if (finalReferralCode && check?.referralValid === false) {
@@ -383,16 +393,7 @@ const BusinessInfoPage: React.FC = () => {
         createdAt: new Date(),
       };
 
-      const planExpiryDate = new Date();
-      planExpiryDate.setDate(planExpiryDate.getDate() + 28);
-      planExpiryDate.setHours(23, 59, 59, 999);
-
-      const planPayload = {
-        pack: PLANS.ENTERPRISE,
-        validity: 'active',
-        expiryDate: planExpiryDate,
-        isTrial: true,
-      };
+      // The plan is set by the server: every new shop starts on the free plan.
 
       let mappedGstScheme = 'none';
       let mappedTaxType = 'exclusive';
@@ -423,20 +424,21 @@ const BusinessInfoPage: React.FC = () => {
         previousData.password,
         ROLES.OWNER,
         businessInfoPayload,
-        planPayload,
+        null,
         salesSettingsPayload,
         catalogueSalesSettingsPayload,
         [],
-        finalReferralCode
+        finalReferralCode,
+        previousData.otpToken || null,
       );
 
       const currentUid = auth.currentUser?.uid;
       await saveLeadProgress(previousData.email, {
-        status: 'Trial Plan',
+        status: 'Free Plan',
         currentStep: 'Completed',
         userId: currentUid,
         convertedAt: new Date(),
-        plan: 'Enterprise Trial',
+        plan: 'Enterprise Lite (free)',
       });
 
       setAwaitingAuth(true);
@@ -447,6 +449,15 @@ const BusinessInfoPage: React.FC = () => {
       setShowLoadingScreen(false);
       if (err instanceof SignupError && err.field === 'email') {
         setEmailTaken(true);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (err instanceof SignupError && err.field === 'gstin') {
+        setErrors((prev) => ({ ...prev, gstin: err.message }));
+        window.setTimeout(() => document.getElementById('gstin')?.focus());
+      } else if (err instanceof SignupError && err.field === 'phone') {
+        // Number not verified (or taken): back to step 1, where the OTP happens.
+        const saved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '{}');
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({ ...saved, otpToken: null }));
+        setError(err.message);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else if (err instanceof SignupError && err.field === 'referral') {
         setReferralStatus('invalid');

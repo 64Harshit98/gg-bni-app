@@ -12,6 +12,8 @@ import { clearPurchaseReportCache } from '../../Reports/PurchaseReportComponents
 import { State, PLANS } from '../../../enums';
 import type { Invoice } from '../journal.types';
 import { readSaleLoyalty, undoSaleChanges, writeLoyaltyInBatch } from '../../../lib/loyalty';
+import { isLitePlan } from '../../../constants/freePlan';
+import { usageMonthRef } from '../../../lib/planUsage';
 
 interface UseInvoiceDeletionParams {
   currentUser: any;
@@ -128,6 +130,11 @@ export const useInvoiceDeletion = ({ currentUser, setModal }: UseInvoiceDeletion
         );
       }
       batch.delete(invoiceDocRef);
+      // Free plan: deleting never frees a bill slot, but many deletes get the
+      // shop flagged for review (billing and deleting to stay under 50).
+      if (collectionName === 'sales' && isLitePlan(currentUser?.plan)) {
+        batch.set(usageMonthRef(db, companyId), { salesDeleted: increment(1), updatedAt: serverTimestamp() }, { merge: true });
+      }
       await batch.commit();
       if (collectionName === 'sales') clearSalesReportCache(companyId);
       else clearPurchaseReportCache(companyId);

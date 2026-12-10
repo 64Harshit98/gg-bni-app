@@ -21,6 +21,7 @@ const ResetPasswordPage = lazy(() => import('../Pages/Auth/ResetPassword'));
 const DownloadBill = lazy(() => import('../Pages/Auth/DownloadBill'));
 const SubscriptionPage = lazy(() => import('../Pages/Account/SubscriptionPage'));
 const PaymentReturnPage = lazy(() => import('../Pages/Account/PaymentReturnPage'));
+const DataExport = lazy(() => import('../Pages/Account/DataExport'));
 const SuperAdminCompanies = lazy(() => import('../Pages/Account/SuperAdmin'));
 const SuperAdminBillingActivity = lazy(() => import('../Pages/Account/SuperAdminBillingActivity'));
 const SuperAdminCoupons = lazy(() => import('../Pages/Account/SuperAdminCoupons'));
@@ -88,6 +89,8 @@ const router = createBrowserRouter(
               { path: ROUTES.RESET_PASSWORD, element: <ResetPasswordPage />, handle: { isPublic: true } },
               { path: ROUTES.SUBSCRIPTION_PAGE, element: <SubscriptionPage />, handle: { isPublic: false } },
               { path: ROUTES.SUBSCRIPTION_PAYMENT_RETURN, element: <PaymentReturnPage />, handle: { isPublic: false } },
+              // Outside RequireSubscription: export stays open when a paid plan has ended.
+              { path: ROUTES.DATA_EXPORT, element: <DataExport />, handle: { isPublic: false } },
 
               // SUPER ADMIN — one shell + access guard for every page
               {

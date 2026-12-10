@@ -8,6 +8,8 @@ import { safeGet, safeRemove } from '../../../lib/safeStorage';
 import { getMaxOrderQty } from '../../storefront/productState';
 import { readLeadData } from '../../storefront/buyerStorage';
 import { reserveOrderNumberInTxn } from '../../../UseComponents/InvoiceCounter';
+import { FREE_LIMITS, isLitePlan } from '../../../constants/freePlan';
+import { readUsageInTxn } from '../../../lib/planUsage';
 
 interface UsePlaceOrderParams {
     effectiveCompanyId: string | null;
@@ -73,6 +75,19 @@ export const usePlaceOrder = ({
             const finalInvoiceNumber = await runTransaction(db, async (transaction) => {
                 const settingsSnap = await transaction.get(settingsRef);
 
+                // Free plan: 10 confirmed orders a month. The plan is read fresh here
+                // (the storefront bundle can be minutes old). From the 11th the order
+                // is held: it reaches the shop with no details, no number and no
+                // stock change until the shop upgrades (releaseHeldOrders in functions).
+                const companySnap = await transaction.get(doc(db, 'companies', effectiveCompanyId!));
+                const orderUsage = isLitePlan(companySnap.data()?.pack)
+                    ? await readUsageInTxn(transaction, db, effectiveCompanyId!, 'orders')
+                    : null;
+                const holdOrder = !!orderUsage && orderUsage.used >= FREE_LIMITS.ordersPerMonth;
+                const heldUsage = holdOrder
+                    ? await readUsageInTxn(transaction, db, effectiveCompanyId!, 'heldOrders', orderUsage!.key)
+                    : null;
+
                 // 1. READ ALL ITEMS FIRST (Firestore Transaction Rule)
                 // One read/write per product: lines of the same item (e.g. different add-ons) share the same stock
                 const qtyByItem = new Map<string, number>();
@@ -113,10 +128,12 @@ export const usePlaceOrder = ({
                     : null;
                 const usageSnap = usageRef ? await transaction.get(usageRef) : null;
 
-                // Next FREE number: skips anything already in the order registry
-                const { invoice, registryRef, nextCounter } = await reserveOrderNumberInTxn(
-                    transaction, effectiveCompanyId!, settingsSnap
-                );
+                // Next FREE number: skips anything already in the order registry.
+                // A held order gets its number when it is released.
+                const reserved = holdOrder
+                    ? null
+                    : await reserveOrderNumberInTxn(transaction, effectiveCompanyId!, settingsSnap);
+                const invoice = reserved?.invoice ?? '';
                 const newOrderDoc = doc(ordersRef);
                 const leadData = readLeadData();
                 const fallbackPhone = (leadData.number || "").replace(/\D/g, "").trim();
@@ -180,7 +197,7 @@ export const usePlaceOrder = ({
                 // only ever removes the order doc itself, never the customer doc.
                 const customerPhone = (billing.phone || fallbackPhone || "").replace(/\D/g, "").slice(-10);
                 const customerIdentifier = customerPhone || billing.name?.trim();
-                if (customerIdentifier) {
+                if (customerIdentifier && !holdOrder) {
                     const customerRef = doc(db, 'companies', effectiveCompanyId!, 'customers', customerIdentifier);
                     const customerSnap = await transaction.get(customerRef);
                     const customerData: Record<string, any> = {
@@ -203,7 +220,7 @@ export const usePlaceOrder = ({
                     transaction.set(customerRef, customerData, { merge: true });
                 }
 
-                transaction.set(newOrderDoc, {
+                const orderData = {
                     orderId: invoice,
                     invoiceNumber: invoice,
                     status: 'Confirmed',
@@ -226,15 +243,31 @@ export const usePlaceOrder = ({
                     billingDetails: billing,
                     shippingDetails: isSameAsShipping ? billing : shipping,
                     orderedBy: safeGet("upcoming_user_key"),
-                });
+                    ...(orderUsage ? { usageMonth: orderUsage.key } : {}),
+                };
 
-                // 3. WRITE: Register this number + move the counter past it
-                transaction.set(registryRef, { orderDocId: newOrderDoc.id, createdAt: serverTimestamp() });
-                transaction.update(settingsRef, {
-                    currentVoucherNumber: nextCounter,
-                    ...(offersAfterUse ? { offers: offersAfterUse } : {}),
-                    updatedAt: serverTimestamp()
-                });
+                if (holdOrder) {
+                    transaction.set(doc(db, 'companies', effectiveCompanyId!, 'heldOrders', newOrderDoc.id), {
+                        ...orderData,
+                        status: 'Held',
+                        stockDeductions: Object.fromEntries(qtyByItem),
+                    });
+                    heldUsage!.bump();
+                    if (offersAfterUse) {
+                        transaction.update(settingsRef, { offers: offersAfterUse, updatedAt: serverTimestamp() });
+                    }
+                } else {
+                    transaction.set(newOrderDoc, orderData);
+                    orderUsage?.bump();
+
+                    // 3. WRITE: Register this number + move the counter past it
+                    transaction.set(reserved!.registryRef, { orderDocId: newOrderDoc.id, createdAt: serverTimestamp() });
+                    transaction.update(settingsRef, {
+                        currentVoucherNumber: reserved!.nextCounter,
+                        ...(offersAfterUse ? { offers: offersAfterUse } : {}),
+                        updatedAt: serverTimestamp()
+                    });
+                }
                 if (appliedOffer && usageRef) {
                     transaction.set(usageRef, {
                         offerId: appliedOffer.id,
@@ -246,7 +279,7 @@ export const usePlaceOrder = ({
 
                 // 4. WRITE: Deduct the stock for each item (Using raw quantity)
                 itemSnaps.forEach((snap) => {
-                    if (snap.exists()) {
+                    if (snap.exists() && !holdOrder) {
                         const currentStock = Number(snap.data().stock || 0);
                         const deductQty = qtyByItem.get(snap.id) || 0;
 

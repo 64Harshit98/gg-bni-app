@@ -26,7 +26,12 @@ export interface JournalDateRange {
 // matter what date filter the user picks (they'd just silently be
 // missing). With no range ("all"), fall back to the previous recent-300
 // behavior — an unbounded scan of the whole history isn't needed there.
-export const useJournalData = (companyId?: string, dateRange?: JournalDateRange | null) => {
+export const useJournalData = (
+  companyId?: string,
+  dateRange?: JournalDateRange | null,
+  options: { includeAllUnpaid?: boolean } = {},
+) => {
+  const includeAllUnpaid = options.includeAllUnpaid === true;
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -207,16 +212,34 @@ export const useJournalData = (companyId?: string, dateRange?: JournalDateRange 
       });
     };
 
-    const unsubSales = onSnapshot(salesQuery, (snapshot) => {
-      const salesData = processSnapshot(snapshot, 'Credit');
-      liveArrived = true;
-      liveSales = salesData;
-      scheduleSave();
+    // Free plan: unpaid bills from any date are merged into the dated list,
+    // so udhaar can always be seen and settled.
+    let unpaidSales: Invoice[] = [];
+    const publishSales = () => {
+      if (!liveSales) return;
+      const byId = new Map<string, Invoice>();
+      [...liveSales, ...unpaidSales].forEach(inv => byId.set(inv.id, inv));
+      const salesData = [...byId.values()];
       setInvoices(prev => {
         const withoutCredit = prev.filter(inv => inv.type !== 'Credit');
         const combined = [...withoutCredit, ...salesData];
         return combined.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
       });
+    };
+    const unsubUnpaid = includeAllUnpaid
+      ? onSnapshot(
+        query(collection(db, 'companies', companyId, 'sales'), where('paymentMethods.due', '>', 0)),
+        (snapshot) => { unpaidSales = processSnapshot(snapshot, 'Credit'); publishSales(); },
+        (err) => console.error("Unpaid sales listener error:", err),
+      )
+      : () => { };
+
+    const unsubSales = onSnapshot(salesQuery, (snapshot) => {
+      const salesData = processSnapshot(snapshot, 'Credit');
+      liveArrived = true;
+      liveSales = salesData;
+      scheduleSave();
+      publishSales();
       setLoading(false);
     }, (err) => {
       console.error("Sales listener error:", err);
@@ -244,13 +267,14 @@ export const useJournalData = (companyId?: string, dateRange?: JournalDateRange 
     return () => {
       cancelled = true;
       unsubSales();
+      unsubUnpaid();
       unsubPurchases();
       if (saveTimer) {
         clearTimeout(saveTimer);
         saveNow(); // don't drop the last change when leaving the page
       }
     };
-  }, [companyId, rangeStartMs, rangeEndMs]);
+  }, [companyId, rangeStartMs, rangeEndMs, includeAllUnpaid]);
 
   return { invoices, loading, error };
 };

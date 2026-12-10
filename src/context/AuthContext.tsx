@@ -7,7 +7,7 @@ import { Permissions, PLANS, ROLES } from '../enums';
 import type { User } from '../Role/permission';
 import Loading from '../Pages/Loading/Loading';
 import { getFirestoreOperations } from '../lib/ItemsFirebase';
-import { getPackPermissions, normalizePlan } from './Plan';
+import { getPackCataloguePermissions, getPackPermissions, normalizePlan } from './Plan';
 import { getDefaultItemSettings } from '../Pages/Settings/ItemSetting';
 import { getDefaultPurchaseSettings } from '../Pages/Settings/Purchasesetting';
 import { getDefaultSalesSettings } from '../Pages/Settings/SalesSetting';
@@ -335,7 +335,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             permSnap.exists(),
             permSnap.exists() ? permSnap.data().syncedDefaults : undefined
           );
-          cataloguePermissions = cataPerms;
+          // Lite drops the paid catalogue features (store builder, requests,
+          // reports...); every other plan keeps all catalogue permissions.
+          const cataPackAllowed = getPackCataloguePermissions(resolvedPlan);
+          cataloguePermissions = cataPerms.filter(p => cataPackAllowed.includes(p));
         }
 
         // --- FILTER CORE PERMISSIONS BY PLAN ---
@@ -354,7 +357,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
         const rawExpiry = cData.expiryDate;
         const expiryDate = rawExpiry?.toDate ? rawExpiry.toDate() : new Date(rawExpiry);
-        const isSubscriptionActive = cData.validity === 'active' && expiryDate > new Date();
+        // Lite is free forever: no expiry. A suspended company (validity
+        // 'inactive') is still locked.
+        const isLite = resolvedPlan === PLANS.ENTERPRISE_LITE;
+        const isSubscriptionActive = cData.validity !== 'inactive' && (isLite || (cData.validity === 'active' && expiryDate > new Date()));
 
         // --- ASSEMBLE USER OBJECT ---
         const userData: User = {
@@ -370,7 +376,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           Subscription: {
             pack: String(resolvedPlan),
             isActive: isSubscriptionActive,
-            expiryDate: expiryDate
+            expiryDate: isLite ? undefined : expiryDate,
+            hasPaid: cData.hasPaid === true,
           }
         };
         setDbOperations(getFirestoreOperations(companyId!));

@@ -53,6 +53,7 @@ import useTutorial from '../../../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../../../Catalogue/hooks/useCompleteTutorial';
 import { TutorialStep } from '../../../Components/TutorialStep';
 import { useHorizontalWheelScroll } from '../../../lib/useHorizontalWheelScroll';
+import { FreeBillsLeft } from '../../../Components/plan/UsageMeter';
 export type { SalesItem };
 import { MoveStockModal } from '../../../Components/MoveStockModal'; // path apne hisaab se
 
@@ -1043,6 +1044,7 @@ const Sales: React.FC = () => {
                         <h1 className="m-0 text-lg font-semibold leading-tight text-[#0f172b] whitespace-nowrap">
                             {isEditMode ? 'Edit sale' : 'New sale'}
                         </h1>
+                        {!isEditMode && <FreeBillsLeft className="self-center" />}
                         <span className="text-xs font-normal text-[#5b6b86] truncate">
                             {invoiceNumber}{invoiceDate ? ` · ${new Date(`${invoiceDate}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}
                         </span>
@@ -1122,6 +1124,7 @@ const Sales: React.FC = () => {
                 <h1 className="m-0 mr-1 text-lg md:text-[22px] md:leading-[30px] font-semibold text-[#0f172b]">
                     {isEditMode ? 'Edit sale' : 'New sale'}
                 </h1>
+                {!isEditMode && <FreeBillsLeft />}
 
                 <TutorialStep step={1} {...tour} text="The bill number and date are filled in automatically. You can change them here if you need to." onNext={() => nextStep(2)}>
                     <div data-tour="1" className="flex flex-wrap items-center gap-2 md:gap-3">

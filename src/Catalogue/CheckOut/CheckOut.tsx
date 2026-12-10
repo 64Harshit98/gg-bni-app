@@ -90,6 +90,9 @@ const CartPage: React.FC = () => {
     } = useDomainResolution(pathId);
 
     const { companyName, socialLinks, whatsappLink } = useBusinessInfo(storefront?.businessInfo);
+    // Shown after ordering so a customer can always reach the shop (a free
+    // shop's order past its monthly limit waits until the shop upgrades).
+    const shopPhone = (socialLinks?.whatsappNumber || socialLinks?.phoneNumber || '').trim();
 
     const { salesSettings, leadStatus } = useCheckoutSettings(effectiveCompanyId, storefront?.catalogueSettings);
 
@@ -723,9 +726,10 @@ const CartPage: React.FC = () => {
                         <span className="mx-auto grid size-14 place-items-center rounded-sm bg-green-50 text-green-700"><Check className="size-7" /></span>
                         <h2 className="mt-3 text-[22px] font-semibold leading-[30px]">Order placed</h2>
                         <p className="mx-auto mt-1.5 max-w-[32ch] text-sm text-slate-600">{companyName} will confirm your order on WhatsApp.</p>
-                        {placedOrderId && (
+                        {(placedOrderId || shopPhone) && (
                             <dl className="mt-5 grid grid-cols-[1fr_auto] gap-y-2 rounded-sm border border-sf-line p-4 text-left text-sm">
-                                <dt className="text-slate-600">Order number</dt><dd className="font-semibold">{placedOrderId}</dd>
+                                {placedOrderId && <><dt className="text-slate-600">Order number</dt><dd className="font-semibold">{placedOrderId}</dd></>}
+                                {shopPhone && <><dt className="text-slate-600">Shop's WhatsApp</dt><dd className="font-semibold">{shopPhone}</dd></>}
                             </dl>
                         )}
                         <div className="mt-5 grid gap-2">

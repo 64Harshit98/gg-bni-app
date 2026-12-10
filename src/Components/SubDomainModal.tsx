@@ -2,6 +2,9 @@ import { useState, useEffect } from 'react';
 import { collection, query, where, getDocs, doc, getDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/Firebase';
 import { Loader2, CheckCircle, AlertCircle, X, Copy, Check } from 'lucide-react';
+import { useAuth } from '../context/auth-context';
+import { isLitePlan } from '../constants/freePlan';
+import UpgradePrompt from './plan/UpgradePrompt';
 
 interface SubdomainClaimModalProps {
     companyId: string;
@@ -9,7 +12,24 @@ interface SubdomainClaimModalProps {
     onClose?: () => void;
 }
 
-export default function SubdomainClaimModal({ companyId, forceOpen, onClose }: SubdomainClaimModalProps) {
+export default function SubdomainClaimModal(props: SubdomainClaimModalProps) {
+    const { currentUser } = useAuth();
+    // Free plan: a store link with the shop's name is paid. The free link
+    // (/catalogue/<id>) keeps working; the modal never opens by itself.
+    if (isLitePlan(currentUser?.plan)) {
+        return props.forceOpen ? (
+            <UpgradePrompt
+                feature="customLink"
+                tone="catalogue"
+                message="A store link with your shop's name comes with paid plans. Your free store link works meanwhile: use Copy link to share it."
+                onClose={() => props.onClose?.()}
+            />
+        ) : null;
+    }
+    return <ClaimModal {...props} />;
+}
+
+function ClaimModal({ companyId, forceOpen, onClose }: SubdomainClaimModalProps) {
     const [isVisible, setIsVisible] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
     const [copied, setCopied] = useState(false);

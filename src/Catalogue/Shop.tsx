@@ -22,6 +22,8 @@ import { initialsOf } from './storefront/storefront.utils';
 import useTutorial from './hooks/useTutorial';
 import { completeTutorial } from './hooks/useCompleteTutorial';
 import { TutorialStep } from '../Components/TutorialStep';
+import { freeLiveSlotsLeft, isLitePlan, LIVE_LIMIT_MESSAGE } from '../constants/freePlan';
+import UpgradePrompt from '../Components/plan/UpgradePrompt';
 
 const TOTAL_STEPS = 4;
 const TUTORIAL_KEY = 'editCatalogueTutorialDone';
@@ -164,6 +166,8 @@ const OrderingPage: React.FC = () => {
     const [cart, setCart] = useState<any[]>([]);
     const [isPlacingOrder, setIsPlacingOrder] = useState(false);
     const [modal, setModal] = useState<{ message: string; type: State } | null>(null);
+    const [liveLimitNote, setLiveLimitNote] = useState<string | null>(null);
+    const [pdfLocked, setPdfLocked] = useState(false);
     const [_selectedItem, _setSelectedItem] = useState<Item | null>(null);
     const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
     const [customerName, setCustomerName] = useState('');
@@ -396,13 +400,23 @@ const OrderingPage: React.FC = () => {
         setIsTogglingCatalogue(true);
 
         try {
-            const updates = realItems.map(item =>
+            // Free plan: only as many as the live limit has room for.
+            let toUpdate = realItems;
+            let capped = false;
+            if (newState) {
+                const toList = realItems.filter(item => item.isListed !== true);
+                const slots = freeLiveSlotsLeft(currentUser?.plan, realItems);
+                if (toList.length > slots) { toUpdate = toList.slice(0, slots); capped = true; }
+            }
+            const updateIds = new Set(toUpdate.map(item => item.id));
+            const updates = toUpdate.map(item =>
                 dbOperations.updateItem(item.id!, { isListed: newState })
             );
             await Promise.all(updates);
 
-            setItems(prev => prev.map(item => ({ ...item, isListed: newState })));
-            setModal({ message: `Entire catalogue is now ${newState ? 'LIVE' : 'UNLIVE'}`, type: State.SUCCESS });
+            setItems(prev => prev.map(item => updateIds.has(item.id) ? { ...item, isListed: newState } : item));
+            if (capped) setLiveLimitNote(LIVE_LIMIT_MESSAGE);
+            else setModal({ message: `Entire catalogue is now ${newState ? 'LIVE' : 'UNLIVE'}`, type: State.SUCCESS });
         } catch (err) {
             console.error("Bulk catalogue toggle failed:", err);
             setModal({ message: 'Failed to update catalogue status', type: State.ERROR });
@@ -592,6 +606,7 @@ const OrderingPage: React.FC = () => {
     }, [itemGroups]);
 
     const handleDownloadFullCatalogPDF = async () => {
+        if (isLitePlan(currentUser?.plan)) { setPdfLocked(true); return; }
         // 1. STRICT filter for live items only
         const liveItems = realItems.filter(item => item.isListed === true);
 
@@ -904,6 +919,8 @@ const OrderingPage: React.FC = () => {
     return (
         <div className="min-h-full bg-sf-canvas pb-10 font-sans text-slate-900">
             {modal && <Modal message={modal.message} onClose={() => setModal(null)} type={modal.type} theme="catalogue" />}
+            {liveLimitNote && <UpgradePrompt feature="liveItems" message={liveLimitNote} tone="catalogue" onClose={() => setLiveLimitNote(null)} />}
+            {pdfLocked && <UpgradePrompt feature="cataloguePdf" tone="catalogue" onClose={() => setPdfLocked(false)} />}
 
             {companyId && (
                 <SubdomainClaimModal

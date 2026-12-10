@@ -5,6 +5,7 @@ import type { CartItem, CatalogueSalesSettings } from '../checkOut.types';
 import { deriveTaxContext, buildUpcomingSyncPayload, lineKeyOf } from '../checkOut.calculations';
 import { getSlabForQty } from '../../../constants/models';
 import { safeGet, safeSet } from '../../../lib/safeStorage';
+import { isFreeStore } from '../../storefront/storefrontPlan';
 
 // Quantity-slab pricing for a checkout line.
 // - qty inside a slab  -> slab price
@@ -60,6 +61,7 @@ export const useCart = (
 
     const syncToUpcoming = async (updatedCart: CartItem[]) => {
         if (!effectiveCompanyId || updatedCart.length === 0) return;
+        if (isFreeStore()) return; // Upcoming carts are a paid feature
 
         const leadSubmittedCheck = safeGet("leadSubmitted") === "true";
         if (!leadSubmittedCheck) return;

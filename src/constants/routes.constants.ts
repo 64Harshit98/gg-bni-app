@@ -57,6 +57,8 @@ export const ROUTES = {
   CATALOGUE_TAX_REPORT: 'tax-report',
   SUBSCRIPTION_PAGE: '/subscription',
   SUBSCRIPTION_PAYMENT_RETURN: '/subscription/payment-return',
+  // Export all data (Excel). Open on every plan, and when a paid plan has ended.
+  DATA_EXPORT: '/export',
   SUPPORT_PAGE: '/support',
   ADDITIONAL_FEATURES: '/additional-features',
   WHATSAPP_DETAILS: '/whatsapp-details',

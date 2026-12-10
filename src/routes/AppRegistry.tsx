@@ -188,13 +188,14 @@ export const AppRegistry: AppModule[] = [
         id: 'pos',
         name: 'Point of Sale & Billing',
         layout: 'MAIN',
-        requiredPlans: [PLANS.POS_BASIC, PLANS.POS_PRO, PLANS.ENTERPRISE, PLANS.CALC_CATALOG],
+        requiredPlans: [PLANS.POS_BASIC, PLANS.POS_PRO, PLANS.ENTERPRISE, PLANS.CALC_CATALOG, PLANS.ENTERPRISE_LITE],
         routes: [
             { component: Home, permission: Permissions.ViewDashboard, isIndex: true },
             { path: ROUTES.ACCOUNT.substring(1), component: Account, permission: Permissions.ViewAccount },
             { path: ROUTES.EDIT_PROFILE, component: EditProfile, permission: Permissions.ManageEditProfile },
             { path: ROUTES.JOURNAL.substring(1), component: Journal, permission: Permissions.ViewTransactions },
-            { path: ROUTES.MASTERS.substring(1), component: Masters, permission: Permissions.ViewReports },
+            // Settings: needs the sales-settings permission (not Reports), so the free plan keeps it
+            { path: ROUTES.MASTERS.substring(1), component: Masters, permission: Permissions.ManageSalesSetting },
             { path: ROUTES.SALES, component: Sales, permission: Permissions.CreateSales },
             { path: ROUTES.SALES_RETURN, component: SalesReturn, permission: Permissions.CreateSalesReturn },
             { path: ROUTES.PURCHASE, component: Purchase, permission: Permissions.CreatePurchase },
@@ -238,7 +239,7 @@ export const AppRegistry: AppModule[] = [
         id: 'catalogue',
         name: 'Online Store Catalogue',
         layout: 'CATALOGUE',
-        requiredPlans: [PLANS.CALC_CATALOG, PLANS.CATALOGUE_PRO, PLANS.ENTERPRISE],
+        requiredPlans: [PLANS.CALC_CATALOG, PLANS.CATALOGUE_PRO, PLANS.ENTERPRISE, PLANS.ENTERPRISE_LITE],
         routes: [
             { path: ROUTES.CHOME, component: CHome, permission: Cata_Permissions.ViewCatalogueDashboard },
             { path: ROUTES.CATALOGUE_ACCOUNTS, component: CatalogueAccounts, permission: Cata_Permissions.ViewCatalogueAccounts },

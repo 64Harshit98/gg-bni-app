@@ -14,6 +14,7 @@ import type { Invoice, PdfData } from '../journal.types';
 import { useOptionalLoyaltySettings } from '../../../context/SettingsContext';
 import { loyaltyForPrint } from '../../../lib/loyalty';
 import { fetchPosPreviousBalance } from '../../../lib/partyBalance';
+import { isLitePlan } from '../../../constants/freePlan';
 
 interface UseInvoiceCommunicationParams {
   currentUser: any;
@@ -224,7 +225,8 @@ export const useInvoiceCommunication = ({
       companyAddress: businessInfo?.address || '',
       companyContact: businessInfo?.phoneNumber || '',
       companyEmail: businessInfo?.email || '',
-      companyLogoBase64: companyLogoBase64 || undefined,
+      // Free plan bills: no shop logo and no custom terms (paid plans unlock them)
+      companyLogoBase64: isLitePlan(currentUser?.plan) ? undefined : companyLogoBase64 || undefined,
       signatureBase64: billSettings.signatureBase64 || '',
       companyGstin: billSettings.companyGstin || businessInfo?.gstin || '',
       msmeNumber: businessInfo?.msmeNumber || '',
@@ -280,7 +282,7 @@ export const useInvoiceCommunication = ({
       // real field in the persisted doc (posTermsAndConditions/
       // catalogueTermsAndConditions are), so that half of the old fallback
       // was always undefined anyway.
-      terms: billSettings.posTermsAndConditions || '',
+      terms: isLitePlan(currentUser?.plan) ? '' : billSettings.posTermsAndConditions || '',
       finalAmount: invoice.amount,
       isEstimate: (invoice as any).isEstimate || false,
       bankDetails: {

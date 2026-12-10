@@ -7,6 +7,8 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../context/auth-context';
 import { ROLES } from '../../../enums';
 import { todayDateInputValue } from '../../../lib/format';
+import { isLitePlan } from '../../../constants/freePlan';
+import { upgradeHref } from '../../../constants/upgradeFeatures';
 
 export interface JournalSummary {
   total: number;
@@ -165,7 +167,10 @@ export const JournalListFilters: React.FC<JournalListFiltersProps> = ({
     return () => window.removeEventListener('resize', fit);
   }, [isFilterOpen, showCustomPicker]);
 
+  const isLite = isLitePlan(currentUser?.plan);
   const openCustom = () => {
+    // Free plan: no custom range; the short list (Today / This month) opens instead
+    if (isLite) { setIsFilterOpen(true); return; }
     // iOS shows an empty date input as a blank box, so always open on real dates
     setDraft({ start: customStartDate || todayDateInputValue(), end: customEndDate || todayDateInputValue() });
     setShowCustomPicker(true);
@@ -287,13 +292,24 @@ export const JournalListFilters: React.FC<JournalListFiltersProps> = ({
                   )
                 ))}
                 <li>
-                  <button
-                    type="button"
-                    onClick={() => { setIsFilterOpen(false); openCustom(); }}
-                    className={`w-full text-left px-3 h-10 rounded-sm text-sm ${activeDateFilter === 'custom' ? 'bg-[#e6eeff] text-[#155dfc] font-medium' : 'text-[#0f172b] hover:bg-[#f5f7ff]'}`}
-                  >
-                    Custom range
-                  </button>
+                  {isLite ? (
+                    <button
+                      type="button"
+                      onClick={() => { setIsFilterOpen(false); navigate(upgradeHref('history')); }}
+                      className="w-full text-left px-3 h-10 rounded-sm text-sm text-[#45556c] opacity-80 hover:bg-[#f5f7ff]"
+                      title="Older bills: upgrade to unlock"
+                    >
+                      Older bills · Upgrade
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => { setIsFilterOpen(false); openCustom(); }}
+                      className={`w-full text-left px-3 h-10 rounded-sm text-sm ${activeDateFilter === 'custom' ? 'bg-[#e6eeff] text-[#155dfc] font-medium' : 'text-[#0f172b] hover:bg-[#f5f7ff]'}`}
+                    >
+                      Custom range
+                    </button>
+                  )}
                 </li>
               </ul>
             </div>

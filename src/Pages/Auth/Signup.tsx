@@ -1,8 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, Check, Gift, Mail, RotateCcw, ShieldCheck, User, UserPlus } from 'lucide-react';
+import { ArrowRight, Check, Gift, Mail, MessageCircle, RotateCcw, ShieldCheck, User, UserPlus } from 'lucide-react';
 import { ROUTES } from '../../constants/routes.constants';
-import { ONBOARDING_STORAGE_KEY as LOCAL_STORAGE_KEY, checkSignupDetails } from '../../lib/AuthOperations';
+import {
+  ONBOARDING_STORAGE_KEY as LOCAL_STORAGE_KEY,
+  OTP_FAIL_TEXT,
+  callErrorMessage,
+  checkSignupDetails,
+  sendPhoneOtp,
+  verifySignupOtp,
+} from '../../lib/AuthOperations';
+import OtpCodeField from './OtpCodeField';
 import { newEmailError } from '../../lib/email';
 import { saveLeadProgress } from '../../lib/Lead';
 import { useEmailCheck } from '../../lib/useEmailCheck';
@@ -25,6 +33,9 @@ import {
 
 
 const EMAIL_TAKEN = 'This email already has a Sellar account. Log in instead, or use a different email.';
+const PHONE_TAKEN = 'This number already has a Sellar account. Log in, or reset your password with it on WhatsApp.';
+// A verified number stays good for a while, so going back and forth doesn't resend codes.
+const OTP_REUSE_MS = 50 * 60 * 1000;
 
 type FieldKey = 'fullName' | 'phoneNumber' | 'email' | 'password' | 'confirmPassword';
 type FieldErrors = Partial<Record<FieldKey, string>>;
@@ -60,8 +71,8 @@ const SignupPanel: React.FC = () => (
       </ol>
     </div>
     <div className="flex flex-wrap items-baseline gap-4 border-t border-white/15 pt-6">
-      <span className="text-[40px] font-semibold leading-[44px] tracking-[-0.03em]">3 days free</span>
-      <span className={`max-w-[240px] text-sm leading-[21px] ${PANEL_MUTED}`}>Every feature unlocked. No card needed to start.</span>
+      <span className="text-[40px] font-semibold leading-[44px] tracking-[-0.03em]">Free. Hamesha.</span>
+      <span className={`max-w-[240px] text-sm leading-[21px] ${PANEL_MUTED}`}>Billing free, always: 50 bills and 10 store orders every month. No card needed.</span>
     </div>
   </div>
 );
@@ -78,6 +89,11 @@ const SignUpPage: React.FC = () => {
   const emailCheck = useEmailCheck(email, { newAccount: true });
   const [takenEmail, setTakenEmail] = useState<string | null>(null);
   const [checkingNext, setCheckingNext] = useState(false);
+  // WhatsApp OTP step (shown after the details check out)
+  const [otp, setOtp] = useState<{ sentTo: string; resendAt: number } | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
 
   // Once the address looks right, ask whether it's already registered.
   const typedEmail = email.trim().toLowerCase();
@@ -146,6 +162,9 @@ const SignUpPage: React.FC = () => {
     setPassword('');
     setConfirmPassword('');
     setErrors({});
+    setOtp(null);
+    setOtpCode('');
+    setOtpError(null);
   };
 
   const handleNext = async (e: React.FormEvent) => {
@@ -171,24 +190,111 @@ const SignUpPage: React.FC = () => {
       return;
     }
     setCheckingNext(true);
-    const check = await checkSignupDetails({ email: address });
-    setCheckingNext(false);
+    const check = await checkSignupDetails({ email: address, phone: phoneNumber });
     if (check?.emailTaken) {
+      setCheckingNext(false);
       setTakenEmail(address.toLowerCase());
       document.getElementById('email')?.focus();
       return;
     }
+    if (check?.phoneTaken) {
+      setCheckingNext(false);
+      setErrors((prev) => ({ ...prev, phoneNumber: PHONE_TAKEN }));
+      document.getElementById('phoneNumber')?.focus();
+      return;
+    }
 
+    // Number already verified a moment ago (came back from step 2): no new code.
+    const draft = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '{}');
+    if (draft.otpToken && draft.otpPhone === phoneNumber && Date.now() - (draft.otpAt || 0) < OTP_REUSE_MS) {
+      setCheckingNext(false);
+      await goToStepTwo(address, draft.otpToken);
+      return;
+    }
+
+    try {
+      const sent = await sendPhoneOtp(phoneNumber, 'signup');
+      if ('skipped' in sent) {
+        await goToStepTwo(address, null);
+        return;
+      }
+      setOtpCode('');
+      setOtpError(null);
+      setOtp({ sentTo: sent.sentTo, resendAt: Date.now() + sent.resendInSec * 1000 });
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      setErrors((prev) => ({
+        ...prev,
+        phoneNumber: code === 'functions/already-exists'
+          ? PHONE_TAKEN
+          : callErrorMessage(err, "We couldn't send the WhatsApp code. Check your internet and try again."),
+      }));
+      document.getElementById('phoneNumber')?.focus();
+    } finally {
+      setCheckingNext(false);
+    }
+  };
+
+  const goToStepTwo = async (address: string, otpToken: string | null) => {
+    if (otpToken) {
+      const saved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '{}');
+      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({ ...saved, otpToken, otpPhone: phoneNumber, otpAt: Date.now() }));
+    }
     await saveLeadProgress(address, {
       fullName,
       phoneNumber,
       status: 'Onboarding',
       currentStep: 'Step 2: Business Info',
     });
-
     navigate(ROUTES.BUSINESS_INFO, {
-      state: { fullName, email: address, phoneNumber, password },
+      state: { fullName, email: address, phoneNumber, password, otpToken },
     });
+  };
+
+  const handleVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (otpCode.length !== 6) {
+      setOtpError('Enter the 6-digit code from WhatsApp.');
+      return;
+    }
+    setCheckingNext(true);
+    setOtpError(null);
+    try {
+      const res = await verifySignupOtp(phoneNumber, otpCode);
+      if (res.ok && res.token) {
+        await goToStepTwo(email.trim(), res.token);
+        return;
+      }
+      if (!res.ok) {
+        const left = res.reason === 'wrong' && res.triesLeft ? ` ${res.triesLeft} ${res.triesLeft === 1 ? 'try' : 'tries'} left.` : '';
+        setOtpError(OTP_FAIL_TEXT[res.reason] + left);
+      }
+    } catch (err) {
+      setOtpError(callErrorMessage(err, "We couldn't check the code. Check your internet and try again."));
+    } finally {
+      setCheckingNext(false);
+    }
+  };
+
+  const resendOtp = async () => {
+    setResending(true);
+    setOtpError(null);
+    try {
+      const sent = await sendPhoneOtp(phoneNumber, 'signup');
+      if (!('skipped' in sent)) setOtp({ sentTo: sent.sentTo, resendAt: Date.now() + sent.resendInSec * 1000 });
+      setOtpCode('');
+    } catch (err) {
+      setOtpError(callErrorMessage(err, "We couldn't send a new code. Try again in a moment."));
+    } finally {
+      setResending(false);
+    }
+  };
+
+  const changeNumber = () => {
+    setOtp(null);
+    setOtpCode('');
+    setOtpError(null);
+    window.setTimeout(() => document.getElementById('phoneNumber')?.focus());
   };
 
   const passwordsMatch = confirmPassword.length >= 6 && password === confirmPassword && !errors.confirmPassword;
@@ -206,7 +312,7 @@ const SignUpPage: React.FC = () => {
         </>
       }
     >
-      <form onSubmit={handleNext} noValidate className="mx-auto w-full max-w-[620px]">
+      <form onSubmit={otp ? handleVerify : handleNext} noValidate className="mx-auto w-full max-w-[620px]">
         <AuthCard
           split
           top={<AuthStepper step={1} />}
@@ -219,14 +325,30 @@ const SignUpPage: React.FC = () => {
               <span className="flex-1" />
               <span className="text-[13px] text-slate-500 max-sm:hidden">Step 1 of 2</span>
               <button type="submit" disabled={checkingNext} className={`${authBtn.primary} max-sm:flex-1`}>
-                {checkingNext ? 'Checking…' : 'Next: your shop'}
+                {checkingNext ? 'Checking…' : otp ? 'Verify and continue' : 'Next: your shop'}
                 <ArrowRight size={16} strokeWidth={1.75} aria-hidden="true" />
               </button>
             </CardFooter>
           }
         >
-          <CardHeading icon={UserPlus} title="Create your account" subtitle="Start with your own details. Your shop comes next." />
+          {otp ? (
+            <CardHeading icon={MessageCircle} tone="green" title="Verify your number" subtitle={`+91 ${phoneNumber}: one code, so nobody else can use your number.`} />
+          ) : (
+            <CardHeading icon={UserPlus} title="Create your account" subtitle="Start with your own details. Your shop comes next." />
+          )}
 
+          {otp ? (
+            <OtpCodeField
+              sentTo={otp.sentTo}
+              code={otpCode}
+              onCode={(v) => { setOtpCode(v); if (otpError) setOtpError(null); }}
+              error={otpError}
+              resendAt={otp.resendAt}
+              onResend={resendOtp}
+              resending={resending}
+              onChangeNumber={changeNumber}
+            />
+          ) : (
           <FormSections>
             <FormSection id="signup-you" icon={User} title="About you" note="The person who runs the shop.">
               <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
@@ -296,11 +418,12 @@ const SignUpPage: React.FC = () => {
               </div>
             </FormSection>
           </FormSections>
+          )}
 
           <div className="flex items-center gap-3 rounded-sm bg-blue-50 px-3.5 py-3 text-blue-800 lg:hidden">
             <Gift size={20} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
             <span className="text-[13px] leading-[19px]">
-              <span className="font-semibold">3 days free.</span> Every feature unlocked. No card needed.
+              <span className="font-semibold">Billing free. Hamesha.</span> 50 bills a month, no card needed.
             </span>
           </div>
         </AuthCard>

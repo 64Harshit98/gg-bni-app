@@ -6,7 +6,7 @@ import { db } from '../lib/Firebase';
 import { makeBillUpiQr, qrPayAmount, scanToPayLabel } from './upiQr';
 import { generateThermalReceipt } from './ThermalpdfGenerator';
 import { generateA5Invoice } from './A5PdfGenerator';
-import { drawWatermark } from '../Components/pdfWatermark';
+import { drawWatermark, shouldDrawWatermark } from '../Components/pdfWatermark';
 import { splitAddOns, nameWithBase, reserveAddOnSpace, drawAddOnText } from './addOnText';
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from './textToImage';
 import { loyaltyBillLine, type BillLoyalty } from './loyaltyBillLine';
@@ -883,7 +883,7 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
   }
 
   // --- STAMP WATERMARK ON EVERY PAGE (handles pages auto-created by autoTable/overflow) ---
-  if (data.enableWatermark !== false) {
+  if (shouldDrawWatermark(data.enableWatermark)) {
     const totalPages = (doc as any).getNumberOfPages();
     for (let i = 1; i <= totalPages; i++) {
       doc.setPage(i);

@@ -6,6 +6,11 @@ const admin = require("firebase-admin");
 const crypto = require("crypto");
 const Razorpay = require("razorpay");
 
+const PLAN_CATALOG = require("./plans.json");
+// Free forever plan for shops that have never paid (see src/constants/freePlan.ts).
+const LITE_PACK = "enterprise_lite";
+const FREE_LIMITS = { salesPerMonth: 50, ordersPerMonth: 10, items: 100, liveItems: 25 };
+
 const SUPER_ADMIN_UIDS = [
     "6vwZ1HRqX7VSnh5KP4JW0TKeuZm2",
     "1AKioGfop8PmHhry6uXOz8Rw6qT2"
@@ -1084,6 +1089,249 @@ exports.verifyTierOtp = functions.https.onCall(async (data, context) => {
     });
 });
 
+// ─── Phone OTP for sign-up and password reset (Sellar's shared WhatsApp) ───
+// The free plan makes accounts worth farming, so every sign-up proves its
+// phone number. The code goes out on Sellar's shared number with the shared
+// OTP template; only a salted hash is stored, in phoneOtpSecrets (no
+// Firestore rule, so no client can read it). When the shared template isn't
+// set up (dev, staging), sign-up skips the OTP rather than breaking.
+const PHONE_OTP_TTL_MS = 10 * 60 * 1000;
+const PHONE_OTP_RESEND_MS = 30 * 1000;
+const PHONE_OTP_MAX_SENDS_PER_HOUR = 5;
+const PHONE_OTP_MAX_TRIES = 5;
+const PHONE_OTP_IP_MAX_PER_HOUR = 20;
+const SIGNUP_TOKEN_TTL_MS = 60 * 60 * 1000;
+const PHONE_OTP_PURPOSES = ['signup', 'reset'];
+
+const phoneOtpRef = (purpose, phone) => db.doc(`phoneOtpSecrets/${purpose}__${phone}`);
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+
+/** 10-digit Indian mobile → "91XXXXXXXXXX"; anything else → null. */
+function normalizeIndianMobile(raw) {
+    let d = String(raw || '').replace(/\D/g, '');
+    if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+    if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+    return /^[6-9]\d{9}$/.test(d) ? `91${d}` : null;
+}
+
+async function sharedOtpConfig() {
+    const snap = await db.doc('sellarWhatsappSharedConfig/global').get();
+    const shared = snap.exists ? snap.data() : {};
+    return shared.snaptoApiKey && shared.otpTemplateName ? shared : null;
+}
+
+async function sendSharedOtp(shared, to, code) {
+    await axios.post(
+        'https://app.snapto.ai/api/v1/whatsapp/sendMessage',
+        { templateName: shared.otpTemplateName, language: shared.language || 'en', to, templateVariables: [code] },
+        {
+            headers: {
+                'Content-Type': 'application/json',
+                'x-api-key': shared.snaptoApiKey,
+                ...(shared.snaptoPhoneId ? { 'x-phone-id': shared.snaptoPhoneId } : {}),
+            },
+        }
+    );
+}
+
+// signupIndex/{kind}:{value} → { companyId }. One shop per phone number and
+// per GSTIN. Email is already unique in Firebase Auth.
+const signupIndexRef = (kind, value) => db.doc(`signupIndex/${kind}:${value}`);
+const normalizeGstin = (g) => String(g || '').trim().toUpperCase().replace(/[^0-9A-Z]/g, '');
+const nameKey = (name, pincode) => {
+    const n = String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const p = String(pincode || '').replace(/\D/g, '');
+    return n && p.length === 6 ? `${n}|${p}` : null;
+};
+
+/** The company already using this phone / GSTIN, or null. */
+async function findSignupDuplicate({ phone, gstin }) {
+    const refs = [];
+    if (phone) refs.push(['phone', signupIndexRef('phone', phone)]);
+    const gst = normalizeGstin(gstin);
+    if (gst.length === 15) refs.push(['gst', signupIndexRef('gst', gst)]);
+    if (!refs.length) return null;
+    const snaps = await db.getAll(...refs.map(([, r]) => r));
+    for (let i = 0; i < snaps.length; i++) {
+        if (!snaps[i].exists) continue;
+        const companyId = snaps[i].data().companyId;
+        const company = companyId ? await db.doc(`companies/${companyId}`).get() : null;
+        return { kind: refs[i][0], companyId, hasPaid: !!(company && company.exists && company.data().hasPaid) };
+    }
+    return null;
+}
+
+function duplicateError(dup) {
+    const what = dup.kind === 'phone' ? 'This mobile number' : 'This GSTIN';
+    const next = dup.hasPaid
+        ? 'Log in to it and renew from Account → Subscription.'
+        : 'Log in to it instead. Forgot the password? Reset it with this number on WhatsApp.';
+    return new functions.https.HttpsError('already-exists', `${what} already has a Sellar account. ${next}`, { kind: dup.kind });
+}
+
+/** Index rows for a company (used at sign-up and by the launch migration). */
+function signupIndexEntries(companyId, { phone, gstin, name, pincode }) {
+    const rows = [];
+    const p = normalizeIndianMobile(phone);
+    if (p) rows.push(signupIndexRef('phone', p));
+    const g = normalizeGstin(gstin);
+    if (g.length === 15) rows.push(signupIndexRef('gst', g));
+    const np = nameKey(name, pincode);
+    if (np) rows.push(signupIndexRef('np', np));
+    // phone and gst rows are unique (create fails if taken); np rows only flag
+    return rows.map((ref) => ({ ref, unique: !ref.id.startsWith('np:'), data: { companyId, createdAt: admin.firestore.FieldValue.serverTimestamp() } }));
+}
+
+// { sentTo, expiresInSec, resendInSec } or { skipped: true } when OTP isn't set up.
+exports.sendPhoneOtp = functions.https.onCall(async (data, context) => {
+    const purpose = String((data && data.purpose) || 'signup');
+    if (!PHONE_OTP_PURPOSES.includes(purpose)) throw new functions.https.HttpsError('invalid-argument', 'Invalid purpose.');
+    const phone = normalizeIndianMobile(data && data.phone);
+    if (!phone) throw new functions.https.HttpsError('invalid-argument', 'Enter a valid 10-digit mobile number.');
+
+    const shared = await sharedOtpConfig();
+    if (!shared) {
+        if (purpose === 'signup') return { skipped: true };
+        throw new functions.https.HttpsError('failed-precondition', 'WhatsApp reset is not available right now. Use your email instead.');
+    }
+
+    if (purpose === 'signup') {
+        const dup = await findSignupDuplicate({ phone });
+        if (dup) throw duplicateError(dup);
+    } else if (!(await findOwnerByPhone(phone))) {
+        throw new functions.https.HttpsError('not-found', 'No Sellar shop uses this number. Try your email instead.');
+    }
+
+    // Per-IP limit across numbers, so one caller can't spray codes at strangers.
+    const ip = String((context.rawRequest && (context.rawRequest.headers['x-forwarded-for'] || context.rawRequest.ip)) || '').split(',')[0].trim();
+    const now = Date.now();
+    if (ip) {
+        const ipRef = db.doc(`phoneOtpSecrets/ip__${sha256(ip).slice(0, 32)}`);
+        await db.runTransaction(async (tx) => {
+            const s = await tx.get(ipRef);
+            const prev = s.exists ? s.data() : null;
+            const inWindow = !!(prev && now - prev.windowStartMs < HOUR_MS);
+            const sends = inWindow ? prev.sends || 0 : 0;
+            if (sends >= PHONE_OTP_IP_MAX_PER_HOUR) throw new functions.https.HttpsError('resource-exhausted', 'Too many codes requested. Try again in an hour.');
+            tx.set(ipRef, { windowStartMs: inWindow ? prev.windowStartMs : now, sends: sends + 1 });
+        });
+    }
+
+    const ref = phoneOtpRef(purpose, phone);
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    const salt = crypto.randomBytes(16).toString('hex');
+    await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        const prev = snap.exists ? snap.data() : null;
+        if (prev && prev.sentAtMs && now - prev.sentAtMs < PHONE_OTP_RESEND_MS) {
+            const wait = Math.ceil((PHONE_OTP_RESEND_MS - (now - prev.sentAtMs)) / 1000);
+            throw new functions.https.HttpsError('resource-exhausted', `Wait ${wait}s before asking for a new code.`);
+        }
+        const inWindow = !!(prev && prev.windowStartMs && now - prev.windowStartMs < HOUR_MS);
+        const sends = inWindow ? prev.sends || 0 : 0;
+        if (sends >= PHONE_OTP_MAX_SENDS_PER_HOUR) {
+            throw new functions.https.HttpsError('resource-exhausted', 'Too many codes sent to this number. Try again in an hour.');
+        }
+        tx.set(ref, {
+            purpose, phone, salt, hash: sha256(`${salt}:${code}`), tries: 0,
+            expiresAtMs: now + PHONE_OTP_TTL_MS, sentAtMs: now,
+            windowStartMs: inWindow ? prev.windowStartMs : now, sends: sends + 1,
+            tokenHash: null, tokenExpiresAtMs: 0,
+        });
+    });
+
+    try {
+        await sendSharedOtp(shared, phone, code);
+    } catch (err) {
+        const errData = err.response && err.response.data;
+        console.error('Phone OTP send failed', { purpose, status: err.response && err.response.status, errData });
+        await ref.update({ hash: null, sentAtMs: 0, sends: admin.firestore.FieldValue.increment(-1) }).catch(() => { });
+        throw new functions.https.HttpsError('unavailable', "We couldn't send the code on WhatsApp. Check the number has WhatsApp and try again.");
+    }
+    return { sentTo: `••••••${phone.slice(-4)}`, expiresInSec: PHONE_OTP_TTL_MS / 1000, resendInSec: PHONE_OTP_RESEND_MS / 1000 };
+});
+
+/** Checks a code; on success burns it. { ok: true } or { ok: false, reason, triesLeft? } */
+async function checkPhoneOtp(tx, ref, code) {
+    const snap = await tx.get(ref);
+    const otp = snap.exists ? snap.data() : null;
+    if (!otp || !otp.hash) return { ok: false, reason: 'none' };
+    if (Date.now() > otp.expiresAtMs) {
+        tx.update(ref, { hash: null });
+        return { ok: false, reason: 'expired' };
+    }
+    const tries = (otp.tries || 0) + 1;
+    const given = Buffer.from(sha256(`${otp.salt}:${code}`), 'hex');
+    const saved = Buffer.from(otp.hash, 'hex');
+    if (given.length !== saved.length || !crypto.timingSafeEqual(given, saved)) {
+        const locked = tries >= PHONE_OTP_MAX_TRIES;
+        tx.update(ref, locked ? { tries, hash: null } : { tries });
+        return { ok: false, reason: locked ? 'locked' : 'wrong', triesLeft: PHONE_OTP_MAX_TRIES - tries };
+    }
+    return { ok: true, tries };
+}
+
+// Sign-up: { ok: true, token } — the token goes to registerCompanyAndUser.
+exports.verifySignupOtp = functions.https.onCall(async (data) => {
+    const phone = normalizeIndianMobile(data && data.phone);
+    const code = String((data && data.code) || '').replace(/\D/g, '');
+    if (!phone || code.length !== 6) throw new functions.https.HttpsError('invalid-argument', 'Enter the 6-digit code.');
+    const ref = phoneOtpRef('signup', phone);
+    return db.runTransaction(async (tx) => {
+        const res = await checkPhoneOtp(tx, ref, code);
+        if (!res.ok) return res;
+        const token = crypto.randomBytes(24).toString('hex');
+        tx.update(ref, { hash: null, tries: res.tries, verifiedAtMs: Date.now(), tokenHash: sha256(token), tokenExpiresAtMs: Date.now() + SIGNUP_TOKEN_TTL_MS });
+        return { ok: true, token };
+    });
+});
+
+/** Owner of the shop registered with this phone: { uid, email, companyId } or null. */
+async function findOwnerByPhone(phone) {
+    let companyId = null;
+    const idx = await signupIndexRef('phone', phone).get();
+    if (idx.exists) companyId = idx.data().companyId;
+    if (!companyId) {
+        // Shops from before the index: match the stored owner number.
+        const ten = phone.slice(2);
+        const q = await db.collection('companies').where('ownerPhoneNumber', 'in', [ten, phone, `+${phone}`]).limit(1).get();
+        if (!q.empty) companyId = q.docs[0].id;
+    }
+    if (!companyId) return null;
+    const company = await db.doc(`companies/${companyId}`).get();
+    const uid = company.exists ? company.data().ownerUID : null;
+    if (!uid) return null;
+    try {
+        const user = await admin.auth().getUser(uid);
+        return user.email ? { uid, email: user.email, companyId } : null;
+    } catch {
+        return null;
+    }
+}
+
+// Forgot password by WhatsApp: { ok: true, email } (to log straight in) or { ok: false, reason, triesLeft? }.
+exports.resetPasswordWithOtp = functions.https.onCall(async (data) => {
+    const phone = normalizeIndianMobile(data && data.phone);
+    const code = String((data && data.code) || '').replace(/\D/g, '');
+    const newPassword = String((data && data.newPassword) || '');
+    if (!phone || code.length !== 6) throw new functions.https.HttpsError('invalid-argument', 'Enter the 6-digit code.');
+    if (newPassword.length < 6) throw new functions.https.HttpsError('invalid-argument', 'Use at least 6 characters.');
+
+    const ref = phoneOtpRef('reset', phone);
+    const res = await db.runTransaction(async (tx) => {
+        const r = await checkPhoneOtp(tx, ref, code);
+        if (r.ok) tx.update(ref, { hash: null, tries: r.tries, verifiedAtMs: Date.now() });
+        return r;
+    });
+    if (!res.ok) return res;
+
+    const owner = await findOwnerByPhone(phone);
+    if (!owner) throw new functions.https.HttpsError('not-found', 'No Sellar shop uses this number.');
+    await admin.auth().updateUser(owner.uid, { password: newPassword });
+    await admin.auth().revokeRefreshTokens(owner.uid).catch(() => { });
+    return { ok: true, email: owner.email };
+});
+
 // Super-admin write path for a single company's WhatsApp config — either
 // their own Snapto credentials (tier 'snapto', admin-entered on their behalf)
 // or their Sellar-shared-tier plan/quota assignment (tier 'sellar'). Writes
@@ -1550,13 +1798,9 @@ exports.autoCalculateCommissionOnExtension = functions.firestore
             const tier = String(agentData.tier || 'bronze').toLowerCase();
             const isRenewal = !!beforeData.lastCommissionPaidAt;
 
-            let planPrice = 0;
             const pack = String(afterData.pack || "").toLowerCase();
-
-            if (pack === 'enterprise') planPrice = 7999;
-            else if (pack.includes('pro')) planPrice = 2999;
-            else if (pack.includes('basic')) planPrice = 1199;
-            else if (pack.includes('catalog')) planPrice = 4999;
+            const paidPlan = resolvePlanId(`${pack}:${afterData.planTerm || "1y"}`);
+            const planPrice = paidPlan ? paidPlan.price : 0;
 
             let commissionRate = 0;
             if (isRenewal) {
@@ -1603,7 +1847,10 @@ exports.autoCalculateCommissionOnExtension = functions.firestore
     });
 
 exports.approveManualPayment = functions.https.onCall(async (data, context) => {
-    if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Must be logged in.");
+    // Extends any company's plan, so super admins only.
+    if (!context.auth || !SUPER_ADMIN_UIDS.includes(context.auth.uid)) {
+        throw new functions.https.HttpsError("permission-denied", "Super admin only.");
+    }
 
     const { companyId, amountPaid, planDays } = data;
     if (!companyId || amountPaid === undefined || !planDays) {
@@ -1625,7 +1872,8 @@ exports.approveManualPayment = functions.https.onCall(async (data, context) => {
         batch.update(companyRef, {
             expiryDate: admin.firestore.Timestamp.fromDate(newExpiryDate),
             isTrial: false,
-            validity: "active"
+            validity: "active",
+            ...(amountPaid > 0 ? { hasPaid: true, paidAt: admin.firestore.FieldValue.serverTimestamp() } : {}),
         });
 
         const referral = companyData.referralDetails;
@@ -1775,10 +2023,14 @@ async function isEmailRegistered(email) {
 exports.checkSignupDetails = functions.https.onCall(async (data) => {
     const email = String(data?.email || '').trim().toLowerCase();
     const referralCode = String(data?.referralCode || '').trim();
+    const phone = data?.phone ? normalizeIndianMobile(data.phone) : null;
+    const gstin = data?.gstin ? normalizeGstin(data.gstin) : '';
     const result = {};
     try {
         if (email) result.emailTaken = SIGNUP_EMAIL_RE.test(email) ? await isEmailRegistered(email) : false;
         if (referralCode) result.referralValid = !!(await findReferral(referralCode));
+        if (phone) result.phoneTaken = !!(await findSignupDuplicate({ phone }));
+        if (gstin.length === 15) result.gstinTaken = !!(await findSignupDuplicate({ gstin }));
         return result;
     } catch (error) {
         console.error("checkSignupDetails failed:", error.code, error.message);
@@ -1796,13 +2048,36 @@ exports.registerCompanyAndUser = functions.https.onCall(async (data) => {
 
     // Validate everything before creating anything, so a rejected sign-up leaves nothing behind.
     let referralDetails = null;
+    const phone = normalizeIndianMobile(phoneNumber);
+    let otpRef = null;
+    let possibleDuplicateOf = null;
     try {
+        if (!phone) throw new functions.https.HttpsError("invalid-argument", "Invalid phone.");
+        // The phone must be proved by WhatsApp OTP (when the OTP template is set up).
+        if (await sharedOtpConfig()) {
+            otpRef = phoneOtpRef('signup', phone);
+            const otpSnap = await otpRef.get();
+            const otp = otpSnap.exists ? otpSnap.data() : null;
+            const token = String(data.otpToken || '');
+            if (!token || !otp || !otp.tokenHash || otp.tokenHash !== sha256(token) || Date.now() > otp.tokenExpiresAtMs) {
+                throw new functions.https.HttpsError("failed-precondition", "PHONE_NOT_VERIFIED");
+            }
+        }
         if (referralCode) {
             referralDetails = await findReferral(referralCode);
             if (!referralDetails) throw new functions.https.HttpsError("invalid-argument", "Invalid referral code.");
         }
         if (await isEmailRegistered(email)) {
             throw new functions.https.HttpsError("already-exists", "Email registered.");
+        }
+        // One shop per phone and per GSTIN. A same-name shop at the same
+        // pincode is only flagged for a look, never refused.
+        const dup = await findSignupDuplicate({ phone, gstin: businessData.gstin });
+        if (dup) throw duplicateError(dup);
+        const np = nameKey(businessData.businessName, businessData.postalCode);
+        if (np) {
+            const npSnap = await signupIndexRef('np', np).get();
+            if (npSnap.exists) possibleDuplicateOf = npSnap.data().companyId || null;
         }
     } catch (error) {
         if (error instanceof functions.https.HttpsError) throw error;
@@ -1826,14 +2101,24 @@ exports.registerCompanyAndUser = functions.https.onCall(async (data) => {
         createdUid = userRecord.uid;
         await admin.auth().setCustomUserClaims(userRecord.uid, { companyId: newCompanyId, role });
 
-        const trialDate = istEndOfDay(new Date(), 3);
-
+        // Every new shop starts on the free plan (Enterprise Lite): no expiry,
+        // no trial clock. It moves to a paid pack only through a payment.
         const batch = db.batch();
         batch.set(db.doc(`companies/${newCompanyId}`), {
             name: businessData.businessName || name, createdAt: admin.firestore.FieldValue.serverTimestamp(),
-            ownerUID: userRecord.uid, ownerPhoneNumber: phoneNumber || '', pack: "enterprise",
-            validity: "active", expiryDate: admin.firestore.Timestamp.fromDate(trialDate), isTrial: true, referralDetails
+            ownerUID: userRecord.uid, ownerPhoneNumber: phoneNumber || '', pack: LITE_PACK,
+            validity: "active", expiryDate: null, isTrial: false, hasPaid: false, referralDetails
         });
+        batch.set(db.doc(`companies/${newCompanyId}/usage/totals`), { items: 0 });
+        signupIndexEntries(newCompanyId, { phone, gstin: businessData.gstin, name: businessData.businessName, pincode: businessData.postalCode })
+            .forEach(({ ref, unique, data: row }) => (unique ? batch.create(ref, row) : batch.set(ref, row)));
+        if (possibleDuplicateOf) {
+            batch.set(db.collection('flags').doc(), {
+                type: 'possible_duplicate', companyId: newCompanyId, matchedCompanyId: possibleDuplicateOf,
+                reason: 'Same shop name and pincode', status: 'open', createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+        }
+        if (otpRef) batch.update(otpRef, { tokenHash: null, usedByCompanyId: newCompanyId });
         batch.set(db.doc(`companies/${newCompanyId}/users/${userRecord.uid}`), {
             name, phoneNumber: phoneNumber || '', email, createdAt: admin.firestore.FieldValue.serverTimestamp(), role, companyId: newCompanyId
         });
@@ -1859,6 +2144,8 @@ exports.registerCompanyAndUser = functions.https.onCall(async (data) => {
                 console.error("registerCompanyAndUser rollback failed:", createdUid, e.message));
         }
         if (error.code === 'auth/email-already-exists') throw new functions.https.HttpsError("already-exists", "Email registered.");
+        // A signupIndex row was taken by a sign-up that finished a moment earlier
+        if (error.code === 6) throw new functions.https.HttpsError("already-exists", "This mobile number or GSTIN already has a Sellar account. Log in to it instead.");
         if (error.code === 'auth/invalid-email') throw new functions.https.HttpsError("invalid-argument", "Invalid email.");
         if (error.code === 'auth/invalid-password') throw new functions.https.HttpsError("invalid-argument", "Invalid password.");
         throw new functions.https.HttpsError("internal", "Registration failed.");
@@ -1871,6 +2158,12 @@ exports.inviteUserToCompany = functions.https.onCall(async (data, context) => {
     const companyId = context.auth.token.companyId;
 
     if (!email || !password || !fullName || !role) throw new functions.https.HttpsError("invalid-argument", "Missing fields.");
+
+    // The free plan is owner only: staff logins are a paid feature.
+    const companySnap = await db.doc(`companies/${companyId}`).get();
+    if (String((companySnap.data() || {}).pack || '') === LITE_PACK) {
+        throw new functions.https.HttpsError("failed-precondition", "FREE_PLAN_OWNER_ONLY");
+    }
 
     try {
         const userRecord = await admin.auth().createUser({ email, password, displayName: fullName });
@@ -2066,6 +2359,16 @@ const STOREFRONT_CID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 // No stale-while-revalidate: it made both the CDN and the browser serve the
 // old copy first and only refresh in the background.
 const STOREFRONT_CACHE_CONTROL = "public, max-age=0, s-maxage=10";
+// Free stores can't edit a store design, so a longer CDN window costs their
+// owners little and keeps each visitor from costing Firestore reads.
+const STOREFRONT_LITE_CACHE_CONTROL = "public, max-age=0, s-maxage=300";
+
+const createdAtMillis = (doc) => {
+    const t = doc.get("createdAt");
+    if (t && typeof t.toMillis === "function") return t.toMillis();
+    const d = t ? new Date(t).getTime() : NaN;
+    return Number.isNaN(d) ? Number.MAX_SAFE_INTEGER : d;
+};
 const STOREFRONT_DOMAIN_TTL_MS = 5 * 60 * 1000;
 const STOREFRONT_MISS_TTL_MS = 60 * 1000;
 const STOREFRONT_PAYLOAD_TTL_MS = 10 * 1000;
@@ -2174,15 +2477,25 @@ async function loadStorefrontPayload(companyId) {
         return null;
     }
 
+    // Free plan: default layout (no store design) and at most 25 live
+    // products, the oldest listed first so the set doesn't shuffle.
+    const isLite = (companySnap.data() || {}).pack === LITE_PACK;
+    const liveItems = isLite
+        ? itemsSnap.docs.slice()
+            .sort((a, b) => createdAtMillis(a) - createdAtMillis(b) || a.id.localeCompare(b.id))
+            .slice(0, FREE_LIMITS.liveItems)
+        : itemsSnap.docs;
+
     const payload = {
         companyId,
+        planTier: isLite ? "lite" : "paid",
         businessInfo: infoSnap.exists ? storefrontBusinessInfo(infoSnap.data()) : null,
         catalogueSettings: salesSettingsSnap.exists ? toPlain(salesSettingsSnap.data()) : null,
         pinnedCategoryIds: (pinnedCatSnap.exists && pinnedCatSnap.data().ids) || [],
         pinnedItemIds: (pinnedItemsSnap.exists && pinnedItemsSnap.data().ids) || [],
         itemGroups: groupsSnap.docs.map(storefrontDoc),
-        items: itemsSnap.docs.map(storefrontDoc),
-        storePage: storePageSnap.exists ? toPlain(storePageSnap.data()) : null,
+        items: liveItems.map(storefrontDoc),
+        storePage: !isLite && storePageSnap.exists ? toPlain(storePageSnap.data()) : null,
         enableAddOns: itemSettingsSnap.exists && itemSettingsSnap.data().enableAddOns === true,
         addOnTemplates: addOnTemplatesSnap.docs.map((d) => ({ ...toPlain(d.data()), id: d.id })),
     };
@@ -2233,7 +2546,7 @@ exports.getPublicStorefront = functions
                 return;
             }
 
-            res.set("Cache-Control", STOREFRONT_CACHE_CONTROL);
+            res.set("Cache-Control", payload.planTier === "lite" ? STOREFRONT_LITE_CACHE_CONTROL : STOREFRONT_CACHE_CONTROL);
             res.status(200).json(payload);
         } catch (error) {
             console.error("Error fetching public storefront:", error);
@@ -2245,14 +2558,18 @@ exports.getPublicStorefront = functions
 // Razorpay Subscription Payments + Coupons
 // =========================================================
 
-// 365-day validity, INR, matches the yearly prices shown on SubscriptionPage.tsx
-const PLAN_PRICING = {
-    pos_basic: 999,
-    pos_pro: 2999,
-    catalogue_pro: 4999,
-    enterprise: 7999,
-};
-const PLAN_DAYS = 365;
+// Paid plans, pre-GST INR. Prices live in plans.json (same file as
+// src/constants/plans.json, which the upgrade screen shows).
+// A plan id is "{pack}:{term}", e.g. "pos_pro:3y". A bare pack ("pos_pro")
+// from an older app version is the 1-year plan.
+function resolvePlanId(planId) {
+    const [pack, term = "1y"] = String(planId || "").split(":");
+    const plan = PLAN_CATALOG.plans[pack];
+    const price = plan && plan.prices[term];
+    const days = PLAN_CATALOG.termDays[term];
+    if (!price || !days) return null;
+    return { pack, term, days, price, name: plan.name };
+}
 
 // WhatsApp message-quota plans — mirrors SELLAR_WHATSAPP_PLANS and
 // OFFICIAL_WHATSAPP_PLANS in src/Pages/Additional/Whatsapp/SellarWhatsappPlans.ts.
@@ -2326,7 +2643,9 @@ async function resolveCoupon(codeRaw, planId, companyId, baseAmount, isWhatsapp 
     if (isWhatsapp && !(hasPlanList && coupon.applicablePlans.includes(planId))) {
         return { valid: false, message: "This coupon is not valid for WhatsApp plans." };
     }
-    if (hasPlanList && !coupon.applicablePlans.includes(planId)) {
+    // A plan list may name the pack ("pos_pro", every term) or one term ("pos_pro:3y").
+    const planPack = String(planId || "").split(":")[0];
+    if (hasPlanList && !coupon.applicablePlans.includes(planId) && !coupon.applicablePlans.includes(planPack)) {
         return { valid: false, message: "This coupon is not valid for the selected plan." };
     }
 
@@ -2360,7 +2679,8 @@ exports.validateCoupon = functions.https.onCall(async (data, context) => {
     }
     const { code, planId, product } = data;
     const isWhatsapp = product === "whatsapp";
-    const baseAmount = isWhatsapp ? (WHATSAPP_PLANS[planId] && WHATSAPP_PLANS[planId].price) : PLAN_PRICING[planId];
+    const subPlan = isWhatsapp ? null : resolvePlanId(planId);
+    const baseAmount = isWhatsapp ? (WHATSAPP_PLANS[planId] && WHATSAPP_PLANS[planId].price) : (subPlan && subPlan.price);
     if (!baseAmount) throw new functions.https.HttpsError("invalid-argument", "Unknown plan.");
 
     const result = await resolveCoupon(code, planId, context.auth.token.companyId, baseAmount, isWhatsapp);
@@ -2382,8 +2702,9 @@ exports.createRazorpayOrder = functions.https.onCall(async (data, context) => {
         throw new functions.https.HttpsError("unauthenticated", "Must be logged in.");
     }
     const { planId, couponCode } = data;
-    const baseAmount = PLAN_PRICING[planId];
-    if (!baseAmount) throw new functions.https.HttpsError("invalid-argument", "Unknown plan.");
+    const subPlan = resolvePlanId(planId);
+    if (!subPlan) throw new functions.https.HttpsError("invalid-argument", "Unknown plan.");
+    const baseAmount = subPlan.price;
 
     const companyId = context.auth.token.companyId;
     let taxableAmount = baseAmount;
@@ -2413,7 +2734,9 @@ exports.createRazorpayOrder = functions.https.onCall(async (data, context) => {
             companyId,
             uid: context.auth.uid,
             planId,
-            planDays: PLAN_DAYS,
+            pack: subPlan.pack,
+            planTerm: subPlan.term,
+            planDays: subPlan.days,
             baseAmount,
             discountAmount,
             taxRate: TAX_RATE,
@@ -2474,7 +2797,8 @@ exports.createIciciOrder = functions.runWith({ secrets: ["ICICI_PG_SECRET_KEY"] 
     // targetCollection branch below and paymentWebhook.ts's matching branch.
     const isWhatsapp = product === "whatsapp";
     const whatsappPlan = isWhatsapp ? WHATSAPP_PLANS[planId] : null;
-    const baseAmount = isWhatsapp ? (whatsappPlan && whatsappPlan.price) : PLAN_PRICING[planId];
+    const subPlan = isWhatsapp ? null : resolvePlanId(planId);
+    const baseAmount = isWhatsapp ? (whatsappPlan && whatsappPlan.price) : (subPlan && subPlan.price);
     if (!baseAmount) throw new functions.https.HttpsError("invalid-argument", "Unknown plan.");
 
     let taxableAmount = baseAmount;
@@ -2550,7 +2874,7 @@ exports.createIciciOrder = functions.runWith({ secrets: ["ICICI_PG_SECRET_KEY"] 
         // them without its own copy of the plan catalog.
         ...(isWhatsapp
             ? { product: "whatsapp", waKind: whatsappPlan.kind, planDays: WHATSAPP_PLAN_DAYS, planQuota: whatsappPlan.quota }
-            : { planDays: PLAN_DAYS }),
+            : { pack: subPlan.pack, planTerm: subPlan.term, planDays: subPlan.days }),
         baseAmount,
         discountAmount,
         taxRate: TAX_RATE,
@@ -2631,9 +2955,12 @@ exports.verifyRazorpayPayment = functions.https.onCall(async (data, context) => 
 
             tx.update(companyRef, {
                 expiryDate: admin.firestore.Timestamp.fromDate(newExpiryDate),
-                pack: freshOrder.planId,
+                pack: freshOrder.pack || String(freshOrder.planId || "").split(":")[0],
+                planTerm: freshOrder.planTerm || "1y",
                 validity: "active",
                 isTrial: false,
+                hasPaid: true,
+                paidAt: admin.firestore.FieldValue.serverTimestamp(),
             });
 
             tx.update(orderRef, {
@@ -2681,6 +3008,249 @@ exports.verifyRazorpayPayment = functions.https.onCall(async (data, context) => 
         throw new functions.https.HttpsError("internal", "Failed to activate subscription.");
     }
 });
+
+// =========================================================
+// Enterprise Lite (free plan)
+// =========================================================
+// Limits are enforced in firestore.rules with the usage counters below;
+// these functions keep the item count, unlock things on upgrade, and run the
+// launch-day move of never-paid shops onto the free plan.
+
+// usage/totals.items: the free plan's 100-item limit reads it in firestore.rules.
+// Items are hard-deleted (see deleteItem in src/lib/ItemsFirebase.ts).
+exports.onItemCreated = functions.firestore
+    .document("companies/{companyId}/items/{itemId}")
+    .onCreate((snap, context) => db.doc(`companies/${context.params.companyId}/usage/totals`)
+        .set({ items: admin.firestore.FieldValue.increment(1) }, { merge: true }));
+
+exports.onItemDeleted = functions.firestore
+    .document("companies/{companyId}/items/{itemId}")
+    .onDelete((snap, context) => db.doc(`companies/${context.params.companyId}/usage/totals`)
+        .set({ items: admin.firestore.FieldValue.increment(-1) }, { merge: true }));
+
+// The free plan is owner only. Moving onto it switches staff logins off and
+// marks them; an upgrade switches back on only the ones it switched off.
+async function setStaffLoginsForFreePlan(companyId, ownerUID, disable) {
+    const users = await db.collection(`companies/${companyId}/users`).get();
+    let changed = 0;
+    for (const u of users.docs) {
+        const d = u.data() || {};
+        const isOwner = u.id === ownerUID || String(d.role || "").toLowerCase() === "owner";
+        if (isOwner) continue;
+        if (!disable && d.disabledByFreePlan !== true) continue;
+        try {
+            await admin.auth().updateUser(u.id, { disabled: disable });
+            await u.ref.set({ disabledByFreePlan: disable }, { merge: true });
+            changed++;
+        } catch (e) {
+            if (e.code !== "auth/user-not-found") console.error("Staff login switch failed:", companyId, u.id, e.message);
+        }
+    }
+    return changed;
+}
+
+// Orders held past the free plan's 10 a month become normal Confirmed orders:
+// they get an order number, take their stock, and the customer is saved.
+// Checkout deliberately did none of that, so held orders carried no details.
+async function releaseHeldOrders(companyId) {
+    const held = await db.collection(`companies/${companyId}/heldOrders`).orderBy("createdAt").get();
+    let released = 0;
+    for (const h of held.docs) {
+        try {
+            await db.runTransaction(async (tx) => {
+                const fresh = await tx.get(h.ref);
+                if (!fresh.exists) return;
+                const order = fresh.data() || {};
+                const settingsRef = db.doc(`companies/${companyId}/settings/catalogue-sales-settings`);
+                const settingsSnap = await tx.get(settingsRef);
+                const settings = settingsSnap.exists ? settingsSnap.data() : {};
+                const prefix = settings.voucherPrefix || "SLS-";
+                let candidate = Number(settings.currentVoucherNumber) || 1001;
+                let invoice = `${prefix}${candidate}`;
+                let registryRef = db.doc(`companies/${companyId}/orderInvoiceRegistry/${encodeURIComponent(invoice)}`);
+                for (let i = 0; i < 500; i++) {
+                    invoice = `${prefix}${candidate}`;
+                    registryRef = db.doc(`companies/${companyId}/orderInvoiceRegistry/${encodeURIComponent(invoice)}`);
+                    if (!(await tx.get(registryRef)).exists) break;
+                    candidate++;
+                }
+                const deductions = order.stockDeductions || {};
+                const itemSnaps = await Promise.all(Object.keys(deductions)
+                    .map((id) => tx.get(db.doc(`companies/${companyId}/items/${id}`))));
+                const billing = order.billingDetails || {};
+                const phone = String(billing.phone || order.userLoginPhone || "").replace(/\D/g, "").slice(-10);
+                const customerId = phone || String(billing.name || "").trim();
+                const customerRef = customerId ? db.doc(`companies/${companyId}/customers/${customerId}`) : null;
+                const customerSnap = customerRef ? await tx.get(customerRef) : null;
+
+                const now = admin.firestore.FieldValue.serverTimestamp();
+                const { stockDeductions, usageMonth, ...rest } = order;
+                tx.set(db.doc(`companies/${companyId}/Orders/${h.id}`), {
+                    ...rest,
+                    orderId: invoice,
+                    invoiceNumber: invoice,
+                    status: "Confirmed",
+                    isLead: false,
+                    releasedFromHold: true,
+                    updatedAt: now,
+                });
+                tx.set(registryRef, { orderDocId: h.id, createdAt: now });
+                tx.set(settingsRef, { currentVoucherNumber: candidate + 1, updatedAt: now }, { merge: true });
+                itemSnaps.forEach((snap) => {
+                    if (snap.exists) {
+                        tx.update(snap.ref, {
+                            stock: admin.firestore.FieldValue.increment(-(Number(deductions[snap.id]) || 0)),
+                            updatedAt: now,
+                        });
+                    }
+                });
+                if (customerRef) {
+                    const customer = {
+                        name: billing.name || order.userName || "",
+                        number: phone,
+                        companyId,
+                        address: billing.address || "",
+                        state: billing.state || "",
+                        gstNumber: billing.gstin || "",
+                        updatedAt: now,
+                        lastOrderAt: now,
+                    };
+                    if (!customerSnap.exists) Object.assign(customer, { createdAt: now, source: "catalogue" });
+                    tx.set(customerRef, customer, { merge: true });
+                }
+                tx.delete(h.ref);
+            });
+            released++;
+        } catch (e) {
+            console.error("Releasing held order failed:", companyId, h.id, e.message);
+        }
+    }
+    return released;
+}
+
+exports.onCompanyPlanChanged = functions.runWith({ timeoutSeconds: 300 }).firestore
+    .document("companies/{companyId}")
+    .onUpdate(async (change, context) => {
+        const before = change.before.data() || {};
+        const after = change.after.data() || {};
+        const wasLite = before.pack === LITE_PACK;
+        const isLite = after.pack === LITE_PACK;
+        if (wasLite === isLite) return null;
+        const { companyId } = context.params;
+        if (isLite) {
+            const n = await setStaffLoginsForFreePlan(companyId, after.ownerUID, true);
+            console.log(`Free plan: ${companyId} staff logins off: ${n}`);
+            return null;
+        }
+        const staff = await setStaffLoginsForFreePlan(companyId, after.ownerUID, false);
+        const orders = await releaseHeldOrders(companyId);
+        console.log(`Upgraded from free plan: ${companyId} staff back on: ${staff}, held orders released: ${orders}`);
+        return null;
+    });
+
+// A shop whose paid plan ended tapped Export on the renew screen: tell its
+// agent, or Sellar's team when it has none, to call today. One alert a day.
+exports.notifyExportIntent = functions.https.onCall(async (data, context) => {
+    if (!context.auth || !context.auth.token.companyId) {
+        throw new functions.https.HttpsError("unauthenticated", "Must be logged in.");
+    }
+    const companyId = context.auth.token.companyId;
+    const companySnap = await db.doc(`companies/${companyId}`).get();
+    const c = companySnap.data() || {};
+    const referral = c.referralDetails || {};
+    const agentId = referral.type === "agent" && referral.referrerId ? referral.referrerId : null;
+    const day = new Date(Date.now() + IST_OFFSET_MS).toISOString().slice(0, 10);
+    await db.doc(`alerts/export_${companyId}_${day}`).set({
+        type: "export_intent",
+        message: "This shop is downloading its data. Call today.",
+        companyId,
+        companyName: c.name || "",
+        ownerPhone: c.ownerPhoneNumber || "",
+        agentId,
+        assignee: agentId ? "agent" : "sellar",
+        pack: c.pack || "",
+        expiryDate: c.expiryDate || null,
+        status: "open",
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return { status: "ok" };
+});
+
+// Launch day: never-paid shops (trial accounts with no paid payment) move to
+// the free plan; every other shop is marked as having paid, so when its plan
+// ends it is locked instead of falling to free. Idempotent and paged: call
+// with { dryRun: true } first, then { dryRun: false }, following nextCursor
+// until it is null. Staff logins are switched off by onCompanyPlanChanged.
+// Also backfills signupIndex so old shops count in the duplicate checks.
+exports.migrateToEnterpriseLite = functions.runWith({ timeoutSeconds: 540, memory: "1GB" })
+    .https.onCall(async (data, context) => {
+        if (!context.auth || !SUPER_ADMIN_UIDS.includes(context.auth.uid)) {
+            throw new functions.https.HttpsError("permission-denied", "Super admin only.");
+        }
+        const dryRun = !(data && data.dryRun === false);
+        const pageSize = Math.min(Number(data && data.pageSize) || 200, 400);
+        let q = db.collection("companies").orderBy(admin.firestore.FieldPath.documentId()).limit(pageSize);
+        if (data && data.cursor) q = q.startAfter(String(data.cursor));
+        const snap = await q.get();
+
+        const report = { dryRun, scanned: snap.size, toLite: 0, markedPaid: 0, alreadyDone: 0, indexRows: 0, toLiteSample: [], errors: [] };
+        for (const doc of snap.docs) {
+            const c = doc.data() || {};
+            try {
+                // signupIndex backfill (phone, GSTIN, name+pincode). Companies are
+                // read oldest first, so an existing row (an older shop) is kept.
+                const biz = await doc.ref.collection("business_info").doc(doc.id).get();
+                const b = biz.exists ? biz.data() : {};
+                const rows = signupIndexEntries(doc.id, {
+                    phone: c.ownerPhoneNumber || b.phoneNumber, gstin: b.gstin,
+                    name: b.businessName || c.name, pincode: b.postalCode,
+                });
+                if (rows.length) {
+                    const existing = await db.getAll(...rows.map((r) => r.ref));
+                    const missing = rows.filter((r, i) => !existing[i].exists);
+                    report.indexRows += missing.length;
+                    if (!dryRun && missing.length) {
+                        const ib = db.batch();
+                        missing.forEach((r) => ib.set(r.ref, r.data));
+                        await ib.commit();
+                    }
+                }
+
+                if (c.pack === LITE_PACK || (c.hasPaid === true && c.isTrial !== true)) {
+                    report.alreadyDone++;
+                    continue;
+                }
+                const paidOrder = await db.collection("paymentOrders")
+                    .where("companyId", "==", doc.id).where("status", "==", "paid").limit(1).get();
+                const neverPaid = c.isTrial === true && paidOrder.empty && !c.lastCommissionPaidAt;
+                if (neverPaid) {
+                    report.toLite++;
+                    if (report.toLiteSample.length < 20) report.toLiteSample.push(`${doc.id} ${c.name || ""}`);
+                    if (!dryRun) {
+                        const items = await doc.ref.collection("items").count().get();
+                        const batch = db.batch();
+                        batch.update(doc.ref, {
+                            pack: LITE_PACK,
+                            expiryDate: null,
+                            isTrial: false,
+                            hasPaid: false,
+                            movedToFreeAt: admin.firestore.FieldValue.serverTimestamp(),
+                            previousPack: c.pack || null,
+                        });
+                        batch.set(doc.ref.collection("usage").doc("totals"), { items: items.data().count });
+                        await batch.commit();
+                    }
+                } else {
+                    report.markedPaid++;
+                    if (!dryRun) await doc.ref.update({ hasPaid: true });
+                }
+            } catch (e) {
+                report.errors.push(`${doc.id}: ${e.message}`);
+            }
+        }
+        report.nextCursor = snap.size === pageSize ? snap.docs[snap.docs.length - 1].id : null;
+        return report;
+    });
 
 // ICICI Payment Advice + browser Payment Response handler. ICICI_RETURN_URL
 // points at this function, so it must be exported from the entry point or it

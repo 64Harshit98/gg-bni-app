@@ -9,6 +9,9 @@ import { State } from '../../enums';
 import { Modal } from '../../constants/Modal';
 import { useNavigate } from 'react-router';
 import BackButton from '../../Components/BackButton';
+import PlanLockNote from '../../Components/plan/PlanLockNote';
+import { isLitePlan } from '../../constants/freePlan';
+import { WATERMARK_ALWAYS_ON, shouldDrawWatermark } from '../../Components/pdfWatermark';
 
 // --- Interface for Bill Specific Settings ---
 export interface BillSettingsData {
@@ -249,7 +252,7 @@ const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSettingsDa
     const today = new Date().toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
     // Default ON: only an explicit `false` hides the watermark (matches the PDF generators).
-    const showWatermark = settings.enableWatermark !== false;
+    const showWatermark = shouldDrawWatermark(settings.enableWatermark);
 
     const qr = upi ? (
         <div className="inline-grid justify-items-center text-[9px]">
@@ -1137,7 +1140,8 @@ const CatalogueBillSettings: React.FC = () => {
                             </div>
                         )}
 
-                        {/* Watermark toggle */}
+                        {/* Watermark toggle: hidden while every bill carries the watermark */}
+                        {!WATERMARK_ALWAYS_ON && (
                         <div className={`${OPT} ${optBg(chg.watermark)}`}>
                             <div>
                                 <div className={OPT_T}><Icon name="doc" />Show watermark{chg.watermark && <ChangedTag />}</div>
@@ -1148,6 +1152,7 @@ const CatalogueBillSettings: React.FC = () => {
                                 onChange={v => setSettings(prev => ({ ...prev, enableWatermark: v }))}
                             />
                         </div>
+                        )}
 
                         {/* Discount display format */}
                         <div className={`${OPT} ${optBg(chg.discount)}`}>
@@ -1305,9 +1310,13 @@ const CatalogueBillSettings: React.FC = () => {
                         />
                         <div className={`${OPT} ${optBg(chg.terms)}`}>
                             <div className={OPT_X}>
+                                {isLitePlan(currentUser?.plan) && (
+                                    <PlanLockNote feature="billLook">Bills on the free plan print without your terms and logo.</PlanLockNote>
+                                )}
                                 {chg.terms && <div><ChangedTag /></div>}
                                 <textarea
                                     name="termsAndConditions"
+                                    disabled={isLitePlan(currentUser?.plan)}
                                     value={settings.termsAndConditions}
                                     onChange={handleChange}
                                     rows={5}

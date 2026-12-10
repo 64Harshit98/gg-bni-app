@@ -122,6 +122,8 @@ export const OrderListFilters: React.FC<OrderListFiltersProps> = ({
     isDesktop,
 }) => {
     const activeIdx = Math.max(0, orderStatuses.indexOf(activeStatusTab));
+    // The connector runs from the first circle's centre to the last one's.
+    const halfCol = `${100 / (orderStatuses.length * 2)}%`;
     // Shared by mobile + desktop headers
     const dateDropdown = isFilterOpen && (
         <div className="absolute top-full right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] bg-white rounded-sm shadow-xl z-[1000] border border-[#f6e1d0] p-2">
@@ -350,14 +352,14 @@ export const OrderListFilters: React.FC<OrderListFiltersProps> = ({
                         <div className="lg:hidden bg-white border border-[#f6e1d0] rounded-sm px-2 pt-3 pb-2.5 md:px-4 md:pt-4 md:pb-3">
                             <div className="relative">
                                 {/* connector track: pehle circle ke center se aakhri circle ke center tak (12.5% = 1 column ka aadha) */}
-                                <div className="absolute top-[13px] md:top-[15px] left-[12.5%] right-[12.5%] h-0.5 bg-[#f6e1d0]" aria-hidden="true">
+                                <div className="absolute top-[13px] md:top-[15px] h-0.5 bg-[#f6e1d0]" style={{ left: halfCol, right: halfCol }} aria-hidden="true">
                                     <div
                                         className="h-full bg-[#c2410c] transition-[width] duration-300"
                                         style={{ width: `${(activeIdx / Math.max(orderStatuses.length - 1, 1)) * 100}%` }}
                                     />
                                 </div>
 
-                                <div className="relative z-10 grid grid-cols-4">
+                                <div className="relative z-10 grid" style={{ gridTemplateColumns: `repeat(${orderStatuses.length}, minmax(0, 1fr))` }}>
                                     {orderStatuses.map((status, i) => {
                                         const isActive = i === activeIdx;
                                         const count = statusCounts[status] || 0;
@@ -403,7 +405,7 @@ export const OrderListFilters: React.FC<OrderListFiltersProps> = ({
                         </div>           {/* card */}
 
                         {/* ===== DESKTOP ONLY (>=1024px): 4 cards with hint ===== */}
-                        <div className="hidden lg:grid lg:grid-cols-4 lg:gap-2">
+                        <div className="hidden lg:grid lg:gap-2" style={{ gridTemplateColumns: `repeat(${orderStatuses.length}, minmax(0, 1fr))` }}>
                             {orderStatuses.map((status) => {
                                 const isActive = status === activeStatusTab;
                                 const count = statusCounts[status] || 0;

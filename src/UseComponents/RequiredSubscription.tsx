@@ -1,7 +1,9 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/auth-context';
 import { ROUTES } from '../constants/routes.constants';
-import { PLANS } from '../enums';
+import { PLANS, ROLES } from '../enums';
+import StaffLockedScreen from '../Components/plan/StaffLockedScreen';
+import RenewLockScreen from '../Components/plan/RenewLockScreen';
 
 export const RequireSubscription = () => {
     const { currentUser, loading } = useAuth();
@@ -13,18 +15,28 @@ export const RequireSubscription = () => {
     const isPlanActive = subData?.validity === 'active' || subData?.isActive === true;
 
     // 1. Group the plans so we know exactly WHO this user is
+    const isLite = currentUser?.plan === PLANS.ENTERPRISE_LITE;
     const isCatalogueOnly =
         currentUser?.plan === PLANS.CATALOGUE_PRO;
     const isPosOrEnterprise =
         currentUser?.plan === PLANS.ENTERPRISE ||
         currentUser?.plan === PLANS.POS_PRO ||
-        currentUser?.plan === PLANS.POS_BASIC || currentUser?.plan === PLANS.CALC_CATALOG;
+        currentUser?.plan === PLANS.POS_BASIC || currentUser?.plan === PLANS.CALC_CATALOG ||
+        isLite;
+
+    // Free plan is owner only: staff logins are locked until the shop upgrades.
+    if (isLite && currentUser?.role !== ROLES.OWNER) {
+        return <StaffLockedScreen />;
+    }
 
     // 2. Validate if they have ANY active plan
     const hasActivePlan = isPlanActive && (isPosOrEnterprise || isCatalogueOnly);
 
-    // 3. No Plan? Send to Subscription Page.
+    // 3. A paid plan has ended: everything locks except export (and renewing).
     if (!hasActivePlan) {
+        if (currentUser?.companyId && currentUser.companyId !== 'PARTNER_ACCOUNT' && (isPosOrEnterprise || isCatalogueOnly)) {
+            return <RenewLockScreen companyId={currentUser.companyId} pack={String(currentUser.plan)} />;
+        }
         if (location.pathname !== ROUTES.SUBSCRIPTION_PAGE) {
             return <Navigate to={ROUTES.SUBSCRIPTION_PAGE} replace />;
         }

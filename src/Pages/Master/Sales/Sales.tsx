@@ -12,6 +12,7 @@ import { Permissions, ROLES, State, Variant } from '../../../enums';
 import { CustomButton } from '../../../Components';
 import { useSalesSettings, useItemSettings, useLoyaltySettings } from '../../../context/SettingsContext';
 import { readSaleLoyalty } from '../../../lib/loyalty';
+import { totalPoints } from '../../../lib/itemPoints';
 import { Spinner } from '../../../constants/Spinner';
 import { ItemEditDrawer } from '../../../Components/ItemDrawer';
 import BackButton from '../../../Components/BackButton';
@@ -144,6 +145,7 @@ const Sales: React.FC = () => {
     const { salesSettings: rawSettings, loadingSettings } = useSalesSettings();
     const { itemSettings } = useItemSettings();
     const addOnsEnabled = !!(itemSettings as any)?.enableAddOns;
+    const pointsEnabled = !!(itemSettings as any)?.enableItemPoints;
     const { templates: addOnLibrary } = useAddOnTemplates(addOnsEnabled ? currentUser?.companyId : undefined);
 
     const invoiceToEdit = location.state?.invoiceData;
@@ -658,6 +660,11 @@ const Sales: React.FC = () => {
         () => calculateSaleTotals(items, salesSettings, activeTaxMode, gstSchemeDisplay),
         [items, salesSettings, activeTaxMode, gstSchemeDisplay]
     );
+    // Item-specific points this bill gives the customer (no points for the tutorial sample cart)
+    const billPoints = useMemo(
+        () => (pointsEnabled && !showSampleCart ? totalPoints(items) : 0),
+        [pointsEnabled, showSampleCart, items]
+    );
     const sampleTotals = useMemo(() => {
         const net = 550;
         const tax = activeTaxMode === 'exempt' ? 0 : Math.round(net * 0.05 * 100) / 100;
@@ -794,6 +801,7 @@ const Sales: React.FC = () => {
         setSavedBillData,
         showSuccessModal,
         loyaltyEnabled,
+        pointsEnabled,
         tierVerification,
     });
 
@@ -2163,6 +2171,7 @@ const Sales: React.FC = () => {
                     <div className="flex justify-between"><span className="text-[#45556c]">MRP total</span><span className="tabular-nums">₹{fmtINR(subtotal)}</span></div>
                     {totalDiscount > 0 && <div className="flex justify-between text-[#008236]"><span>Discount</span><span className="tabular-nums">− ₹{fmtINR(totalDiscount)}</span></div>}
                     {showTaxRow && <div className="flex justify-between"><span className="text-[#45556c]">Tax ({activeTaxMode === 'inclusive' ? 'Inc' : 'Exc'})</span><span className="tabular-nums">₹{fmtINR(taxAmount)}</span></div>}
+                    {billPoints > 0 && <div className="flex justify-between text-[#155dfc]"><span>Points earned</span><span className="tabular-nums">{billPoints} pts</span></div>}
                 </div>
                 {totalDiscount > 0 && (
                     <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-sm bg-[#e9faef] text-[#008236] text-[13px] font-medium">Customer saves ₹{fmtINR(totalDiscount)}</div>

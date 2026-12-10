@@ -166,8 +166,9 @@ export const useInvoiceCommunication = ({
 
       return {
         sno: index + 1,
-        name: item.name,
+               name: item.name,
         addOnLines: item.addOnLines,
+        itemPoints: Number(item.itemPoints) || 0,
         quantity: qty,
         unit: fullItem.unit || item.unit || "Pcs",
         hsn: fullItem.hsnSac || item.hsnSac || "N/A",

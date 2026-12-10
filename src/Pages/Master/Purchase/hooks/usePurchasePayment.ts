@@ -197,6 +197,7 @@ export const usePurchasePayment = ({
             items,
             availableItems.map(a => a.name),
             (l) => Number(l.purchasePrice) || 0,
+            availableItems.map(a => a.barcode || a.id || ''),
         );
         if (newItemError) {
             setModal({ message: newItemError, type: State.ERROR });
@@ -280,7 +281,7 @@ export const usePurchasePayment = ({
             dbLines: remapNewItemIds(formattedItemsForDB, reservation.idMap),
             cartLines: remapNewItemIds(items, reservation.idMap),
             created: docs.map(d => ({
-                ...d.data, id: d.barcode, barcode: d.barcode, stock: 0, unit: 'pcs', unitMultiplier: 1,
+                ...d.data, id: d.barcode, barcode: d.data.barcode || d.barcode, stock: 0, unit: 'pcs', unitMultiplier: 1,
                 moq: 1, restockQuantity: 0, amount: 0, itemGroupId: '', isDeleted: false,
             } as unknown as Item)),
             // Creates the items (stock 0) - call after every read, before the stock updates

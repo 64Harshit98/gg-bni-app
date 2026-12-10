@@ -29,7 +29,7 @@ import { useCollapsingPageHeader } from '../../lib/useCollapsingPageHeader';
 import { BADGE, BTN_PRIMARY, BTN_SECONDARY, FIELD_INPUT, FIELD_LABEL, fmtTotal, getActiveModes, modeBadgeClass, modeLabel, returnModeClass } from './journal.ui';
 import { useWhatsappProvider } from '../Additional/Whatsapp/useWhatsappProvider';
 import { useCatalogueData } from '../../context/CatalogueDataContext';
-import { printItemLabels } from '../../lib/printLabels';
+//import { printItemLabels } from '../../lib/printLabels';
 import { usePurchaseCommunication } from '../Master/Purchase/hooks/usePurchaseCommunication';
 // ─── Total tutorial steps for Journal ───────────────────────────────────────
 const TOTAL_STEPS = 6;
@@ -422,32 +422,27 @@ const Journal: React.FC = () => {
     await sharePurchasePdf(purchase);
   };
 
-  const handlePrintLabels = async (invoice: Invoice) => {
-    if (!currentUser?.companyId) return;
+  const handlePrintLabels = (invoice: Invoice) => {
+  // Same matching as before: id first, then barcode. Catalogue item gives latest MRP/price.
+  const prefilledItems = (invoice.items || [])
+    .map((it) => {
+      const match =
+        catalogueItems.find((c) => c.id === it.id) ||
+        catalogueItems.find((c) => c.barcode && c.barcode === it.barcode);
+      return match && match.barcode && match.barcode.trim() !== ''
+        ? { barcode: match.barcode, quantity: Number(it.quantity) || 1, name: match.name }
+        : null;
+    })
+    .filter((e): e is NonNullable<typeof e> => e !== null);
 
-    // QR page jaisa hi matching: pehle id, phir barcode. Catalogue ka latest item use hota hai (MRP/price ke liye)
-    const entries = (invoice.items || [])
-      .map((it) => {
-        const match =
-          catalogueItems.find((c) => c.id === it.id) ||
-          catalogueItems.find((c) => c.barcode && c.barcode === it.barcode);
-        return match && match.barcode && match.barcode.trim() !== ''
-          ? { item: match, quantity: Number(it.quantity) || 1 }
-          : null;
-      })
-      .filter((e): e is NonNullable<typeof e> => e !== null);
+  if (prefilledItems.length === 0) {
+    setModal({ message: 'None of the items on this bill have a barcode, so labels cannot be printed.', type: State.ERROR });
+    return;
+  }
 
-    if (entries.length === 0) {
-      setModal({ message: 'None of the items on this bill have a barcode, so labels cannot be printed.', type: State.ERROR });
-      return;
-    }
-
-    try {
-      await printItemLabels(currentUser.companyId, entries);
-    } catch (e: any) {
-      setModal({ message: e?.message || 'Could not print labels.', type: State.ERROR });
-    }
-  };
+  // Open the Print Labels page with the bill's items prefilled; the user can edit label counts there
+  navigate(ROUTES.PRINTQR, { state: { prefilledItems } });
+};
   const totalUnpaidAmount = useMemo(() => {
     if (activeTab !== 'Unpaid') return 0;
     return filteredInvoices.reduce((sum, invoice) => {

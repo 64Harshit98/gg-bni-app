@@ -16,6 +16,8 @@ import ShowWrapper from '../context/ShowWrapper';
 import { Cata_Permissions } from './enum/cata_permissions.enum';
 import { Photo, Sheet, Tag, btnClass } from './storefront/StoreUI';
 import { findItemGroup, itemInGroup, productPageUrl, roundToInterval, type PriceRounding } from './storefront/storefront.utils';
+import { freeLiveSlotsLeft, isLitePlan, LIVE_LIMIT_MESSAGE } from '../constants/freePlan';
+import UpgradePrompt from '../Components/plan/UpgradePrompt';
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -222,6 +224,9 @@ const MyShop: React.FC = () => {
     const [isAllLive, setIsAllLive] = useState(false);
     const [showConfirmPopup, setShowConfirmPopup] = useState(false);
     const [pendingLiveState, setPendingLiveState] = useState<boolean | null>(null);
+    // Free plan: shown when a toggle would go past the live-product limit
+    const [liveLimitNote, setLiveLimitNote] = useState<string | null>(null);
+    const [pdfLocked, setPdfLocked] = useState(false);
     const [showUncategorizedWarning, setShowUncategorizedWarning] = useState(false);
     const [pinnedIds, setPinnedIds] = useState<Set<string>>(new Set());
     const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
@@ -317,6 +322,7 @@ const MyShop: React.FC = () => {
     };
 
     const handleDownloadPDF = async () => {
+        if (isLitePlan(currentUser?.plan)) { setPdfLocked(true); return; }
         // 1. Filter out unlisted items immediately
         const liveItemsToPrint = filteredItems.filter(item => item.isListed === true);
 
@@ -482,7 +488,7 @@ const MyShop: React.FC = () => {
 
         try {
             const activeCat = resolvedGroupId || selectedCategory;
-            const itemsToUpdate = allItems.filter(item => {
+            const inCategory = allItems.filter(item => {
                 if (activeCat === 'All') return true;
                 const allIds = [
                     ...(item.itemGroupId ? [item.itemGroupId] : []),
@@ -491,6 +497,21 @@ const MyShop: React.FC = () => {
                 return allIds.includes(activeCat);
             });
 
+            // Free plan: only as many as the live limit has room for.
+            let itemsToUpdate = inCategory;
+            if (newState) {
+                const toList = inCategory.filter(item => item.isListed !== true);
+                const slots = freeLiveSlotsLeft(currentUser?.plan, allItems);
+                if (toList.length > slots) {
+                    itemsToUpdate = toList.slice(0, slots);
+                    setLiveLimitNote(slots > 0
+                        ? `${slots} more product${slots === 1 ? ' is' : 's are'} live now. ${LIVE_LIMIT_MESSAGE}`
+                        : LIVE_LIMIT_MESSAGE);
+                    setIsAllLive(false);
+                }
+            }
+            const updateIds = new Set(itemsToUpdate.map(item => item.id));
+
             const updates = itemsToUpdate.map(item =>
                 dbOperations.updateItem(item.id!, { isListed: newState })
             );
@@ -498,14 +519,7 @@ const MyShop: React.FC = () => {
             await Promise.all(updates);
 
             setAllItems(prev =>
-                prev.map(item => {
-                    if (activeCat === 'All') return { ...item, isListed: newState };
-                    const allIds = [
-                        ...(item.itemGroupId ? [item.itemGroupId] : []),
-                        ...(item.itemGroupIds || []),
-                    ];
-                    return allIds.includes(activeCat) ? { ...item, isListed: newState } : item;
-                })
+                prev.map(item => updateIds.has(item.id) ? { ...item, isListed: newState } : item)
             );
         } catch (err) {
             console.error("Bulk toggle failed:", err);
@@ -762,6 +776,10 @@ const MyShop: React.FC = () => {
 
     const handleToggleListed = async (itemId: string, newState: boolean) => {
         if (!dbOperations) return;
+        if (newState && freeLiveSlotsLeft(currentUser?.plan, allItems) <= 0) {
+            setLiveLimitNote(LIVE_LIMIT_MESSAGE);
+            return;
+        }
         try {
             await dbOperations.updateItem(itemId, { isListed: newState });
             const updatedItem = allItems.find(i => i.id === itemId);
@@ -796,6 +814,8 @@ const MyShop: React.FC = () => {
 
     return (
         <div className="min-h-full bg-sf-canvas pb-10 font-sans text-slate-900">
+            {liveLimitNote && <UpgradePrompt feature="liveItems" message={liveLimitNote} tone="catalogue" onClose={() => setLiveLimitNote(null)} />}
+            {pdfLocked && <UpgradePrompt feature="cataloguePdf" tone="catalogue" onClose={() => setPdfLocked(false)} />}
             {/* --- Page header --- */}
             <header className="flex flex-wrap items-center gap-3 px-4 pb-4 pt-5 md:gap-4 md:px-6">
                 <button type="button" onClick={() => navigate(`${ROUTES.CHOME}/${ROUTES.ORDER}`)} aria-label="Back to Edit catalogue"

@@ -5,6 +5,7 @@ import { formatINR, initialsOf } from './storefront.utils';
 import { formatCompact } from '../../lib/formatNumber'
 import sellarLogo from '../../assets/sellar-logo.png';
 import BackButton from '../../Components/BackButton';
+import { isFreeStore } from './storefrontPlan';
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -488,6 +489,22 @@ export const StoreFooter: React.FC<{ name: string; logo?: string; tagline?: stri
                     </div>
                 )}
             </div>
+
+            {/* Free plan: every free store advertises Sellar */}
+            {isFreeStore() && (
+                <div className="border-t border-sf-line bg-sf-primary text-white">
+                    <div className="mx-auto flex max-w-[1200px] flex-col items-center gap-3 px-4 py-5 text-center md:flex-row md:justify-between md:px-10 md:text-left">
+                        <div>
+                            <p className="text-base font-semibold">Create your free store with Sellar</p>
+                            <p className="text-[13px] text-white/80">Billing and an online store for your shop. Free forever.</p>
+                        </div>
+                        <a href="https://sellar.in" target="_blank" rel="noopener noreferrer"
+                            className="inline-flex h-10 items-center gap-1.5 rounded-sm bg-white px-4 text-sm font-semibold text-sf-primary hover:bg-white/90">
+                            Start free <ArrowUpRight className="size-4" aria-hidden />
+                        </a>
+                    </div>
+                </div>
+            )}
 
             {/* Bottom bar */}
             <div className="border-t border-sf-line bg-sf-canvas">

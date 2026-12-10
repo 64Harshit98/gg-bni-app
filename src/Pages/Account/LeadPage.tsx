@@ -24,7 +24,7 @@ const followUpDue = (l: AdminLead) => !isClosed(l) && !!l.followUpAt && l.follow
 const nudgeText = (l: AdminLead) => {
   const name = l.fullName.split(' ')[0] || 'there';
   if (l.stage === 'details') return `Hi ${name}, this is the Sellar team. You started setting up your Sellar account but didn't finish the business details. Can we help you complete it? It takes 2 minutes.`;
-  if (l.stage === 'trial') return `Hi ${name}, this is the Sellar team. How is your free trial going? Happy to help you set up billing, stock or your catalogue.`;
+  if (l.stage === 'trial') return `Hi ${name}, this is the Sellar team. How is billing going on Sellar? Happy to help you set up your items, bills or your store link.`;
   if (l.stage === 'trial_ended') return `Hi ${name}, this is the Sellar team. Your free trial has ended — want to continue with a plan? We can help you pick the right one.`;
   return `Hi ${name}, this is the Sellar team. Thanks for choosing Sellar! Anything we can help with?`;
 };
@@ -33,7 +33,7 @@ const stepTime = (l: AdminLead) => {
   if (l.stage === 'paid') return { text: `Converted ${fmtDate(l.convertedAt || l.lastUpdated)}`, cls: 'text-green-700' };
   if (l.stage === 'trial' && l.company) {
     const d = daysUntil(l.company.expiry);
-    return { text: d === null ? 'On trial' : `Trial ends in ${d} day${d === 1 ? '' : 's'}`, cls: 'text-green-700' };
+    return { text: l.company.isFree || d === null ? 'On free plan' : `Trial ends in ${d} day${d === 1 ? '' : 's'}`, cls: 'text-green-700' };
   }
   if (l.stage === 'trial_ended') return { text: `Trial ended ${fmtDate(l.company?.expiry)}`, cls: 'text-red-600' };
   return { text: `Stuck ${ageText(l.lastUpdated)}`, cls: 'text-red-600' };
@@ -83,7 +83,7 @@ const LeadsPage: React.FC = () => {
     const rows = [
       { label: 'Business details', n: inR.filter(l => l.stage === 'details').length, hint: 'made an account, never finished setup' },
       { label: 'Trial ended, not paid', n: inR.filter(l => l.stage === 'trial_ended').length, hint: 'used the trial, didn’t buy' },
-      { label: 'On trial now', n: inR.filter(l => l.stage === 'trial').length, hint: 'still deciding' },
+      { label: 'On free plan now', n: inR.filter(l => l.stage === 'trial').length, hint: 'using it, not paying yet' },
     ];
     const max = Math.max(1, ...rows.map(r => r.n));
     const biggest = rows.slice(0, 2).sort((a, b) => b.n - a.n)[0];

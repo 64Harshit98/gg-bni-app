@@ -1,0 +1,72 @@
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { collection, getAggregateFromServer, getCountFromServer, query, sum, where } from 'firebase/firestore';
+import { getFunctions, httpsCallable } from 'firebase/functions';
+import { ShieldCheck } from 'lucide-react';
+import { db } from '../../lib/Firebase';
+import { logoutUser } from '../../lib/AuthOperations';
+import { ROUTES } from '../../constants/routes.constants';
+import { PAID_PLANS, getPlanInfo } from '../../constants/planCatalog';
+
+interface Props {
+    companyId: string;
+    pack: string;
+}
+
+/**
+ * A paid plan has ended: the app locks except for export, and its data is
+ * safe. Renewing opens everything again exactly as it was.
+ */
+const RenewLockScreen = ({ companyId, pack }: Props) => {
+    const navigate = useNavigate();
+    const [stats, setStats] = useState<{ bills: number; items: number; udhaar: number } | null>(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        const sales = collection(db, 'companies', companyId, 'sales');
+        Promise.all([
+            getCountFromServer(sales),
+            getCountFromServer(collection(db, 'companies', companyId, 'items')),
+            getAggregateFromServer(query(sales, where('paymentMethods.due', '>', 0)), { due: sum('paymentMethods.due') }),
+        ]).then(([bills, items, due]) => {
+            if (!cancelled) setStats({ bills: bills.data().count, items: items.data().count, udhaar: Math.round(due.data().due || 0) });
+        }).catch(err => console.error('Renew screen counts failed', err));
+        return () => { cancelled = true; };
+    }, [companyId]);
+
+    const plan = getPlanInfo(pack) ?? PAID_PLANS[0];
+
+    const openExport = () => {
+        // Tell the shop's agent (or Sellar's team) to call; never blocks the export.
+        httpsCallable(getFunctions(), 'notifyExportIntent')({}).catch(err => console.error('notifyExportIntent failed', err));
+        navigate(ROUTES.DATA_EXPORT);
+    };
+
+    const n = (v: number) => v.toLocaleString('en-IN');
+    const safeLine = stats
+        ? `Your ${n(stats.bills)} bills, ${n(stats.items)} items${stats.udhaar > 0 ? ` and ₹${n(stats.udhaar)} udhaar` : ''} are safe.`
+        : 'Your bills, items and udhaar are safe.';
+
+    return (
+        <div className="min-h-screen bg-[#eef2ff] grid place-items-center p-4 text-[#0f172b]">
+            <div className="w-full max-w-[440px] bg-white border border-[#dfe6fb] rounded-sm shadow-sm p-6 text-center">
+                <span className="mx-auto grid size-12 place-items-center rounded-sm bg-[#e9faef] text-[#008236]"><ShieldCheck className="size-6" /></span>
+                <h1 className="mt-3 mb-1 text-xl font-semibold leading-7">{safeLine}</h1>
+                <p className="m-0 text-sm leading-[22px] text-[#45556c]">Your {plan.name} plan has ended. Renew to keep billing; everything opens again exactly as it was.</p>
+
+                <button onClick={() => navigate(`${ROUTES.SUBSCRIPTION_PAGE}`)}
+                    className="mt-5 grid w-full gap-0.5 rounded-sm bg-[#155dfc] px-4 py-3 text-white hover:bg-[#1447e6]">
+                    <span className="text-base font-semibold">Renew for 3 years · ₹{n(plan.prices['3y'])}</span>
+                    <span className="text-xs text-white/80">or 1 year for ₹{n(plan.prices['1y'])} · plus GST</span>
+                </button>
+
+                <div className="mt-4 flex items-center justify-center gap-4 text-xs">
+                    <button onClick={openExport} className="text-[#45556c] underline hover:text-[#0f172b]">Export my data</button>
+                    <button onClick={() => logoutUser().then(() => navigate(ROUTES.LANDING, { replace: true }))} className="text-[#45556c] underline hover:text-[#0f172b]">Log out</button>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+export default RenewLockScreen;

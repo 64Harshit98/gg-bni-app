@@ -84,7 +84,7 @@ export default function SuperAdminBillingActivity() {
             ? (companyData.expiryDate.toDate ? companyData.expiryDate.toDate() : new Date(companyData.expiryDate))
             : null;
 
-          if (companyData.pack === 'free' || companyData.pack === 'trial') {
+          if (companyData.pack === 'free' || companyData.pack === 'trial' || companyData.pack === 'enterprise_lite') {
             calculatedStatus = 'trial';
           } else if (!exp || exp.getTime() < now.getTime()) {
             calculatedStatus = 'expired';
@@ -303,7 +303,7 @@ export default function SuperAdminBillingActivity() {
   const STATUS_META: Record<CompanyData['status'], { label: string; className: string }> = {
     active: { label: 'Active', className: 'bg-green-50 text-green-700 border-green-200' },
     near_expiry: { label: 'Expiring Soon', className: 'bg-orange-50 text-orange-700 border-orange-200' },
-    trial: { label: 'Trial', className: 'bg-blue-50 text-blue-700 border-blue-200' },
+    trial: { label: 'Free / trial', className: 'bg-blue-50 text-blue-700 border-blue-200' },
     expired: { label: 'Expired', className: 'bg-red-50 text-red-700 border-red-200' },
     inactive: { label: 'Inactive', className: 'bg-gray-100 text-gray-600 border-gray-200' },
   };

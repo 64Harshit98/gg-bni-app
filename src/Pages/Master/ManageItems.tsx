@@ -29,6 +29,9 @@ import SearchableSelect from '../../Components/SearchableSelect';
 import { ITEM_ISSUES, hasItemIssue, totalStock, type ItemIssue } from '../Reports/ItemReportComponents/itemIssues';
 
 import type { Item } from '../../constants/models';
+import UpgradePrompt from '../../Components/plan/UpgradePrompt';
+import { ITEM_LIMIT_MESSAGE, freeItemSlotsLeft, isLitePlan } from '../../constants/freePlan';
+import { usePlanUsage } from '../../lib/planUsage';
 
 const UNASSIGNED_GROUP_NAME = 'Uncategorized';
 const PAGE_SIZE = 100;
@@ -93,6 +96,8 @@ const ManageItems: React.FC = () => {
   const [isConfirmingDeleteAll, setIsConfirmingDeleteAll] = useState(false);
   const [deleteAllText, setDeleteAllText] = useState('');
   const [modal, setModal] = useState<{ message: string; type: State } | null>(null);
+  const planUsage = usePlanUsage();
+  const [itemLimitNote, setItemLimitNote] = useState<string | null>(null);
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
   const [rowMenuId, setRowMenuId] = useState<string | null>(null);
   // Row menu is rendered `fixed` so the table's overflow container can't clip it
@@ -240,6 +245,12 @@ const ManageItems: React.FC = () => {
   const duplicateItem = async (item: Item) => {
     closeRowMenu();
     if (!currentUser?.companyId) return;
+    // Free plan: 100 items, and a copy starts hidden so it can't pass 25 live
+    const lite = isLitePlan(currentUser.plan);
+    if (freeItemSlotsLeft(currentUser.plan, planUsage.items) <= 0) {
+      setItemLimitNote(ITEM_LIMIT_MESSAGE);
+      return;
+    }
     try {
       const copy: Record<string, unknown> = {
         ...item,
@@ -247,6 +258,7 @@ const ManageItems: React.FC = () => {
         barcode: '',
         stock: 0,
         godownStock: {},
+        ...(lite ? { isListed: false } : {}),
       };
       ['id', 'createdAt', 'updatedAt', 'companyId', 'isDeleted'].forEach((key) => delete copy[key]);
       const newId = await getFirestoreOperations(currentUser.companyId).createItem(
@@ -394,6 +406,7 @@ const ManageItems: React.FC = () => {
     <div className="min-h-screen bg-canvas px-3 pb-24 pt-3 md:px-6 md:pb-8 md:pt-5">
       {/* -------- INFO / SUCCESS MODAL -------- */}
       {modal && <Modal message={modal.message} type={modal.type} onClose={() => setModal(null)} />}
+      {itemLimitNote && <UpgradePrompt feature="items" message={itemLimitNote} tone="pos" onClose={() => setItemLimitNote(null)} />}
 
       {/* -------------------- HEADER -------------------- */}
       <header className="mb-4 flex items-center gap-2 md:gap-3">

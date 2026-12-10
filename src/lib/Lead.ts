@@ -7,7 +7,7 @@ interface LeadData {
   phoneNumber?: string;
   fullName?: string;
   currentStep: string; // e.g., "Step 1: SignUp", "Completed"
-  status: 'Onboarding' | 'Trial Plan' | 'Abandoned';
+  status: 'Onboarding' | 'Trial Plan' | 'Free Plan' | 'Abandoned';
   lastUpdated: Date;
   [key: string]: any; // Allow other optional fields
 }

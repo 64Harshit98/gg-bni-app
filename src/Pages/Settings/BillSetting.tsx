@@ -10,7 +10,10 @@ import { normalizePlan } from '../../context/Plan';
 import { Modal } from '../../constants/Modal';
 import { useNavigate } from 'react-router';
 import BackButton from '../../Components/BackButton';
-import { A5_COLUMNS, COLUMN_DEFS, COLUMN_PRESETS, EXTRA_DEFS, MAX_A4_COLUMNS, THERMAL_COLUMNS, THERMAL_OPTIONAL, normalizeColumns, normalizeExtras, normalizeThermalColumns, thermalLimit, thermalPicks, type ColDef, type ColKey, type PdfColumns, type PdfExtras, cleanLabel, normalizeLabels, serializeLabels, NON_RENAMABLE, MAX_LABEL_LENGTH, type PdfColumnLabels } from '../../Pages/utils/invcoiceColumns';
+import { A5_COLUMNS, COLUMN_DEFS, COLUMN_PRESETS, EXTRA_DEFS, MAX_A4_COLUMNS, THERMAL_COLUMNS, THERMAL_OPTIONAL, normalizeColumns, normalizeExtras, normalizeThermalColumns, thermalLimit, thermalPicks, type ColDef, type ColKey, type PdfColumns, type PdfExtras } from '../../Pages/utils/invcoiceColumns';
+import { WATERMARK_ALWAYS_ON } from '../../Components/pdfWatermark';
+import PlanLockNote from '../../Components/plan/PlanLockNote';
+import { isLitePlan } from '../../constants/freePlan';
 import {
     BillPaper,
     DEFAULT_TERMS_AND_CONDITIONS,
@@ -1044,17 +1047,19 @@ const BillSettings: React.FC = () => {
                             />
                         </div>
 
-                        {/* Watermark toggle */}
-                        <div className={`${OPT} ${optBg(chg.watermark)}`}>
-                            <div>
-                                <div className={OPT_T}><Icon name="doc" />Show watermark{chg.watermark && <ChangedTag />}</div>
-                                <div className={OPT_D}>Light &ldquo;SELLAR.IN&rdquo; watermark in the background of printed/PDF bills.</div>
+                        {/* Watermark toggle: hidden while every bill carries the watermark */}
+                        {!WATERMARK_ALWAYS_ON && (
+                            <div className={`${OPT} ${optBg(chg.watermark)}`}>
+                                <div>
+                                    <div className={OPT_T}><Icon name="doc" />Show watermark{chg.watermark && <ChangedTag />}</div>
+                                    <div className={OPT_D}>Light &ldquo;SELLAR.IN&rdquo; watermark in the background of printed/PDF bills.</div>
+                                </div>
+                                <Toggle
+                                    checked={settings.enableWatermark ?? true}
+                                    onChange={v => setSettings(prev => ({ ...prev, enableWatermark: v }))}
+                                />
                             </div>
-                            <Toggle
-                                checked={settings.enableWatermark ?? true}
-                                onChange={v => setSettings(prev => ({ ...prev, enableWatermark: v }))}
-                            />
-                        </div>
+                        )}
 
                         {/* Discount display format */}
                         <div className={`${OPT} ${optBg(chg.discount)}`}>
@@ -1476,9 +1481,13 @@ const BillSettings: React.FC = () => {
                         />
                         <div className={`${OPT} ${optBg(chg.terms)}`}>
                             <div className={OPT_X}>
+                                {isLitePlan(currentUser?.plan) && (
+                                    <PlanLockNote feature="billLook">Bills on the free plan print without your terms and logo.</PlanLockNote>
+                                )}
                                 {chg.terms && <div><ChangedTag /></div>}
                                 <textarea
                                     name="termsAndConditions"
+                                    disabled={isLitePlan(currentUser?.plan)}
                                     value={settings.termsAndConditions}
                                     onChange={handleChange}
                                     rows={5}

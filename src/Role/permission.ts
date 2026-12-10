@@ -48,7 +48,9 @@ export interface User {
     Subscription?: {
         pack: string;
         isActive: boolean;
-        expiryDate?: Date
+        expiryDate?: Date;
+        /** True once the shop has paid for any plan. Decides lock vs free when a plan ends. */
+        hasPaid?: boolean;
     };
 
     // --- NEW FIELDS FOR ARCHITECTURE ---

@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import { ACTION } from '../enums';
 import type { InvoiceData } from './pdfGenerator';
-import { drawWatermark } from '../Components/pdfWatermark';
+import { drawWatermark, shouldDrawWatermark } from '../Components/pdfWatermark';
 import { printPdf } from '../lib/print/pdfPreviewPrint';
 import { splitAddOns, nameWithBase } from './addOnText';
 import { needsImageText, textToImage, installUnicodeText } from './textToImage';
@@ -522,7 +522,7 @@ export const generateThermalReceipt = async (
     // --- STAMP WATERMARK ON EVERY PAGE ---
     // Thermal receipt is one continuous page, so center the watermark on the
     // content actually printed (currentY) instead of the estimated page height.
-    if ((data as any).enableWatermark !== false) {
+    if (shouldDrawWatermark((data as any).enableWatermark)) {
         const actualHeight = Math.min(calculatedHeight, currentY + 6);
         const totalPages = (doc as any).getNumberOfPages();
         for (let i = 1; i <= totalPages; i++) {

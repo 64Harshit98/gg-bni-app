@@ -146,7 +146,8 @@ const PartnerDashboard: React.FC = () => {
                         const daysRemaining = Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
 
                         const totalPlanDays = Math.ceil((expiryDate.getTime() - createdAt.getTime()) / (1000 * 60 * 60 * 24));
-                        const calculatedStatus = totalPlanDays >= 360 ? 'Paid' : 'Trial';
+                        // Free plan shops show as Trial here (not paying yet); hasPaid marks a paid shop
+                        const calculatedStatus = data.hasPaid === true || (data.pack !== 'enterprise_lite' && totalPlanDays >= 360) ? 'Paid' : 'Trial';
 
                         fetchedLeads.push({
                             id: docSnap.id,
@@ -241,7 +242,7 @@ const PartnerDashboard: React.FC = () => {
 
     const shareOnWhatsApp = () => {
         if (agentData?.ownReferralCode) {
-            const text = `Transform your billing and inventory with Sellar.in! Use my referral code *${agentData.ownReferralCode}* when signing up to get an extended 28-Day Free Trial.`;
+            const text = `Transform your billing and inventory with Sellar.in! Billing is free, always. Use my referral code *${agentData.ownReferralCode}* when you sign up.`;
             window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
         }
     };

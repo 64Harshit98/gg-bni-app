@@ -54,9 +54,19 @@ export interface BulkOpeningBalanceRow {
     amount: number;
     balanceType: 'due' | 'advance';
     note?: string;
-    address?: string;    // NEW
-    gstNumber?: string;  // NEW
+    address?: string;
+    gstNumber?: string;
     date?: number; // millis, optional — defaults to "now" if not in the sheet
+    rowNumber?: number; // Excel row, used in error reports
+}
+
+// One failed row in a bulk import (shown in the failed-rows dialog / download)
+export interface BulkImportFailure {
+    row: number;
+    name: string;
+    number: string;
+    kind: string;   // short label, used for the summary chips
+    reason: string; // full explanation
 }
 export interface InvoiceItem {
     id?: string;
@@ -643,17 +653,18 @@ export default function usePartyLedger() {
     };
     // NEW: bulk version of addOpeningBalance — loops through parsed Excel rows,
     // writes each as an opening balance, and reports progress as it goes.
-    const addBulkOpeningBalances = async (
+       const addBulkOpeningBalances = async (
         rows: BulkOpeningBalanceRow[],
         onProgress?: (current: number, total: number) => void
-    ): Promise<{ success: number; failed: number; duplicates: number }> => {
+    ): Promise<{ success: number; failed: number; duplicates: number; failures: BulkImportFailure[] }> => {
         if (!currentUser?.companyId) throw new Error('Company ID not found.');
         const { doc, collection: col, setDoc, getDoc, increment, Timestamp: FsTimestamp } = await import('firebase/firestore');
         const companyId = currentUser.companyId;
 
-        let success = 0;
+                let success = 0;
         let failed = 0;
         let duplicates = 0;
+        const failures: BulkImportFailure[] = [];
         const newLocalOBs: OpeningBalance[] = [];
         // ✅ Collect customer/supplier master upserts here, applied to local state once at
         // the end — so the whole imported list shows up immediately, no reload needed.
@@ -662,26 +673,32 @@ export default function usePartyLedger() {
         // ✅ Seed a number→name map with parties that already exist, then keep it
         // updated as we go through the sheet so within-file duplicates are caught too
         const numberToName = new Map<string, string>();
-        partySummaries.forEach(p => {
+                partySummaries.forEach(p => {
             const norm = normalizePartyNumber(p.partyNumber);
-            if (norm) numberToName.set(norm, p.partyName.trim().toLowerCase());
+            if (norm) numberToName.set(norm, p.partyName.trim());
         });
 
         for (let i = 0; i < rows.length; i++) {
             const row = rows[i];
             try {
-                const normalizedNumber = normalizePartyNumber(row.partyNumber);
+                                const normalizedNumber = normalizePartyNumber(row.partyNumber);
                 const rowNameLower = row.partyName.trim().toLowerCase();
 
                 if (normalizedNumber) {
                     const existingName = numberToName.get(normalizedNumber);
-                    if (existingName && existingName !== rowNameLower) {
-                        console.warn(`Row ${i + 1} skipped: number ${row.partyNumber} already used by "${existingName}"`);
+                    if (existingName && existingName.toLowerCase() !== rowNameLower) {
                         duplicates++;
+                        failures.push({
+                            row: row.rowNumber ?? i + 1,
+                            name: row.partyName,
+                            number: row.partyNumber,
+                            kind: 'Number already used',
+                            reason: `Number ${row.partyNumber} already belongs to "${existingName}". Use the same name or correct the number.`,
+                        });
                         onProgress?.(i + 1, rows.length);
                         continue;
                     }
-                    numberToName.set(normalizedNumber, rowNameLower);
+                    numberToName.set(normalizedNumber, row.partyName.trim());
                 }
 
                 // ✅ Only create an opening-balance record when there's an actual amount —
@@ -757,9 +774,16 @@ export default function usePartyLedger() {
                     masterUpserts.push({ partyType: row.partyType, name: row.partyName, number: row.partyNumber, createdAt: masterCreatedAt, address: row.address, gstNumber: row.gstNumber });
                 }
                 success++;
-            } catch (e) {
+                        } catch (e) {
                 console.error('Failed to import opening balance row:', row, e);
                 failed++;
+                failures.push({
+                    row: row.rowNumber ?? i + 1,
+                    name: row.partyName,
+                    number: row.partyNumber,
+                    kind: 'Save error',
+                    reason: `Could not save: ${e instanceof Error ? e.message : 'unknown error'}`,
+                });
             }
             onProgress?.(i + 1, rows.length);
         }
@@ -780,7 +804,7 @@ export default function usePartyLedger() {
             if (supplierUpserts.length > 0) setSuppliersMaster(prev => applyUpserts(prev, supplierUpserts));
         }
 
-        return { success, failed, duplicates };
+                return { success, failed, duplicates, failures };
     };
 
     // NEW: delete a single party — removes every sale, purchase, and opening-balance

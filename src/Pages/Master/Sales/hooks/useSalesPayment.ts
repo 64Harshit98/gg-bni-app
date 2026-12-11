@@ -14,7 +14,7 @@ import { addOnStockOf, roundQty } from '../../../../constants/models';
 import type { User } from '../../../../Role/permission';
 import { State } from '../../../../enums';
 import { ROUTES } from '../../../../constants/routes.constants';
-import { peekNextInvoiceNumber, getFinancialYear, nextNumberFromCounter } from '../../../../UseComponents/InvoiceCounter';
+import { peekNextInvoiceNumber, getFinancialYear, nextNumberFromCounter, toRegistryKey } from '../../../../UseComponents/InvoiceCounter';
 import type { PaymentCompletionData } from '../../../../Components/PaymentDrawer';
 import { calculateFinalizedSaleItems, toCurrency } from '../sales.calculations';
 import { discountBaseOf } from '../sales.discountBase';
@@ -42,8 +42,8 @@ import {
     type SaleLoyalty,
 } from '../../../../lib/loyalty';
 
-// Year is part of the key, so INV-1 of last year never blocks INV-1 of this year.
-const toRegistryKey = (invoiceNumber: string) => encodeURIComponent(`${getFinancialYear()}_${invoiceNumber}`);
+// // Year is part of the key, so INV-1 of last year never blocks INV-1 of this year.
+// const toRegistryKey = (invoiceNumber: string) => encodeURIComponent(`${getFinancialYear()}_${invoiceNumber}`);
 
 // Called after a save fails with INVOICE_NUMBER_TAKEN for an auto-generated
 // number — walks the counter forward past whichever numbers are already
@@ -560,10 +560,23 @@ export const useSalesPayment = ({
                 // Typed by the user -> use exactly that, fail if taken.
                 // Not typed -> never trust the screen: take the next FREE number
                 // from the database, skipping numbers already used.
-                const manuallyTyped = isInvoiceNumberManuallyEdited.current && !!invoiceNumber.trim();
+                                const manuallyTyped = isInvoiceNumberManuallyEdited.current && !!invoiceNumber.trim();
                 let finalInvNo = '';
                 let counterNext: number | null = null;
                 let registryRef = doc(db, 'companies', resolvedCompanyId, 'salesInvoiceRegistry', 'placeholder');
+
+                // Walk forward from `start` past numbers that already have a registry doc
+                const skipUsed = async (start: number) => {
+                    let c = start;
+                    for (let i = 0; i < 500; i++) {
+                        const s = await transaction.get(
+                            doc(db, 'companies', resolvedCompanyId, 'salesInvoiceRegistry', toRegistryKey(`${prefix}-${c}`))
+                        );
+                        if (!s.exists()) break;
+                        c++;
+                    }
+                    return c;
+                };
 
                 if (manuallyTyped) {
                     finalInvNo = invoiceNumber.trim();
@@ -572,8 +585,8 @@ export const useSalesPayment = ({
                     if (registrySnap.exists()) {
                         throw new Error(`INVOICE_NUMBER_TAKEN:${finalInvNo}`);
                     }
-                    // Typed number happens to be the suggested one -> move the counter on
-                    if (finalInvNo === `${prefix}-${nextNumber}`) counterNext = nextNumber + 1;
+                    // Typed number happens to be the suggested one -> move the counter on, past used numbers
+                    if (finalInvNo === `${prefix}-${nextNumber}`) counterNext = await skipUsed(nextNumber + 1);
                 } else {
                     let candidate = nextNumber;
                     for (let i = 0; i < 500; i++) {
@@ -583,7 +596,8 @@ export const useSalesPayment = ({
                         if (!snap.exists()) break;
                         candidate++;
                     }
-                    counterNext = candidate + 1;
+                    // Next suggestion must not be a number typed by hand earlier (e.g. 3)
+                    counterNext = await skipUsed(candidate + 1);
                 }
 
                 if (!finalInvNo) {

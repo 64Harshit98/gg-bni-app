@@ -14,7 +14,27 @@ export const getFinancialYear = (date: Date = new Date()): string => {
         return `${year - 1}-${String(year).slice(-2)}`; // Jan-Mar
     }
 };
+/** Registry doc id. Year is part of the key, so INV-1 of last year never blocks INV-1 of this year. */
+export const toRegistryKey = (invoiceNumber: string) =>
+    encodeURIComponent(`${getFinancialYear()}_${invoiceNumber}`);
 
+/** First number >= start that has no registry doc yet (i.e. not used by any bill). */
+export const firstFreeNumber = async (
+    companyId: string,
+    registryCollection: 'salesInvoiceRegistry' | 'purchaseInvoiceRegistry',
+    prefix: string,
+    start: number,
+): Promise<number> => {
+    let candidate = start;
+    for (let i = 0; i < 500; i++) {
+        const snap = await getDoc(
+            doc(db, 'companies', companyId, registryCollection, toRegistryKey(`${prefix}-${candidate}`))
+        );
+        if (!snap.exists()) return candidate;
+        candidate++;
+    }
+    return candidate;
+};
 interface CounterData {
     currentNumber: number;
     financialYear: string;
@@ -48,10 +68,12 @@ export const peekNextInvoiceNumber = async (companyId: string): Promise<string> 
     const prefix = settingsSnap.exists() ? (settingsSnap.data().voucherPrefix || 'INV') : 'INV';
     //const currentFY = getFinancialYear();
 
-        // Same rule as the Sales save transaction: the counter simply holds the next
+    // Same rule as the Sales save transaction: the counter simply holds the next
     // number. (The save never writes financialYear, so resetting here made the box
     // show INV-1 while the real next number was different.)
-    const nextNumber = counterSnap.exists() ? (counterSnap.data().currentNumber || 1) : 1;
+    const counterNumber = counterSnap.exists() ? (counterSnap.data().currentNumber || 1) : 1;
+    // Never suggest a number that is already used (e.g. one typed manually earlier)
+    const nextNumber = await firstFreeNumber(companyId, 'salesInvoiceRegistry', prefix, counterNumber);
 
     return `${prefix}-${nextNumber}`;
 };
@@ -96,7 +118,8 @@ export const peekNextPurchaseNumber = async (companyId: string): Promise<string>
     const prefix = settingsSnap.exists() ? (settingsSnap.data().voucherPrefix || 'PUR') : 'PUR';
     const currentFY = getFinancialYear();
 
-        const nextNumber = nextNumberFromCounter(counterSnap.exists() ? counterSnap.data() : null, currentFY);
+        const counterNumber = nextNumberFromCounter(counterSnap.exists() ? counterSnap.data() : null, currentFY);
+    const nextNumber = await firstFreeNumber(companyId, 'purchaseInvoiceRegistry', prefix, counterNumber);
 
     return `${prefix}-${nextNumber}`;
 };

@@ -1,6 +1,8 @@
 import type { CartItem, CatalogueSalesSettings } from './checkOut.types';
 import { addOnStockOf } from '../../constants/models';
 import type { OfferLine } from '../../Catalogue/Orders/hooks/offers';
+import { linePoints } from '../../lib/itemPoints';
+
 /** Identifies one checkout line (item + pack + add-ons). Same format as the storefront cart's line key. */
 export const lineKeyOf = (i: { id: string | number; lineKey?: string }) => i.lineKey ?? String(i.id);
 
@@ -355,7 +357,9 @@ export const computeOrderLevelTotals = (
 export const retaxDraftOrder = (
     order: { items?: any[]; expenses?: { amount: number | string }[]; manualDiscount?: number },
     ctx: TaxContext,
-    rateOf: (line: any) => number | undefined
+    rateOf: (line: any) => number | undefined,
+    /** Item points per unit from the fresh item master (undefined = leave the line's points alone). */
+    pointsOf?: (line: any) => number | undefined
 ) => {
     const lines = order.items || [];
     const built = buildOrderLineItems(lines.map((l) => ({
@@ -372,17 +376,29 @@ export const retaxDraftOrder = (
         tax: rateOf(l) ?? Number(l.tax ?? l.taxRate ?? 0),
     })), ctx.scheme, ctx.taxType, ctx.applyExclusiveTax);
 
-    const items = lines.map((l, i) => ({
-        ...l,
-        itemId: l.itemId || l.docId || l.id,
-        effectiveUnitPrice: built[i].effectiveUnitPrice,
-        tax: built[i].tax,
-        taxRate: built[i].taxRate,
-        taxType: built[i].taxType,
-        taxableAmount: built[i].taxableAmount,
-        taxAmount: built[i].taxAmount,
-        finalPrice: built[i].finalPrice,
-    }));
+    const items = lines.map((l, i) => {
+        const per = pointsOf?.(l);
+        return {
+            ...l,
+            itemId: l.itemId || l.docId || l.id,
+            effectiveUnitPrice: built[i].effectiveUnitPrice,
+            tax: built[i].tax,
+            taxRate: built[i].taxRate,
+            taxType: built[i].taxType,
+            taxableAmount: built[i].taxableAmount,
+            taxAmount: built[i].taxAmount,
+            finalPrice: built[i].finalPrice,
+            ...(per !== undefined ? {
+                pointsPerUnit: per,
+                itemPoints: linePoints({
+                    pointsPerUnit: per,
+                    quantity: Number(l.quantity) || 0,
+                    tierLabel: l.tierLabel,
+                    unitMultiplier: Number(l.unitMultiplier) || 1,
+                }),
+            } : {}),
+        };
+    });
     const totals = computeOrderLevelTotals(built, order.expenses, Number(order.manualDiscount) || 0);
     return {
         items,
@@ -392,6 +408,7 @@ export const retaxDraftOrder = (
         baseAmount: Number(totals.itemsBase.toFixed(2)),
         gstScheme: ctx.scheme,
         taxType: ctx.taxType,
+        ...(pointsOf ? { itemPointsTotal: items.reduce((s, i: any) => s + (Number(i.itemPoints) || 0), 0) } : {}),
     };
 };
 

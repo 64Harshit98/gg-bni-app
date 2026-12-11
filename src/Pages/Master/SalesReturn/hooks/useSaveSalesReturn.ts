@@ -25,6 +25,7 @@ import type { SalesData, TransactionItem, ExchangeItem } from '../salesReturn.ty
 import type { Item } from '../../../../constants/models';
 import { addOnStockToRestore, roundQty } from '../../../../constants/models';
 import { calcReturnReversal, readSaleLoyalty, writeLoyaltyInBatch } from '../../../../lib/loyalty';
+import { linePoints } from '../../../../lib/itemPoints';
 
 interface UseSaveSalesReturnParams {
     currentUser: any;
@@ -174,13 +175,13 @@ export const useSaveSalesReturn = ({
             itemsToReturn.forEach(returnItem => {
                 const originalItem = originalItemsMap.get(returnItem.originalItemId);
                 if (originalItem) {
-                                        originalItem.quantity = roundQty(Number(originalItem.quantity) - Number(returnItem.quantity));
+                    originalItem.quantity = roundQty(Number(originalItem.quantity) - Number(returnItem.quantity));
                     returnedItemsGrossValue += (originalItem._effectiveUnitPrice * returnItem.quantity);
                     if (originalItem.quantity <= 0) originalItemsMap.delete(returnItem.originalItemId);
                 }
                 if (returnItem.originalItemId && validInventoryIds.has(returnItem.originalItemId)) {
                     batch.update(doc(db, 'companies', companyId, 'items', returnItem.originalItemId), {
-                                                stock: firebaseIncrement(roundQty(returnItem.quantity)),
+                        stock: firebaseIncrement(roundQty(returnItem.quantity)),
                         updatedAt: serverTimestamp()
                     });
                 }
@@ -214,7 +215,7 @@ export const useSaveSalesReturn = ({
                     Math.abs(Number(existingItem._effectiveUnitPrice ?? existingItem.unitPrice ?? 0) - Number(exchangeItem.unitPrice)) < 0.01;
 
                 if (existingItem && priceMatchesExisting) {
-                                        existingItem.quantity = roundQty(Number(existingItem.quantity) + Number(exchangeItem.quantity));
+                    existingItem.quantity = roundQty(Number(existingItem.quantity) + Number(exchangeItem.quantity));
                 } else {
                     const itemMaster = availableItems.find(i => i.id === exchangeItem.originalItemId);
                     const unitPrice = exchangeItem.unitPrice;
@@ -252,13 +253,14 @@ export const useSaveSalesReturn = ({
                         restockQuantity: 0,
                         isEditable: false,
                         _effectiveUnitPrice: unitPrice,
+                        pointsPerUnit: Math.max(0, Number(itemMaster?.salePoints) || 0),
                         unitMultiplier: 1 // No multiplier math
                     } as any);
                 }
 
                 if (exchangeItem.originalItemId && validInventoryIds.has(exchangeItem.originalItemId)) {
                     batch.update(doc(db, 'companies', companyId, 'items', exchangeItem.originalItemId), {
-                                                stock: firebaseIncrement(-roundQty(exchangeItem.quantity)),
+                        stock: firebaseIncrement(-roundQty(exchangeItem.quantity)),
                         updatedAt: serverTimestamp()
                     });
                 }
@@ -268,6 +270,15 @@ export const useSaveSalesReturn = ({
             const newItemsList = calculateFinalizedReturnItems(Array.from(originalItemsMap.values()), effectiveTaxMode);
 
             const updatedTotals = sumFinalizedReturnTotals(newItemsList);
+
+            // Item points: only for bills saved with the points feature. Returned qty comes off, exchange items add.
+            const hasItemPoints = savedSale.itemPointsTotal !== undefined;
+            const itemsWithPoints = hasItemPoints
+                ? newItemsList.map((l: any) => ({ ...l, itemPoints: linePoints(l) }))
+                : newItemsList;
+            const newItemPointsTotal = hasItemPoints
+                ? itemsWithPoints.reduce((s: number, l: any) => s + (Number(l.itemPoints) || 0), 0)
+                : 0;
 
             const originalManualDiscount = Number(selectedSale.manualDiscount) || 0;
             const discountDeductionAmount = calculateSaveTimeDiscountDeduction(originalManualDiscount, originalInvoiceTotal, returnedItemsGrossValue);
@@ -321,7 +332,8 @@ export const useSaveSalesReturn = ({
             const updateData: any = {
                 partyName: finalPartyName,
                 partyNumber: finalPartyNumber,
-                items: newItemsList,
+                items: itemsWithPoints,
+                ...(hasItemPoints ? { itemPointsTotal: newItemPointsTotal } : {}),
                 returnedItemsSnapshot: arrayUnion(...itemsToReturn.map(i => ({
                     id: i.originalItemId,
                     name: i.name,

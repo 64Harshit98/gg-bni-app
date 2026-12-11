@@ -144,7 +144,6 @@ export function SubscriptionBanner({ days, endDate, isTrial = false, tier, varia
               <b className={`font-semibold ${titleCls}`}>Your {noun} {when}.</b>{' '}
               <span className="text-[#45556c]">{sub}</span>
             </div>
-            <Link to="/subscription" className={`${btn} text-[#45556c] hover:bg-[#f5f7ff] ${t.ring}`}>See plans</Link>
             <Link to="/subscription" className={`${btn} ${t.primaryBtn} ${t.ring}`}>{isTrial ? 'Choose a plan' : 'Renew plan'}</Link>
           </>
         ) : (

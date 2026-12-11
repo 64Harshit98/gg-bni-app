@@ -1,9 +1,8 @@
+import UserReport from '../../Pages/Reports/UserReport'; // adjust path
+import { orangeTheme } from '../../Pages/Reports/UserReportComponents/userReportTheme'; // adjust path
+
 function CatalogueUserReport() {
-  return (
-    <div>
-      CatalogueUserReport
-    </div>
-  )
+  return <UserReport theme={orangeTheme} />;
 }
 
-export default CatalogueUserReport
+export default CatalogueUserReport;

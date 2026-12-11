@@ -14,7 +14,7 @@ import type { Item } from '../../../../constants/models';
 import { roundQty } from '../../../../constants/models';
 import { State } from '../../../../enums';
 import { ROUTES } from '../../../../constants/routes.constants';
-import { getFinancialYear, peekNextPurchaseNumber } from '../../../../UseComponents/InvoiceCounter';
+import { getFinancialYear, peekNextPurchaseNumber, toRegistryKey } from '../../../../UseComponents/InvoiceCounter';
 import type { PaymentCompletionData } from '../../../../Components/PaymentDrawer';
 import { SHOP_ID } from '../../../hooks/useStockTransfer';
 import type { Godown } from '../../../hooks/useStockTransfer';
@@ -56,8 +56,8 @@ const sanitizeForFirestore = <T>(value: T): T => {
     }
     return value;
 };
-// Year is part of the key, so PUR-1 of last year never blocks PUR-1 of this year.
-const toRegistryKey = (invoiceNumber: string) => encodeURIComponent(`${getFinancialYear()}_${invoiceNumber}`);
+// // Year is part of the key, so PUR-1 of last year never blocks PUR-1 of this year.
+// const toRegistryKey = (invoiceNumber: string) => encodeURIComponent(`${getFinancialYear()}_${invoiceNumber}`);
 
 // Called after a save fails with INVOICE_NUMBER_TAKEN — walks the counter
 // forward past whichever numbers are already registered, so the next save
@@ -197,6 +197,7 @@ export const usePurchasePayment = ({
             items,
             availableItems.map(a => a.name),
             (l) => Number(l.purchasePrice) || 0,
+            availableItems.map(a => a.barcode || a.id || ''),
         );
         if (newItemError) {
             setModal({ message: newItemError, type: State.ERROR });
@@ -280,7 +281,7 @@ export const usePurchasePayment = ({
             dbLines: remapNewItemIds(formattedItemsForDB, reservation.idMap),
             cartLines: remapNewItemIds(items, reservation.idMap),
             created: docs.map(d => ({
-                ...d.data, id: d.barcode, barcode: d.barcode, stock: 0, unit: 'pcs', unitMultiplier: 1,
+                ...d.data, id: d.barcode, barcode: d.data.barcode || d.barcode, stock: 0, unit: 'pcs', unitMultiplier: 1,
                 moq: 1, restockQuantity: 0, amount: 0, itemGroupId: '', isDeleted: false,
             } as unknown as Item)),
             // Creates the items (stock 0) - call after every read, before the stock updates
@@ -340,6 +341,19 @@ export const usePurchasePayment = ({
                 let counterNext: number | null = null;
                 let registryRef = doc(db, 'companies', companyId, 'purchaseInvoiceRegistry', 'placeholder');
 
+                // Walk forward from `start` past numbers that already have a registry doc
+                const skipUsed = async (start: number) => {
+                    let c = start;
+                    for (let i = 0; i < 500; i++) {
+                        const s = await transaction.get(
+                            doc(db, 'companies', companyId, 'purchaseInvoiceRegistry', toRegistryKey(`${prefix}-${c}`))
+                        );
+                        if (!s.exists()) break;
+                        c++;
+                    }
+                    return c;
+                };
+
                 if (manuallyTyped) {
                     finalInvoiceNumber = typedInvoiceNumber;
                     registryRef = doc(db, 'companies', companyId, 'purchaseInvoiceRegistry', toRegistryKey(finalInvoiceNumber));
@@ -347,8 +361,8 @@ export const usePurchasePayment = ({
                     if (registrySnap.exists()) {
                         throw new Error(`INVOICE_NUMBER_TAKEN:${finalInvoiceNumber}`);
                     }
-                    // Typed number happens to be the suggested one -> move the counter on
-                    if (typedInvoiceNumber === `${prefix}-${nextNumber}`) counterNext = nextNumber + 1;
+                    // Typed number happens to be the suggested one -> move the counter on, past used numbers
+                    if (typedInvoiceNumber === `${prefix}-${nextNumber}`) counterNext = await skipUsed(nextNumber + 1);
                 } else {
                     let candidate = nextNumber;
                     for (let i = 0; i < 500; i++) {
@@ -358,7 +372,8 @@ export const usePurchasePayment = ({
                         if (!snap.exists()) break;
                         candidate++;
                     }
-                    counterNext = candidate + 1;
+                    // Next suggestion must not be a number typed by hand earlier
+                    counterNext = await skipUsed(candidate + 1);
                 }
 
                 if (!finalInvoiceNumber) {

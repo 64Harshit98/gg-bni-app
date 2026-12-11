@@ -14,11 +14,12 @@ import { addOnStockOf, roundQty } from '../../../../constants/models';
 import type { User } from '../../../../Role/permission';
 import { State } from '../../../../enums';
 import { ROUTES } from '../../../../constants/routes.constants';
-import { peekNextInvoiceNumber, getFinancialYear, nextNumberFromCounter } from '../../../../UseComponents/InvoiceCounter';
+import { peekNextInvoiceNumber, getFinancialYear, nextNumberFromCounter, toRegistryKey } from '../../../../UseComponents/InvoiceCounter';
 import type { PaymentCompletionData } from '../../../../Components/PaymentDrawer';
 import { calculateFinalizedSaleItems, toCurrency } from '../sales.calculations';
 import { discountBaseOf } from '../sales.discountBase';
 import { omitKeys } from '../../../../lib/omitKeys';
+import { linePoints } from '../../../../lib/itemPoints';
 import { CART_ONLY_CUSTOMER_KEYS } from '../../../utils/customerPricing';
 import type { SaleTierVerification, SalesInvoice, SalesItem } from '../sales.types';
 import {
@@ -41,8 +42,8 @@ import {
     type SaleLoyalty,
 } from '../../../../lib/loyalty';
 
-// Year is part of the key, so INV-1 of last year never blocks INV-1 of this year.
-const toRegistryKey = (invoiceNumber: string) => encodeURIComponent(`${getFinancialYear()}_${invoiceNumber}`);
+// // Year is part of the key, so INV-1 of last year never blocks INV-1 of this year.
+// const toRegistryKey = (invoiceNumber: string) => encodeURIComponent(`${getFinancialYear()}_${invoiceNumber}`);
 
 // Called after a save fails with INVOICE_NUMBER_TAKEN for an auto-generated
 // number — walks the counter forward past whichever numbers are already
@@ -103,6 +104,8 @@ interface UseSalesPaymentParams {
     showSuccessModal: (message: string, navigateTo?: string) => void;
     /** Loyalty settings switch. When off, saving never touches points (an edited bill keeps what it had). */
     loyaltyEnabled?: boolean;
+    /** Item points setting. When off, saving never writes item points. */
+    pointsEnabled?: boolean;
     /** How an OTP-protected tier price was allowed on this bill (new bills only). */
     tierVerification?: SaleTierVerification | null;
 }
@@ -143,6 +146,7 @@ export const useSalesPayment = ({
     setSavedBillData,
     showSuccessModal,
     loyaltyEnabled = false,
+    pointsEnabled = false,
     tierVerification = null,
 }: UseSalesPaymentParams) => {
     const [isSaving, setIsSaving] = useState(false);
@@ -150,8 +154,8 @@ export const useSalesPayment = ({
     const belowCostWarnedRef = useRef<string>('');
 
     /** The checks that run before any payment (drawer or quick Print). Shows the error and returns false. */
-        const validateBeforePayment = (source: 'pay' | 'print' = 'pay'): boolean => {
-                if (items.length === 0) {
+    const validateBeforePayment = (source: 'pay' | 'print' = 'pay'): boolean => {
+        if (items.length === 0) {
             setModal({ message: 'Please add at least one item.', type: State.INFO });
             return false;
         }
@@ -223,7 +227,7 @@ export const useSalesPayment = ({
         if (belowCostItems.length === 0) {
             belowCostWarnedRef.current = '';
         } else {
-                        // source is part of the key: Print and Pay each get their own warning
+            // source is part of the key: Print and Pay each get their own warning
             const signature = `${source}::${belowCostItems.join('|')}`;
             if (belowCostWarnedRef.current !== signature) {
                 belowCostWarnedRef.current = signature;
@@ -241,6 +245,7 @@ export const useSalesPayment = ({
             items,
             availableItems.map(a => a.name),
             (l) => Number(l.customPrice) || 0,
+            availableItems.map(a => a.barcode || a.id || ''),
         );
         if (newItemError) {
             setModal({ message: newItemError, type: State.ERROR });
@@ -275,7 +280,7 @@ export const useSalesPayment = ({
                 // Add back the original committed quantity — those units are already deducted
                 const alreadyCommitted = originalQuantities.get(pid) || 0;
                 const effectiveAvailable = currentStock + alreadyCommitted;
-                                if (roundQty(effectiveAvailable) < roundQty(needed)) {
+                if (roundQty(effectiveAvailable) < roundQty(needed)) {
                     invalidItems.push(`${avail?.name} (Avail:${roundQty(effectiveAvailable)}, Need:${roundQty(needed)})`);
                 }
             });
@@ -423,14 +428,20 @@ export const useSalesPayment = ({
                 const lines = src.addOns?.length
                     ? src.addOns.map((a: any) => ({ name: a.name, price: Number(a.price) || 0 }))
                     : src.addOnLines;
-                                return {
+                return {
                     ...fi,
+                    ...(pointsEnabled ? { itemPoints: linePoints(src) } : {}),
                     ...(src.unitConversion ? { unitConversion: src.unitConversion, ...(src.qtyUnit ? { qtyUnit: src.qtyUnit } : {}) } : {}),
                     ...(linked.length > 0 && !(fi as any).addOnStock ? { addOnStock: linked } : {}),
                     ...(lines?.length && !(fi as any).addOnLines ? { addOnLines: lines } : {}),
                 };
             })
             : finalizedItemsRaw;
+
+        // Item points: sum of the lines (undefined when the feature is off, so the bill's old value is left alone)
+        const itemPointsTotal: number | undefined = pointsEnabled
+            ? finalizedItems.reduce((s, i) => s + (Number((i as any).itemPoints) || 0), 0)
+            : undefined;
 
         // Quick-added items: their temp ids are swapped for real barcodes inside the
         // save transaction. `itemsForDb` / `stockItems` hold the swapped copies.
@@ -441,7 +452,7 @@ export const useSalesPayment = ({
             const reservation = await reserveNewItemIdsInTxn(transaction, db, resolvedCompanyId, tempNewItemIds);
             itemsForDb = remapNewItemIds(finalizedItems, reservation.idMap);
             const docs = newItemDocs(items, reservation.idMap, itemDocFromSalesLine);
-                        createdItems = docs.map(d => ({ ...d.data, id: d.barcode, barcode: d.data.barcode || d.barcode, stock: 0, unit: 'pcs', unitMultiplier: 1, moq: 1, restockQuantity: 0, amount: 0, itemGroupId: '', isDeleted: false } as unknown as Item));
+            createdItems = docs.map(d => ({ ...d.data, id: d.barcode, barcode: d.data.barcode || d.barcode, stock: 0, unit: 'pcs', unitMultiplier: 1, moq: 1, restockQuantity: 0, amount: 0, itemGroupId: '', isDeleted: false } as unknown as Item));
             return {
                 stockItems: remapNewItemIds(items, reservation.idMap),
                 // Call after every transaction read: creates the items (stock 0) before the stock update runs
@@ -525,6 +536,7 @@ export const useSalesPayment = ({
                 customerPricingId: items.find(i => i.customerPricingFor)?.customerPricingFor ?? null,
             };
             if (loyaltyField !== undefined) saleData.loyalty = loyaltyField;
+            if (itemPointsTotal !== undefined) saleData.itemPointsTotal = itemPointsTotal;
             if (!isEditMode) {
                 // Kept only when a line really carries that tier's price for that customer
                 const tierLine = items.find(i => i.customerTierId);
@@ -548,10 +560,23 @@ export const useSalesPayment = ({
                 // Typed by the user -> use exactly that, fail if taken.
                 // Not typed -> never trust the screen: take the next FREE number
                 // from the database, skipping numbers already used.
-                const manuallyTyped = isInvoiceNumberManuallyEdited.current && !!invoiceNumber.trim();
+                                const manuallyTyped = isInvoiceNumberManuallyEdited.current && !!invoiceNumber.trim();
                 let finalInvNo = '';
                 let counterNext: number | null = null;
                 let registryRef = doc(db, 'companies', resolvedCompanyId, 'salesInvoiceRegistry', 'placeholder');
+
+                // Walk forward from `start` past numbers that already have a registry doc
+                const skipUsed = async (start: number) => {
+                    let c = start;
+                    for (let i = 0; i < 500; i++) {
+                        const s = await transaction.get(
+                            doc(db, 'companies', resolvedCompanyId, 'salesInvoiceRegistry', toRegistryKey(`${prefix}-${c}`))
+                        );
+                        if (!s.exists()) break;
+                        c++;
+                    }
+                    return c;
+                };
 
                 if (manuallyTyped) {
                     finalInvNo = invoiceNumber.trim();
@@ -560,8 +585,8 @@ export const useSalesPayment = ({
                     if (registrySnap.exists()) {
                         throw new Error(`INVOICE_NUMBER_TAKEN:${finalInvNo}`);
                     }
-                    // Typed number happens to be the suggested one -> move the counter on
-                    if (finalInvNo === `${prefix}-${nextNumber}`) counterNext = nextNumber + 1;
+                    // Typed number happens to be the suggested one -> move the counter on, past used numbers
+                    if (finalInvNo === `${prefix}-${nextNumber}`) counterNext = await skipUsed(nextNumber + 1);
                 } else {
                     let candidate = nextNumber;
                     for (let i = 0; i < 500; i++) {
@@ -571,7 +596,8 @@ export const useSalesPayment = ({
                         if (!snap.exists()) break;
                         candidate++;
                     }
-                    counterNext = candidate + 1;
+                    // Next suggestion must not be a number typed by hand earlier (e.g. 3)
+                    counterNext = await skipUsed(candidate + 1);
                 }
 
                 if (!finalInvNo) {
@@ -685,7 +711,7 @@ export const useSalesPayment = ({
                     allProductIds.forEach(pid => {
                         const oldTotal = oldQuantities.get(pid) || 0;
                         const newTotal = newQuantities.get(pid) || 0;
-                                                const difference = roundQty(newTotal - oldTotal);
+                        const difference = roundQty(newTotal - oldTotal);
 
                         if (difference !== 0) {
                             const itemRef = doc(db, "companies", resolvedCompanyId, "items", pid);
@@ -706,7 +732,7 @@ export const useSalesPayment = ({
                         .reduce((sum, i) => sum + (i.quantity || 1), 0);
                     const delta = newQty - oldQty;
                     if (delta === 0) return item;
-                                        return { ...item, stock: roundQty(Math.max(0, (item.stock || 0) - delta)) };
+                    return { ...item, stock: roundQty(Math.max(0, (item.stock || 0) - delta)) };
                 }));
                 addCreatedItemsLocally();
                 clearSalesReportCache(currentUser?.companyId);
@@ -745,7 +771,7 @@ export const useSalesPayment = ({
                                 deductions.set(a.itemId, (deductions.get(a.itemId) || 0) + a.qty * (i.quantity || 1)));
                         }
                     });
-                                       deductions.forEach((qty, pid) => {
+                    deductions.forEach((qty, pid) => {
                         const itemRef = doc(db, "companies", resolvedCompanyId, "items", pid);
                         transaction.update(itemRef, { stock: firebaseIncrement(-roundQty(qty)), updatedAt: serverTimestamp() });
                     });
@@ -785,6 +811,7 @@ export const useSalesPayment = ({
                         loyalty: nextLoyalty
                             ? { ...nextLoyalty, balance: loyaltyBalanceAfter }
                             : null,
+                        itemPointsTotal: itemPointsTotal ?? 0,
                     };
 
                     setAvailableItems(prev => prev.map(item => {
@@ -792,7 +819,7 @@ export const useSalesPayment = ({
                             .filter(i => (i.productId || i.id) === item.id && !i.isCustomAmount)
                             .reduce((sum, i) => sum + (i.quantity || 1), 0);
                         if (stockDelta === 0) return item;
-                                               return { ...item, stock: roundQty(Math.max(0, (item.stock || 0) - stockDelta)) };
+                        return { ...item, stock: roundQty(Math.max(0, (item.stock || 0) - stockDelta)) };
                     }));
                     addCreatedItemsLocally();
 

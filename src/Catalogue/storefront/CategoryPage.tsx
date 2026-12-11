@@ -156,8 +156,25 @@ const CategoryPage: React.FC = () => {
         const withTier: Item = tier ? { ...item, mrp: tier.mrp, salesPrice: tier.salesPrice, discount: tier.discount ?? 0, tierLabel: tier.label, unitMultiplier: tier.quantity } as CartLineItem : item;
         cart.addToCart(withTier, tier?.id, groupId, qty, addOns);
     };
+    // Add to cart ne lead popup khola ho toh details submit hote hi wahi item add hoga
+    const pendingAfterLead = useRef<(() => void) | null>(null);
+    const requireLead = (fn: () => void) => {
+        const run = () => {
+            if (pendingAfterLead.current !== run) return;
+            pendingAfterLead.current = null;
+            fn();
+        };
+        pendingAfterLead.current = run;
+        actions.requireLead(run);
+    };
+    const handleLeadSubmit = (...args: Parameters<typeof actions.onLeadSubmit>) => {
+        actions.onLeadSubmit(...args);
+        pendingAfterLead.current?.();
+    };
+    useEffect(() => { if (!actions.leadOpen) pendingAfterLead.current = null; }, [actions.leadOpen]);
+
     const options = useItemOptions({
-        listed, settings, pricesVisible, requireLead: actions.requireLead, addLine,
+        listed, settings, pricesVisible, requireLead, addLine,
         quantityOf: cart.quantityOf,
         onLimit: (item, limit) => actions.setToast(`You can order up to ${limit} of ${item.name}.`),
     });
@@ -222,10 +239,10 @@ const CategoryPage: React.FC = () => {
                         shopName={name} hasGstin={!!business.gstin} settings={settings} pricesVisible={pricesVisible}
                         inCart={cart.quantityOf(product.id)} variants={variantGroup(product, listed)}
                         variantHref={(v) => productHref(v) || '#'} notified={!!actions.notified[product.id!]} whatsappHref={waHref}
-                        onAdd={(item, qty, tier, addOns) => actions.requireLead(() => addLine(item, tier, qty, addOns))}
+                        onAdd={(item, qty, tier, addOns) => requireLead(() => addLine(item, tier, qty, addOns))}
                         onInc={() => cart.updateQuantity(product.id!, 1)} onDec={() => cart.updateQuantity(product.id!, -1)}
                         onNotify={() => actions.notify(product)}
-                        onBulkQuote={() => (approvalEnabled ? actions.requireLead(() => setBulkItem(product)) : setBulkItem(product))}
+                        onBulkQuote={() => (approvalEnabled ? requireLead(() => setBulkItem(product)) : setBulkItem(product))}
                         onAsk={() => actions.askQuestion(product)} onViewCart={() => navigate(links.checkout())}
                         related={related.length > 0 && (
                             <section className="pt-10 md:pt-14">
@@ -334,7 +351,7 @@ const CategoryPage: React.FC = () => {
         // Room under the footer for the floating cart bar, or the product page's buy row on phones
         <div className={cx('flex min-h-[100dvh] flex-col bg-sf-canvas font-sans text-slate-900', productSlug ? 'pb-24 md:pb-0' : cart.cartCount > 0 && 'pb-24')}>
             <LeadPopUp companyId={companyId} companyName={name} autoPopup={false} detailsOnly={!approvalEnabled}
-                forceOpen={actions.leadOpen} onLeadSubmit={actions.onLeadSubmit} />
+                forceOpen={actions.leadOpen} onLeadSubmit={handleLeadSubmit} />
             <StoreHeader name={name} logo={business.companyLogo} tagline={[business.businessCategory, business.city].filter(Boolean).join(' · ')}
                 homeTo={links.home()} cartCount={cart.cartCount} onCart={() => navigate(links.checkout())}
                 onAsk={() => actions.askQuestion()} search={search}

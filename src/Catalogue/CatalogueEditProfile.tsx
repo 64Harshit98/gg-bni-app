@@ -5,7 +5,7 @@ import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { useAuth } from '../context/auth-context';
 import {
-  FiCamera, FiCheck, FiX, FiUser, FiImage, FiBriefcase, FiMapPin, FiCreditCard,
+  FiCamera, FiCheck, FiUser, FiImage, FiBriefcase, FiMapPin, FiCreditCard,
   FiShare2, FiShoppingBag, FiLock, FiAlertTriangle, FiUpload, FiChevronDown,
   FiInstagram, FiFacebook, FiTwitter, FiMessageCircle,
 } from 'react-icons/fi';
@@ -273,6 +273,9 @@ const useCatalogueData = (companyId?: string, catalogueId?: string, userId?: str
 const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/i;
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/i;
 const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/i;
+const UDYAM_RE = /^UDYAM-[A-Z]{2}-\d{2}-\d{7}$/i;
+
+type FieldErr = { field: string; section: string; label: string; message: string };
 const looksLikeWebsite = (v: string) => /^(https?:\/\/|www\.)/i.test(v) || /\.(com|in|co|net|org|io)(\/|$)/i.test(v);
 
 const SECTIONS = [
@@ -338,6 +341,7 @@ const Field: React.FC<FieldProps> = ({ label, icon, leading, hint, warn, error, 
         )}
         <input
           {...inputProps}
+          aria-invalid={!!error}
           readOnly={locked || inputProps.readOnly}
           className={`flex-1 basis-0 w-0 min-w-0 h-full border-0 outline-none bg-transparent text-sm font-[inherit] placeholder:text-[color:var(--ink-subtle)] ${locked ? 'text-[color:var(--ink-muted)] cursor-not-allowed' : 'text-[color:var(--ink)]'}`}
         />
@@ -558,6 +562,7 @@ const EditProfilePage: React.FC = () => {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [postalError, setPostalError] = useState<string | null>(null);
   const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [showErrors, setShowErrors] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [logoFile, setLogoFile] = useState<File | null>(null);
@@ -579,7 +584,7 @@ const EditProfilePage: React.FC = () => {
 
     if (isCustomType) setCustomBusinessType(profile.businessType!);
     if (isCustomCategory) setCustomBusinessCategory(profile.businessCategory!);
-        setFormData({
+    setFormData({
       ...profile,
       whatsappNumber: stripCountryCode(profile.whatsappNumber),
       businessType: isCustomType ? 'Other' : (profile.businessType || ''),
@@ -645,7 +650,7 @@ const EditProfilePage: React.FC = () => {
     }
   };
 
-    const handleWhatsappChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleWhatsappChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     // paste of "91XXXXXXXXXX" is trimmed to the 10-digit number
     const value = stripCountryCode(e.target.value).slice(0, 10);
     setFormData(prev => ({ ...prev, whatsappNumber: value }));
@@ -686,36 +691,49 @@ const EditProfilePage: React.FC = () => {
     if (logoInputRef.current) logoInputRef.current.value = '';
   };
 
+  const validateForm = (): FieldErr[] => {
+    const errs: FieldErr[] = [];
+    const add = (field: string, section: string, label: string, message: string) =>
+      errs.push({ field, section, label, message });
+
+    if (formData.phone && formData.phone.length !== 10)
+      add('phone', 'ep-personal', 'Phone number', 'Phone number must be exactly 10 digits.');
+    if (formData.panNumber && !PAN_RE.test(formData.panNumber.trim()))
+      add('panNumber', 'ep-personal', 'PAN No.', 'PAN must be 10 characters, like ABCDE1234F.');
+    if (profile.gstin?.trim() && !formData.gstin?.trim())
+      add('gstin', 'ep-business', 'GSTIN', 'GSTIN can’t be removed once added. You can edit it, not clear it.');
+    else if (formData.gstin && formData.gstin.length !== 15)
+      add('gstin', 'ep-business', 'GSTIN', 'GSTIN must be exactly 15 characters.');
+    if (formData.msmeUdyamNumber && !UDYAM_RE.test(formData.msmeUdyamNumber.trim()))
+      add('msmeUdyamNumber', 'ep-business', 'MSME No.', 'Use the format UDYAM-UP-00-0000000 (19 characters, with hyphens).');
+    if (formData.postalCode && formData.postalCode.length !== 6)
+      add('postalCode', 'ep-address', 'Postal code', 'Postal code must be exactly 6 digits.');
+    if (formData.whatsappNumber && formData.whatsappNumber.length !== 10)
+      add('whatsappNumber', 'ep-social', 'WhatsApp No.', 'WhatsApp number must be exactly 10 digits.');
+    return errs;
+  };
+
+  const focusField = (err: FieldErr) => {
+    setActiveSection(err.section);
+    requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(`[name="${err.field}"]`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el?.focus({ preventScroll: true });
+    });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
     setSubmitSuccess(null);
 
-    // GSTIN can be edited but never fully removed once it has been saved
-    if (profile.gstin && profile.gstin.trim() !== '' && (!formData.gstin || formData.gstin.trim() === '')) {
-      setSubmitError('GSTIN cannot be removed once added. You can only edit/update it.');
+    const found = validateForm();
+    if (found.length > 0) {
+      setShowErrors(true);
+      focusField(found[0]);
       return;
     }
-    if (formData.postalCode && formData.postalCode.length !== 6) {
-      setSubmitError('Postal code must be exactly 6 digits.');
-      return;
-    }
-    if (formData.phone && formData.phone.length !== 10) {
-      setSubmitError('Phone number must be exactly 10 digits.');
-      return;
-    }
-        if (formData.whatsappNumber && formData.whatsappNumber.length !== 10) {
-      setSubmitError('WhatsApp number must be exactly 10 digits.');
-      return;
-    }
-    if (formData.msmeUdyamNumber && formData.msmeUdyamNumber.length !== 19) {
-      setSubmitError('PAN number must be exactly 10 characters.');
-      return;
-    }
-    if (formData.gstin && formData.gstin.length !== 15) {
-      setSubmitError('GSTIN must be exactly 15 characters.');
-      return;
-    }
+    setShowErrors(false);
 
     setIsSubmitting(true);
 
@@ -742,7 +760,7 @@ const EditProfilePage: React.FC = () => {
 
       const finalBusinessType = formData.businessType === 'Other' ? customBusinessType : formData.businessType;
       const finalBusinessCategory = formData.businessCategory === 'Other' ? customBusinessCategory : formData.businessCategory;
-            await saveData({
+      await saveData({
         ...formData,
         profilePicture: finalPhotoUrl,
         companyLogo: finalLogoUrl,
@@ -781,7 +799,7 @@ const EditProfilePage: React.FC = () => {
       !businessTypeOptions.some(o => o.value === profile.businessType);
     const isCustomCategory = !!profile.businessCategory &&
       !businessCategoryOptions.some(o => o.value === profile.businessCategory);
-        setFormData({
+    setFormData({
       ...profile,
       whatsappNumber: stripCountryCode(profile.whatsappNumber),
       businessType: isCustomType ? 'Other' : (profile.businessType || ''),
@@ -798,6 +816,7 @@ const EditProfilePage: React.FC = () => {
     setPostalError(null);
     setPhoneError(null);
     setSubmitError(null);
+    setShowErrors(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (logoInputRef.current) logoInputRef.current.value = '';
   };
@@ -838,9 +857,15 @@ const EditProfilePage: React.FC = () => {
   const gstinWarn = gstin && !GSTIN_RE.test(gstin) ? 'Doesn’t look like a valid GSTIN — e.g. 09ABCDE1234F1Z5' : null;
   const ifscWarn = ifsc && !IFSC_RE.test(ifsc) ? 'IFSC has 11 characters, like SBIN0001234' : null;
   const instaWarn = insta && looksLikeWebsite(insta) && !/instagram\.com/i.test(insta)
-  ? 'Enter your Instagram handle (e.g. @superstore) or your instagram.com link' : null;
+    ? 'Enter your Instagram handle (e.g. @superstore) or your instagram.com link' : null;
   const typeWarn = specType && specType.length < 3 ? `Shows as “${specType}” — e.g. Supermarket` : null;
   const catWarn = specCat && specCat.length < 3 ? `Shows as “${specCat}” — e.g. Grocery` : null;
+
+  const errors = showErrors ? validateForm() : [];
+  const errFor = (f: string) => errors.find(e => e.field === f)?.message ?? null;
+
+  const msmeWarn = formData.msmeUdyamNumber && !UDYAM_RE.test(formData.msmeUdyamNumber.trim())
+    ? 'Doesn’t match the Udyam format — e.g. UDYAM-UP-00-0000000' : null;
 
   const issues = [
     panWarn && { section: 'ep-personal', label: 'PAN No.', note: `“${pan}” isn’t a valid PAN` },
@@ -849,9 +874,10 @@ const EditProfilePage: React.FC = () => {
     gstinWarn && { section: 'ep-business', label: 'GSTIN', note: 'Doesn’t match the GSTIN format' },
     ifscWarn && { section: 'ep-bank', label: 'IFSC code', note: 'Should be 11 characters, like SBIN0001234' },
     instaWarn && { section: 'ep-social', label: 'Instagram', note: 'Is a website, not an Instagram handle' },
+    msmeWarn && { section: 'ep-business', label: 'MSME No.', note: 'Doesn’t match the Udyam format' },
   ].filter(Boolean) as { section: string; label: string; note: string }[];
 
-  const TOTAL_CHECKS = 6;
+  const TOTAL_CHECKS = 7;
   const countFor = (id: string) => issues.filter(i => i.section === id).length;
   const passPct = Math.round(((TOTAL_CHECKS - issues.length) / TOTAL_CHECKS) * 100);
 
@@ -961,7 +987,7 @@ const EditProfilePage: React.FC = () => {
                 <Field
                   type="text" name="phone" value={formData.phone || ''} onChange={handlePhoneChange}
                   label="Phone number" maxLength={10} inputMode="numeric" leading="+91"
-                  error={phoneError}
+                  error={errFor('phone') || phoneError}
                 />
                 <Field
                   type="email" name="email" value={formData.email || ''} locked
@@ -970,7 +996,7 @@ const EditProfilePage: React.FC = () => {
                 />
                 <Field
                   type="text" name="panNumber" maxLength={10} value={formData.panNumber || ''}
-                  onChange={handleInputChange} label="PAN No." warn={panWarn}
+                  onChange={handleInputChange} label="PAN No." warn={panWarn} error={errFor('panNumber')}
                 />
               </div>
             </Section>
@@ -1017,12 +1043,14 @@ const EditProfilePage: React.FC = () => {
                     const val = e.target.value.toUpperCase();
                     if (val.length <= 15) setFormData(prev => ({ ...prev, gstin: val }));
                   }}
-                  label="GSTIN" warn={gstinWarn}
+                  label="GSTIN" warn={gstinWarn} error={errFor('gstin')}
                 />
                 <Field
                   type="text" name="msmeUdyamNumber" value={formData.msmeUdyamNumber || ''} maxLength={19}
-                  onChange={handleInputChange} label="MSME No." placeholder="UDYAM-UP-00-0000000"
+                  onChange={(e) => setFormData(prev => ({ ...prev, msmeUdyamNumber: e.target.value.toUpperCase() }))}
+                  label="MSME No." placeholder="UDYAM-UP-00-0000000"
                   hint="Optional"
+                  error={errFor('msmeUdyamNumber')} warn={msmeWarn}
                 />
               </div>
             </Section>
@@ -1041,7 +1069,7 @@ const EditProfilePage: React.FC = () => {
                 <Field type="text" name="city" value={formData.city || ''} onChange={handleInputChange} label="City" />
                 <Field
                   type="text" name="postalCode" value={formData.postalCode || ''} onChange={handlePostalCodeChange}
-                  label="Postal code" maxLength={6} inputMode="numeric" error={postalError}
+                  label="Postal code" maxLength={6} inputMode="numeric" error={errFor('postalCode') || postalError}
                 />
                 <SelectField
                   wrapClass="col-span-full lg:col-auto" id="state" label="State" value={formData.state || ''}
@@ -1067,10 +1095,11 @@ const EditProfilePage: React.FC = () => {
                 <Field type="text" name="instagram" value={formData.instagram || ''} onChange={handleInputChange} label="Instagram" icon={<FiInstagram />} warn={instaWarn} />
                 <Field type="text" name="facebook" value={formData.facebook || ''} onChange={handleInputChange} label="Facebook" icon={<FiFacebook />} />
                 <Field type="text" name="twitter" value={formData.twitter || ''} onChange={handleInputChange} label="Twitter / X" icon={<FiTwitter />} />
-               <Field
-  type="text" name="whatsappNumber" value={formData.whatsappNumber || ''} onChange={handleWhatsappChange}
-  label="WhatsApp No." inputMode="numeric" leading="+91" icon={<FiMessageCircle />}
-/>
+                <Field
+                  type="text" name="whatsappNumber" value={formData.whatsappNumber || ''} onChange={handleWhatsappChange}
+                  label="WhatsApp No." inputMode="numeric" leading="+91" icon={<FiMessageCircle />}
+                  error={errFor('whatsappNumber')}
+                />
                 <Field
                   wrapClass="col-span-full" type="text" name="brandingText"
                   value={formData.brandingText || ''} onChange={handleInputChange}
@@ -1078,16 +1107,6 @@ const EditProfilePage: React.FC = () => {
                 />
               </div>
             </Section>
-
-            {/* ── Error banner ── */}
-            {submitError && (
-              <div role="alert" className="flex gap-2 items-center px-3 py-2.5 rounded-sm text-[13px] leading-[19px] bg-[color:var(--danger-soft)] text-[color:var(--danger)]">
-                <p className="m-0 flex-1">{submitError}</p>
-                <button type="button" onClick={() => setSubmitError(null)} aria-label="Dismiss error" className="grid p-0.5 border-0 bg-transparent text-inherit cursor-pointer">
-                  <FiX size={16} />
-                </button>
-              </div>
-            )}
           </div>
 
           {/* ── Right panel (wide desktop): profile check + bill preview ── */}
@@ -1146,19 +1165,32 @@ const EditProfilePage: React.FC = () => {
 
         {/* ── Save bar ── */}
         <div className="sticky bottom-0 z-20 flex items-center gap-3 px-4 pt-2.5 pb-[calc(12px+env(safe-area-inset-bottom,0px))] sm:px-6 bg-[color:var(--surface)] border-t border-[color:var(--border)] shadow-[0_-6px_16px_rgba(21,48,140,.06)]">
-          <span className={`flex-1 min-w-0 flex items-center gap-1.5 text-xs sm:text-[13px] leading-[18px] overflow-hidden text-ellipsis ${submitSuccess
-            ? 'text-[color:var(--success)] font-medium'
-            : issues.length
-              ? 'text-[color:var(--warning)] font-semibold'
-              : 'text-[color:var(--ink-subtle)]'}`}>
+          <div role="status" aria-live="polite" className="flex-1 min-w-0 flex items-center gap-1.5 text-xs sm:text-[13px] leading-[18px]">
             {submitSuccess ? (
-              <><FiCheck className="w-3.5 h-3.5 shrink-0" />{submitSuccess}</>
+              <span className="flex items-center gap-1.5 text-[color:var(--success)] font-medium">
+                <FiCheck className="w-3.5 h-3.5 shrink-0" />{submitSuccess}
+              </span>
+            ) : errors.length > 0 ? (
+              <button
+                type="button" onClick={() => focusField(errors[0])}
+                className="flex items-center gap-1.5 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer text-[color:var(--danger)] font-semibold"
+              >
+                <FiAlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {errors.length === 1 ? errors[0].message : `${errors.length} fields need fixing`}
+                </span>
+                <u className="shrink-0 font-medium">Go to field</u>
+              </button>
+            ) : submitError ? (
+              <span className="flex items-center gap-1.5 text-[color:var(--danger)] font-semibold">
+                <FiAlertTriangle className="w-3.5 h-3.5 shrink-0" />{submitError}
+              </span>
             ) : issues.length ? (
-              `${issues.length} to fix`
+              <span className="text-[color:var(--warning)] font-semibold">{issues.length} to fix</span>
             ) : (
-              'Changes save only when you press Save.'
+              <span className="text-[color:var(--ink-subtle)]">Changes save only when you press Save.</span>
             )}
-          </span>
+          </div>
           <button type="button" className={`${BTN_GHOST} ${BTN_SM}`} onClick={handleDiscard} disabled={isSubmitting}>
             Discard
           </button>

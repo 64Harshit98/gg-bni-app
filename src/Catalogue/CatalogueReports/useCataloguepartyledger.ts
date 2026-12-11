@@ -63,6 +63,16 @@ export interface BulkOpeningBalanceRow {
   address?: string;
   gstNumber?: string;
   date?: number;
+  rowNumber?: number; // Excel row, used in error reports
+}
+
+// One failed row in a bulk import (shown in the failed-rows dialog / download)
+export interface BulkImportFailure {
+  row: number;
+  name: string;
+  number: string;
+  kind: string;   // short label, used for the summary chips
+  reason: string; // full explanation
 }
 
 export interface LedgerTransaction {
@@ -79,7 +89,7 @@ export interface LedgerTransaction {
   isOpeningBalance?: boolean;
   balanceType?: 'due' | 'advance';
   note?: string;
-    items?: any[];
+  items?: any[];
   paymentMethods?: Record<string, number>;
   /** Returns / exchanges / credit notes against this order. */
   returnHistory?: ReturnEntry[];
@@ -147,7 +157,7 @@ const mapOrder = (snap: QueryDocumentSnapshot): LedgerTransaction | null => {
     dueAmount: Math.max(0, total - paid),
     paymentHistory: history,
     createdAt,
-        type: 'sale',
+    type: 'sale',
     items: data.items || [],
     paymentMethods: data.paymentMethods || {},
     returnHistory: mapReturnHistory(data.returnHistory),
@@ -176,9 +186,9 @@ const mapOpeningBalance = (snap: QueryDocumentSnapshot): OpeningBalance => {
 export default function useCataloguePartyLedger() {
   const { currentUser, loading: authLoading } = useAuth();
   const companyId = currentUser?.companyId;
-const navState = useLocation().state as
-  | { openParty?: string; range?: { start: number; end: number } }
-  | null;
+  const navState = useLocation().state as
+    | { openParty?: string; range?: { start: number; end: number } }
+    | null;
 
   const [orders, setOrders] = useState<LedgerTransaction[]>([]);
   const [openingBalances, setOpeningBalances] = useState<OpeningBalance[]>([]);
@@ -193,18 +203,18 @@ const navState = useLocation().state as
   const [selectedPartyName, setSelectedPartyName] = useState<string | null>(navState?.openParty ?? null);
 
   // Default period: last 30 days.
- useEffect(() => {
-  let start = new Date();
-  start.setDate(start.getDate() - 29);
-  start.setHours(0, 0, 0, 0);
-  let end = new Date();
-  end.setHours(23, 59, 59, 999);
-  if (navState?.range) {
-    start = new Date(navState.range.start);
-    end = new Date(navState.range.end);
-    setDatePreset('custom');
-  }
-  setCustomStartDate(formatDateForInput(start));
+  useEffect(() => {
+    let start = new Date();
+    start.setDate(start.getDate() - 29);
+    start.setHours(0, 0, 0, 0);
+    let end = new Date();
+    end.setHours(23, 59, 59, 999);
+    if (navState?.range) {
+      start = new Date(navState.range.start);
+      end = new Date(navState.range.end);
+      setDatePreset('custom');
+    }
+    setCustomStartDate(formatDateForInput(start));
     setCustomEndDate(formatDateForInput(end));
     setAppliedFilters({ start: start.getTime(), end: end.getTime() });
   }, []);
@@ -545,23 +555,24 @@ const navState = useLocation().state as
   const addBulkOpeningBalances = async (
     rows: BulkOpeningBalanceRow[],
     onProgress?: (current: number, total: number) => void,
-  ): Promise<{ success: number; failed: number; duplicates: number }> => {
+  ): Promise<{ success: number; failed: number; duplicates: number; failures: BulkImportFailure[] }> => {
     if (!companyId) throw new Error('Company ID not found.');
 
     let success = 0;
     let failed = 0;
     let duplicates = 0;
+    const failures: BulkImportFailure[] = [];
     const newLocalOBs: OpeningBalance[] = [];
 
     // number -> name, so a number already used by a different party is rejected (also within the file).
     const numberToName = new Map<string, string>();
     partySummaries.forEach((p) => {
       const n = normalizePartyNumber(p.partyNumber);
-      if (n) numberToName.set(n, p.partyName.trim().toLowerCase());
+      if (n) numberToName.set(n, p.partyName.trim());
     });
     openingBalances.forEach((ob) => {
       const n = normalizePartyNumber(ob.partyNumber);
-      if (n && !numberToName.has(n)) numberToName.set(n, ob.partyName.trim().toLowerCase());
+      if (n && !numberToName.has(n)) numberToName.set(n, ob.partyName.trim());
     });
 
     for (let i = 0; i < rows.length; i++) {
@@ -571,12 +582,19 @@ const navState = useLocation().state as
         const nameLower = row.partyName.trim().toLowerCase();
         if (phone) {
           const existing = numberToName.get(phone);
-          if (existing && existing !== nameLower) {
+          if (existing && existing.toLowerCase() !== nameLower) {
             duplicates++;
+            failures.push({
+              row: row.rowNumber ?? i + 1,
+              name: row.partyName,
+              number: row.partyNumber,
+              kind: 'Number already used',
+              reason: `Number ${row.partyNumber} already belongs to "${existing}". Use the same name or correct the number.`,
+            });
             onProgress?.(i + 1, rows.length);
             continue;
           }
-          numberToName.set(phone, nameLower);
+          numberToName.set(phone, row.partyName.trim());
         }
 
         const obRef = doc(collection(db, 'companies', companyId, 'openingBalances'));
@@ -620,12 +638,19 @@ const navState = useLocation().state as
       } catch (e) {
         console.error('Failed to import row:', row, e);
         failed++;
+        failures.push({
+          row: row.rowNumber ?? i + 1,
+          name: row.partyName,
+          number: row.partyNumber,
+          kind: 'Save error',
+          reason: `Could not save: ${e instanceof Error ? e.message : 'unknown error'}`,
+        });
       }
       onProgress?.(i + 1, rows.length);
     }
 
     if (newLocalOBs.length > 0) setOpeningBalances((prev) => [...prev, ...newLocalOBs]);
-    return { success, failed, duplicates };
+    return { success, failed, duplicates, failures };
   };
 
   /* ---------- DELETE ---------- */

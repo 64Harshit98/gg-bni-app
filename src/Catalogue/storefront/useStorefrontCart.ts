@@ -115,6 +115,7 @@ export const useStorefrontCart = ({ companyId, settings, allItems, currentUser }
                     taxType: t.taxType,
                     taxableAmount: t.taxableAmount,
                     taxAmount: t.taxAmount,
+                    tierLabel: (c.item as CartLineItem).tierLabel,
                 };
                 Object.keys(line).forEach((k) => line[k] === undefined && delete line[k]);
                 return line;
@@ -178,7 +179,7 @@ export const useStorefrontCart = ({ companyId, settings, allItems, currentUser }
             const usedByOtherLines = prev
                 .filter((i) => i.item.id === item.id && !(i.item as CartLineItem).tierId && cartKey(i.item) !== newKey)
                 .reduce((a, c) => a + c.quantity, 0);
-                        const stockCap = !settings?.allowNegativeInventory && newTierId === '__base__' ? Number(item.stock || 0) - usedByOtherLines : Infinity;
+            const stockCap = !settings?.allowNegativeInventory && newTierId === '__base__' ? Number(item.stock || 0) - usedByOtherLines : Infinity;
             // Owner ki max order limit: is item ki sab lines (pack / add-on wali bhi) milkar
             const orderLimit = getMaxOrderQty(item, settings);
             const usedByAllOthers = prev
@@ -237,7 +238,7 @@ export const useStorefrontCart = ({ companyId, settings, allItems, currentUser }
                 const usedByOthers = prev.reduce((a, c, idx2) => (
                     idx2 !== target && c.item.id === i.item.id && !(c.item as CartLineItem).tierId ? a + c.quantity : a
                 ), 0);
-                                if (delta > 0 && !settings?.allowNegativeInventory && !isPack && newQty + usedByOthers > Number(source.stock || 0)) return i;
+                if (delta > 0 && !settings?.allowNegativeInventory && !isPack && newQty + usedByOthers > Number(source.stock || 0)) return i;
                 // Max order limit: same item ki sab lines jodkar
                 const orderLimit = getMaxOrderQty(source, settings);
                 const usedByAllOthers = prev.reduce((a, c, idx2) => (idx2 !== target && c.item.id === i.item.id ? a + c.quantity : a), 0);

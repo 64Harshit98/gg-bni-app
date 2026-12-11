@@ -641,6 +641,20 @@ export const SharedItemGroupPage: React.FC<SharedItemGroupProps> = ({ routes, th
     await fetchAndSyncGroups();
     showSuccessMessage(`Group renamed to "${newName}" and items updated.`);
   };
+
+  // Bulk move: targetGroupId = null means Uncategorized. Throws on failure so the modal can show the error.
+  const handleMoveItems = async (itemIds: string[], targetGroupId: string | null) => {
+    if (!dbOperations || itemIds.length === 0) return;
+    const targetName = targetGroupId ? (groupIdToName.get(targetGroupId) ?? 'group') : 'Uncategorized';
+    for (const id of itemIds) {
+      await dbOperations.updateItem(id, {
+        itemGroupId: targetGroupId ?? '',
+        itemGroupIds: targetGroupId ? [targetGroupId] : [],
+      });
+    }
+    await fetchAndSyncGroups(); // refreshes allItems, counts, stock values
+    showSuccessMessage(`Moved ${itemIds.length} item(s) to "${targetName}".`);
+  };
   const handleDeleteItemGroup = async (groupToDelete: ItemGroup) => {
     if (!dbOperations || !groupToDelete.id) return;
     try {
@@ -1142,7 +1156,7 @@ export const SharedItemGroupPage: React.FC<SharedItemGroupProps> = ({ routes, th
         </div>
       </main>
 
-            {editingGroupId && (() => {
+      {editingGroupId && (() => {
         const editingGroup = itemGroups.find(g => g.id === editingGroupId);
         if (!editingGroup) return null;
         return overlayPortal(
@@ -1342,6 +1356,8 @@ export const SharedItemGroupPage: React.FC<SharedItemGroupProps> = ({ routes, th
           onDeleteItem={setItemPendingDelete}
           onDeleteGroupAndItems={() => setGroupPendingFullDelete(viewingGroup)}
           onRename={handleRenameFromModal}
+          allGroups={itemGroups}
+          onMoveItems={handleMoveItems}
           theme={theme}
         />
       )}

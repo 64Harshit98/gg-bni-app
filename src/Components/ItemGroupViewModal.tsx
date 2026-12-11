@@ -2,25 +2,44 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { FiX, FiSearch, FiTrash2, FiAlertTriangle, FiMoreHorizontal, FiPackage, FiCheck } from 'react-icons/fi';
 import { IconEdit } from '../constants/Icons';
 import type { ItemGroup } from '../constants/models';
+import { formatCompact } from '../lib/formatNumber';
+import SearchableSelect, { type SelectOption } from './SearchableSelect';
+import { Modal } from '../constants/Modal';
+import { State } from '../enums';
+
+// value used by the "Remove from group" option (SearchableSelect options need a string value)
+const UNCATEGORIZED_VALUE = '__uncategorized__';
 
 // Same threshold the page uses elsewhere (stock < 10 = low)
 const LOW_STOCK_THRESHOLD = 10;
 
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+// Compact formats come from the shared formatter, so huge numbers never break the layout.
+// Normal amounts stay full (₹4,000); only amounts of 1 Cr and above get compacted.
+const inrCompact = (n: number) =>
+  Math.abs(n) >= 1e7 ? `${n < 0 ? '-' : ''}₹${formatCompact(Math.abs(n))}` : inr(n);
+// Quantities compact from 1 Lakh
+const qty = (n: number) => formatCompact(n, { from: 1e5 });
 const initials = (name: string) => (name || '').trim().slice(0, 2).toUpperCase() || '—';
+
+const badgeBase = 'inline-flex items-center h-5 px-2 rounded-sm text-xs font-semibold whitespace-nowrap max-w-full';
 
 const StockBadge: React.FC<{ stock: number }> = ({ stock }) => {
   if (stock <= 0) {
-    return <span className="inline-flex items-center h-5 px-2 rounded-sm text-xs font-semibold whitespace-nowrap bg-red-100 text-red-700">Out of stock</span>;
+    return <span className={`${badgeBase} bg-red-100 text-red-700`}>Out of stock</span>;
   }
   if (stock < LOW_STOCK_THRESHOLD) {
     return (
-      <span className="inline-flex items-center gap-1 h-5 px-2 rounded-sm text-xs font-semibold whitespace-nowrap bg-amber-100 text-amber-700">
-        <span className="w-1.5 h-1.5 rounded-full bg-current" />{stock} left
+      <span className={`${badgeBase} gap-1 bg-amber-100 text-amber-700`}>
+        <span className="w-1.5 h-1.5 rounded-full bg-current flex-shrink-0" />{stock} left
       </span>
     );
   }
-  return <span className="inline-flex items-center h-5 px-2 rounded-sm text-xs font-semibold whitespace-nowrap bg-green-100 text-green-700">{stock} in stock</span>;
+  return (
+    <span className={`${badgeBase} bg-green-100 text-green-700`} title={`${stock.toLocaleString('en-IN')} in stock`}>
+      <span className="truncate">{qty(stock)} in stock</span>
+    </span>
+  );
 };
 
 export interface ItemGroupViewModalProps {
@@ -35,6 +54,10 @@ export interface ItemGroupViewModalProps {
   onDeleteGroupAndItems: () => void;
   /** rename the group; throw on failure */
   onRename: (newName: string) => Promise<void>;
+  /** all groups, used by the "Move to group" picker */
+  allGroups: ItemGroup[];
+  /** move many items at once. targetGroupId = null means Uncategorized. Throw on failure */
+  onMoveItems: (itemIds: string[], targetGroupId: string | null) => Promise<void>;
   theme: {
     primaryText: string;
     primaryHoverText: string;
@@ -44,19 +67,28 @@ export interface ItemGroupViewModalProps {
 }
 
 export const ItemGroupViewModal: React.FC<ItemGroupViewModalProps> = ({
-  group, items, isUncategorized, onClose, onEditItem, onDeleteItem, onDeleteGroupAndItems, onRename, theme,
+  group, items, isUncategorized, onClose, onEditItem, onDeleteItem, onDeleteGroupAndItems, onRename, allGroups, onMoveItems, theme,
 }) => {
   const [query, setQuery] = useState('');
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(group.name);
   const [renameError, setRenameError] = useState<string | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [moving, setMoving] = useState(false);
+  // group picked in the dropdown, waiting for the user's confirmation
+  const [pendingTarget, setPendingTarget] = useState<string | null>(null);
+  const [moveError, setMoveError] = useState<string | null>(null);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (pendingTarget) return; // confirmation modal is open, let it handle Esc
+      // SearchableSelect calls preventDefault() when it consumes Esc (closes only its menu)
+      if (e.key === 'Escape' && !e.defaultPrevented) onClose();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, pendingTarget]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -84,11 +116,77 @@ export const ItemGroupViewModal: React.FC<ItemGroupViewModalProps> = ({
           purchase,
           hasPurchase,
           margin: hasPurchase && price > 0 ? Math.round(((price - purchase) / price) * 100) : null,
-          value: stock * purchase,
+          value: Math.max(stock, 0) * purchase,
         };
       });
   }, [items, query]);
+  // Drop selections for items that no longer belong to this group (after a move/delete)
+  useEffect(() => {
+    setSelectedIds(prev => {
+      const valid = new Set(items.map(i => i.id));
+      const next = new Set([...prev].filter(id => valid.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [items]);
 
+  const visibleIds = rows.map(r => r.item.id);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedIds.has(id));
+
+  const toggleOne = (id: string) =>
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+
+  const toggleAllVisible = () =>
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      visibleIds.forEach(id => (allVisibleSelected ? next.delete(id) : next.add(id)));
+      return next;
+    });
+
+  // SearchableSelect handles its own search, so we only build the option list here
+  const moveOptions = useMemo<SelectOption[]>(() => {
+    const opts: SelectOption[] = allGroups
+      .filter(g => !!g.id && g.id !== group.id)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(g => ({ value: g.id as string, label: g.name }));
+    if (!isUncategorized) {
+      opts.push({ value: UNCATEGORIZED_VALUE, label: 'Remove from group (Uncategorized)' });
+    }
+    return opts;
+  }, [allGroups, group.id, isUncategorized]);
+
+  // Same orange/blue switch the page uses (orange = Catalogue)
+  const selectTheme: 'blue' | 'orange' =
+    /orange|c2410c|ea580c|f97316/i.test(theme.primaryText) ? 'orange' : 'blue';
+
+  const confirmMessage = useMemo(() => {
+    if (!pendingTarget) return '';
+    const n = selectedIds.size;
+    const noun = n === 1 ? 'item' : 'items';
+    if (pendingTarget === UNCATEGORIZED_VALUE) {
+      return `Remove ${n} ${noun} from "${group.name}" and move to Uncategorized?`;
+    }
+    const targetName = allGroups.find(g => g.id === pendingTarget)?.name ?? 'this group';
+    return `Move ${n} ${noun} to "${targetName}"?`;
+  }, [pendingTarget, selectedIds, allGroups, group.name]);
+
+  const moveSelected = async (value: string) => {
+    if (!value) return;
+    const targetId = value === UNCATEGORIZED_VALUE ? null : value;
+    setMoving(true);
+    setMoveError(null);
+    try {
+      await onMoveItems([...selectedIds], targetId);
+      setSelectedIds(new Set());
+    } catch (e: any) {
+      setMoveError(e?.message || 'Could not move items.');
+    } finally {
+      setMoving(false);
+    }
+  };
   // Header label: MRP only if every item uses MRP, Sale price only if none do, otherwise a neutral "Price"
   const priceHeader = useMemo(() => {
     if (items.length === 0) return 'Sale price';
@@ -202,6 +300,27 @@ export const ItemGroupViewModal: React.FC<ItemGroupViewModalProps> = ({
             />
           </label>
 
+          {selectedIds.size > 0 && (
+            <div className="shrink-0 flex items-center gap-2 px-3 py-2 rounded-sm bg-green-50 border border-green-200 text-sm">
+              <span className="font-semibold text-green-800">{selectedIds.size} selected</span>
+              <div className="ml-auto w-44 sm:w-56">
+                <SearchableSelect
+                  options={moveOptions}
+                  value=""                       // always empty: picking an option moves immediately
+                  onChange={(v) => v && setPendingTarget(v)}
+                  placeholder={moving ? 'Moving…' : 'Move to group'}
+                  searchPlaceholder="Search group"
+                  emptyText="No groups found."
+                  disabled={moving}
+                  searchThreshold={5}
+                  theme={selectTheme}
+                />
+              </div>
+              <button onClick={() => setSelectedIds(new Set())} className="h-9 px-2 text-slate-600 hover:underline">Clear</button>
+            </div>
+          )}
+          {moveError && <p className="text-xs text-red-600 shrink-0">{moveError}</p>}
+
           {rows.length === 0 ? (
             <p className="text-center text-sm text-slate-500 py-10">
               {query.trim() ? 'No matching items found.' : 'No items in this group.'}
@@ -210,9 +329,22 @@ export const ItemGroupViewModal: React.FC<ItemGroupViewModalProps> = ({
             <>
               {/* Desktop: table */}
               <div className="hidden lg:block shrink-0 border border-gray-200 rounded-sm overflow-clip shadow-sm">
-                <table className="w-full border-collapse text-sm">
+                <table className="w-full table-fixed border-collapse text-sm">
+                  <colgroup>
+                    <col className="w-10" />         {/* Select */}
+                    <col />                          {/* Item: takes the remaining space */}
+                    <col className="w-36" />         {/* Stock */}
+                    <col className="w-28" />         {/* Price */}
+                    <col className="w-28" />         {/* Purchase */}
+                    <col className="w-16" />         {/* Margin */}
+                    <col className="w-36" />         {/* Stock value */}
+                    <col className="w-20" />         {/* Actions */}
+                  </colgroup>
                   <thead>
                     <tr className="bg-gray-50 border-b border-gray-200 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500">
+                      <th className="px-3 py-2.5 sticky top-0 bg-gray-50">
+                        <input type="checkbox" aria-label="Select all items" checked={allVisibleSelected} onChange={toggleAllVisible} className="w-4 h-4 accent-green-600" />
+                      </th>
                       <th className="text-left px-3 py-2.5 sticky top-0 bg-gray-50">Item</th>
                       <th className="text-left px-3 py-2.5 sticky top-0 bg-gray-50">Stock</th>
                       <th className="text-right px-3 py-2.5 sticky top-0 bg-gray-50">{priceHeader}</th>
@@ -224,22 +356,25 @@ export const ItemGroupViewModal: React.FC<ItemGroupViewModalProps> = ({
                   </thead>
                   <tbody className="tabular-nums">
                     {rows.map(r => (
-                      <tr key={r.item.id} className={`border-b border-gray-200 last:border-b-0 ${r.hasPurchase ? '' : 'bg-amber-50'}`}>
+                      <tr key={r.item.id} className={`border-b border-gray-200 last:border-b-0 ${selectedIds.has(r.item.id) ? 'bg-green-50' : r.hasPurchase ? '' : 'bg-amber-50'}`}>
+                        <td className="px-3 py-2.5">
+                          <input type="checkbox" aria-label={`Select ${r.item.name}`} checked={selectedIds.has(r.item.id)} onChange={() => toggleOne(r.item.id)} className="w-4 h-4 accent-green-600" />
+                        </td>
                         <td className="px-3 py-2.5">
                           <div className="flex items-center gap-2.5 font-semibold text-slate-900 min-w-0">
                             <span className={`w-8 h-8 flex-shrink-0 inline-flex items-center justify-center rounded-sm text-[11px] font-semibold ${theme.primarySoftBg ?? 'bg-blue-50'} ${theme.primaryText}`}>{initials(r.item.name)}</span>
-                            <span className="truncate max-w-[220px]" title={r.item.name}>{r.item.name}</span>
+                            <span className="truncate" title={r.item.name}>{r.item.name}</span>
                           </div>
                         </td>
                         <td className="px-3 py-2.5"><StockBadge stock={r.stock} /></td>
-                        <td className="px-3 py-2.5 text-right">{inr(r.price)}</td>
-                        <td className="px-3 py-2.5 text-right">
-                          {r.hasPurchase ? inr(r.purchase) : (
+                        <td className="px-3 py-2.5 text-right truncate" title={inr(r.price)}>{inrCompact(r.price)}</td>
+                        <td className="px-3 py-2.5 text-right truncate">
+                          {r.hasPurchase ? <span title={inr(r.purchase)}>{inrCompact(r.purchase)}</span> : (
                             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700"><FiAlertTriangle size={12} />Not set</span>
                           )}
                         </td>
                         <td className="px-3 py-2.5 text-right">{r.margin === null ? '—' : `${r.margin}%`}</td>
-                        <td className={`px-3 py-2.5 text-right ${r.hasPurchase ? '' : 'text-slate-400'}`}>{inr(r.value)}</td>
+                        <td className={`px-3 py-2.5 text-right truncate ${r.hasPurchase ? '' : 'text-slate-400'}`} title={inr(r.value)}>{inrCompact(r.value)}</td>
                         <td className="px-3 py-2.5">
                           <div className="flex justify-end gap-0.5">
                             <button onClick={() => onEditItem(r.item)} aria-label={`Edit ${r.item.name}`} className={`${iconBtn} text-slate-500 hover:bg-gray-100 ${theme.primaryHoverText}`}><IconEdit width={16} height={16} /></button>
@@ -260,6 +395,7 @@ export const ItemGroupViewModal: React.FC<ItemGroupViewModalProps> = ({
                 {rows.map(r => (
                   <div key={r.item.id} className={`rounded-sm border shadow-sm px-3.5 py-3 bg-white flex flex-col gap-2.5 ${r.hasPurchase ? 'border-gray-200' : 'border-amber-400'}`}>
                     <div className="flex items-center gap-2.5">
+                      <input type="checkbox" aria-label={`Select ${r.item.name}`} checked={selectedIds.has(r.item.id)} onChange={() => toggleOne(r.item.id)} className="w-5 h-5 accent-green-600 flex-shrink-0" />
                       <span className={`w-8 h-8 flex-shrink-0 inline-flex items-center justify-center rounded-sm text-[11px] font-semibold ${theme.primarySoftBg ?? 'bg-blue-50'} ${theme.primaryText}`}>{initials(r.item.name)}</span>
                       <span className="flex-1 min-w-0 text-sm font-semibold text-slate-900 truncate">{r.item.name}</span>
                       <StockBadge stock={r.stock} />
@@ -284,10 +420,21 @@ export const ItemGroupViewModal: React.FC<ItemGroupViewModalProps> = ({
                         )}
                       </div>
                     </div>
-                    <dl className="grid grid-cols-3 gap-1 m-0 tabular-nums">
-                      <div><dt className="text-[11px] text-slate-500">{r.priceLabel}</dt><dd className="m-0 text-[13px] font-semibold text-slate-900">{inr(r.price)}</dd></div>
-                      <div><dt className="text-[11px] text-slate-500">Purchase</dt><dd className="m-0 text-[13px] font-semibold text-slate-900">{r.hasPurchase ? inr(r.purchase) : <span className="text-amber-700">Not set</span>}</dd></div>
-                      <div><dt className="text-[11px] text-slate-500">Stock value</dt><dd className="m-0 text-[13px] font-semibold text-slate-900">{inr(r.value)}</dd></div>
+                    <dl className="grid grid-cols-3 gap-2 m-0 tabular-nums">
+                      <div className="min-w-0">
+                        <dt className="text-[11px] text-slate-500">{r.priceLabel}</dt>
+                        <dd className="m-0 text-[13px] font-semibold text-slate-900 truncate" title={inr(r.price)}>{inrCompact(r.price)}</dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="text-[11px] text-slate-500">Purchase</dt>
+                        <dd className="m-0 text-[13px] font-semibold text-slate-900 truncate" title={r.hasPurchase ? inr(r.purchase) : undefined}>
+                          {r.hasPurchase ? inrCompact(r.purchase) : <span className="text-amber-700">Not set</span>}
+                        </dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="text-[11px] text-slate-500">Stock value</dt>
+                        <dd className="m-0 text-[13px] font-semibold text-slate-900 truncate" title={inr(r.value)}>{inrCompact(r.value)}</dd>
+                      </div>
                     </dl>
                   </div>
                 ))}
@@ -310,6 +457,21 @@ export const ItemGroupViewModal: React.FC<ItemGroupViewModalProps> = ({
           ) : <span />}
           <button onClick={onClose} className="h-10 px-4 rounded-sm text-sm font-medium bg-white text-slate-700 border border-gray-300 hover:bg-gray-50 transition-colors">Done</button>
         </div>
+
+        {pendingTarget && (
+          <Modal
+            type={State.WARNING}
+            message={confirmMessage}
+            theme={selectTheme === 'orange' ? 'catalogue' : 'pos'}
+            showConfirmButton={true}
+            onClose={() => setPendingTarget(null)}
+            onConfirm={() => {
+              const target = pendingTarget;
+              setPendingTarget(null);
+              moveSelected(target);
+            }}
+          />
+        )}
       </div>
     </div>
   );

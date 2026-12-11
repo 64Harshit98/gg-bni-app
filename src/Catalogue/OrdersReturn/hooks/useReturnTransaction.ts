@@ -13,6 +13,7 @@ import { ROUTES } from '../../../constants/routes.constants';
 import type { PaymentCompletionData } from '../../../Components/PaymentDrawer';
 import { addOnStockToRestore } from '../../../constants/models';
 import { calcReturnReversal, readSaleLoyalty, writeLoyaltyInBatch } from '../../../lib/loyalty';
+import { linePoints } from '../../../lib/itemPoints';
 import type { Order, OrderItem } from '../../Orders';
 import type { TransactionItem, ExchangeItem } from '../ordersReturn.types';
 import {
@@ -84,7 +85,7 @@ export const useReturnTransaction = ({
   setModal,
   refreshSelectedOrder,
 }: UseReturnTransactionParams) => {
-    const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [exchangeBalanceAction, setExchangeBalanceAction] = useState<'Credit Note' | 'Cash Refund'>('Credit Note');
   // Set after a successful return, drives the "Return completed + Send on WhatsApp" popup
   const [returnSuccess, setReturnSuccess] = useState<{
@@ -315,6 +316,35 @@ export const useReturnTransaction = ({
         }
       }
 
+      // --- 9c. ITEM POINTS: recompute for the lines that remain / come in via exchange.
+      // Existing lines keep their points in proportion to the quantity left;
+      // new exchange lines earn from the item master. (newItemsList holds our own
+      // clean copies, so setting the fields here is safe.)
+      const savedLines: any[] = Array.isArray(savedOrder.items) ? savedOrder.items : [];
+      let itemPointsTotal = 0;
+      newItemsList.forEach((line: any) => {
+        const orig = savedLines.find((l: any) => l.id === line.id);
+        let pts = 0;
+        if (orig) {
+          const origQty = Number(orig.quantity) || 0;
+          const origPts = Number(orig.itemPoints) || 0;
+          pts = origQty > 0 ? Math.floor((origPts * (Number(line.quantity) || 0)) / origQty + 1e-9) : 0;
+          line.pointsPerUnit = Number(orig.pointsPerUnit) || 0;
+        } else {
+          const master: any = availableItems.find((m) => String(m.id) === String(line.itemId || line.id));
+          const per = Math.max(0, Number(master?.salePoints) || 0);
+          line.pointsPerUnit = per;
+          pts = linePoints({
+            pointsPerUnit: per,
+            quantity: Number(line.quantity) || 0,
+            tierLabel: line.tierLabel,
+            unitMultiplier: line.unitMultiplier,
+          });
+        }
+        line.itemPoints = pts;
+        itemPointsTotal += pts;
+      });
+
       const actualPaid = paidSoFar;
       const { isUnpaidOrder, effectivePaid, effectiveDue, newStatus } = computePostReturnPaymentStatus(
         actualPaid,
@@ -347,6 +377,7 @@ export const useReturnTransaction = ({
         ...(creditAmountToAdd > 0 && { creditNoteAmount: firebaseIncrement(creditAmountToAdd) }),
         ...(refundAmountToAdd > 0 && { refundAmount: firebaseIncrement(refundAmountToAdd) }),
         ...loyaltyUpdate,
+        itemPointsTotal,
 
         updatedAt: serverTimestamp()
       });
@@ -365,7 +396,7 @@ export const useReturnTransaction = ({
           }
           : prev
       );
-            setSelectedReturnIds(new Set());
+      setSelectedReturnIds(new Set());
 
       // Re-read the updated order + customer so the WhatsApp bill/credit message use fresh numbers
       const creditUpdated = finalPartyNumber.length >= 3 && shouldAddCredit;
@@ -513,7 +544,7 @@ export const useReturnTransaction = ({
     return 'Credit Due';
   };
 
-    return {
+  return {
     isDrawerOpen, setIsDrawerOpen,
     exchangeBalanceAction, setExchangeBalanceAction,
     returnSuccess, setReturnSuccess,

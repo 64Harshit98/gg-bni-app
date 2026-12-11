@@ -65,7 +65,6 @@ export const ensureCataPermissionsExist = async (companyId: string, role: string
   }
 
   // 2. If it DOES NOT exist, generate defaults
-  console.log(`[System] Initializing default Catalogue permissions for ${role}`);
   const defaultPerms = getDefaultCataPermissions(role);
 
   // 3. Save them to Firestore instantly
@@ -104,7 +103,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         const docRef = doc(db, 'companies', companyId, 'settings', setting.id);
         const docSnap = await getDoc(docRef);
         if (!docSnap.exists()) {
-          console.log(`⚙️ Creating missing default setting: ${setting.id}`);
           await setDoc(docRef, setting.generator(companyId));
         }
       }));

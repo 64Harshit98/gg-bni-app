@@ -27,6 +27,7 @@ import { findBarcodeConflict } from '../lib/barcodeConflicts';
 import { ItemStockLocations } from './ItemStockLocation';
 import SearchableSelect from './SearchableSelect';
 import { UnitConversionModal } from './UnitConversionModal';
+import { formatCompact } from '../lib/formatNumber';
 import { validateUnitConversion, alternateUnitsFor, LOOSE_UNITS, isLooseUnit, roundQty, describeConversion, type UnitConversion } from '../constants/models';
 
 interface ItemEditDrawerProps {
@@ -333,6 +334,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
     const enableQuantitySlabs = !!itemSettings?.enableQuantitySlabs;
     const enableAddOns = !!(itemSettings as any)?.enableAddOns;
     const enableCustomFields = !!(itemSettings as any)?.enableCustomFields;
+    const enableItemPoints = !!(itemSettings as any)?.enableItemPoints;
     const { templates: addOnTemplates, loaded: addOnsLoaded } =
         useAddOnTemplates(enableAddOns ? currentUser?.companyId : undefined);
     const [formData, setFormData] = useState<Partial<Item>>({});
@@ -489,6 +491,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                         packetSize: (liveData as any).packetSize ?? undefined,
                         moq: (liveData as any).moq ?? 1,
                         restockQuantity: (liveData as any).restockQuantity ?? undefined,
+                        salePoints: liveData.salePoints ?? undefined,
                     });
 
                     setSaleDiscMode('percent');
@@ -624,7 +627,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
         const isCheckbox = type === 'checkbox';
         const checked = (e.target as HTMLInputElement).checked;
 
-        const isNumericField = ['stock', 'tax', 'packetSize', 'moq', 'restockQuantity'].includes(name);
+        const isNumericField = ['stock', 'tax', 'packetSize', 'moq', 'restockQuantity', 'salePoints'].includes(name);
 
         setFormData(prev => ({
             ...prev,
@@ -1094,6 +1097,8 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                 } : {}),
                 // Same rule as tiers/slabs: if the feature is off, existing custom fields are not touched
                 ...(enableCustomFields ? { customFields: cleanCustomFields(customFields) } : {}),
+                // Same rule as tiers/slabs: if the feature is off, existing points are not touched
+                ...(enableItemPoints ? { salePoints: Math.max(0, Math.floor(Number(formData.salePoints || 0))) } : {}),
             };
 
             await dbOperations.updateItem(item.id, dataToUpdate);
@@ -1195,6 +1200,11 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
 
     const fmtINR = (n: number) =>
         `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    // Normal amounts stay full (₹4,000.00); only amounts of 1 Cr and above get compacted
+    const fmtINRCompact = (n: number) =>
+        Math.abs(n) >= 1e7 ? `${n < 0 ? '-' : ''}₹${formatCompact(Math.abs(n))}` : fmtINR(n);
+    // Quantities compact from 1 Lakh
+    const fmtQty = (n: number) => formatCompact(n, { from: 1e5 });
 
     const uiMrp = Number(formData.mrp || 0);
     const uiSales = Number(formData.salesPrice || 0);
@@ -1329,10 +1339,11 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                             ) : null}
                             {formData.stock !== undefined && formData.stock !== ('' as any) ? (
                                 <span
-                                    className={`inline-flex h-[22px] items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold uppercase ${uiStock < 0 ? 'bg-[#ffeef0] text-[#d5000c]' : 'bg-(--dr-sunken) text-[#45556c] border border-(--dr-line)'}`}
+                                    title={`${uiStock.toLocaleString('en-IN')} ${stockUnit} in stock`}
+                                    className={`inline-flex h-[22px] max-w-full items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold uppercase ${uiStock < 0 ? 'bg-[#ffeef0] text-[#d5000c]' : 'bg-(--dr-sunken) text-[#45556c] border border-(--dr-line)'}`}
                                 >
-                                    <span className={`h-1.5 w-1.5 rounded-full ${uiStock < 0 ? 'bg-[#d5000c]' : 'bg-[#5b6b86]'}`} />
-                                    {uiStock} {stockUnit} in stock
+                                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${uiStock < 0 ? 'bg-[#d5000c]' : 'bg-[#5b6b86]'}`} />
+                                    <span className="truncate">{fmtQty(uiStock)} {stockUnit} in stock</span>
                                 </span>
                             ) : null}
                         </div>
@@ -1365,7 +1376,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
 
                             <div className={`grid gap-4 items-start ${isPanel ? '' : 'md:grid-cols-[240px_minmax(0,1fr)]'}`}>
                                 {/* ===== LEFT COLUMN: photo + summary ===== */}
-                                <div className="grid gap-3 content-start">
+                                <div className="grid grid-cols-[minmax(0,1fr)] gap-3 content-start min-w-0">
                                     <div className="rounded-sm border border-(--dr-line) bg-white shadow-[0_1px_2px_rgba(21,48,140,0.05),0_2px_6px_rgba(21,48,140,0.06)] overflow-hidden">
                                         <div className="grid grid-cols-[110px_minmax(0,1fr)] items-center md:block">
                                             <ImagePreview imageUrl={imagePreview} alt={formData.name || "Item Preview"} />
@@ -1532,23 +1543,26 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                     </div>
 
                                     {/* AT THE COUNTER summary (display only) */}
-                                    <div className="hidden md:grid rounded-sm border border-(--dr-line) bg-white p-3.5 gap-2 shadow-[0_1px_2px_rgba(21,48,140,0.05),0_2px_6px_rgba(21,48,140,0.06)]">
+                                    <div className="hidden md:grid grid-cols-[minmax(0,1fr)] min-w-0 rounded-sm border border-(--dr-line) bg-white p-3.5 gap-2 shadow-[0_1px_2px_rgba(21,48,140,0.05),0_2px_6px_rgba(21,48,140,0.06)]">
                                         <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#5b6b86]">At the counter</div>
-                                        <div>
-                                            <span className="text-2xl font-semibold tabular-nums text-[#0f172b]">{fmtINR(uiBase)}</span>{' '}
+                                        <div className="min-w-0">
+                                            <span className="block truncate text-2xl font-semibold tabular-nums text-[#0f172b]" title={fmtINR(uiBase)}>{fmtINRCompact(uiBase)}</span>
                                             <span className="text-xs text-[#5b6b86]">per {getUnitLabel()}</span>
                                         </div>
-                                        <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 text-[13px]">
-                                            <dt className="text-[#45556c]">{uiSales > 0 ? 'Sale price' : 'MRP (no sale price)'}</dt>
-                                            <dd className="m-0 text-right font-semibold tabular-nums">{fmtINR(uiBase)}</dd>
-                                            <dt className="text-[#45556c]">Discount {uiDiscount}%</dt>
-                                            <dd className="m-0 text-right font-semibold tabular-nums">{fmtINR(uiDiscountAmt)}</dd>
+                                        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[13px]">
+                                            <dt className="text-[#45556c] whitespace-nowrap">{uiSales > 0 ? 'Sale price' : 'MRP (no sale price)'}</dt>
+                                            <dd className="m-0 min-w-0 truncate text-right font-semibold tabular-nums" title={fmtINR(uiBase)}>{fmtINRCompact(uiBase)}</dd>
+                                            <dt className="text-[#45556c] whitespace-nowrap">Discount {uiDiscount}%</dt>
+                                            <dd className="m-0 min-w-0 truncate text-right font-semibold tabular-nums" title={fmtINR(uiDiscountAmt)}>{fmtINRCompact(uiDiscountAmt)}</dd>
                                             <dt className="text-[#45556c]">Profit</dt>
-                                            <dd className={`m-0 text-right font-semibold tabular-nums ${uiProfit === null ? 'text-[#5b6b86] font-normal' : uiProfit < 0 ? 'text-[#d5000c]' : 'text-[#008236]'}`}>
-                                                {uiProfit === null ? (uiBase <= 0 ? 'needs price' : 'needs cost') : fmtINR(uiProfit)}
+                                            <dd
+                                                className={`m-0 min-w-0 truncate text-right font-semibold tabular-nums ${uiProfit === null ? 'text-[#5b6b86] font-normal' : uiProfit < 0 ? 'text-[#d5000c]' : 'text-[#008236]'}`}
+                                                title={uiProfit === null ? undefined : fmtINR(uiProfit)}
+                                            >
+                                                {uiProfit === null ? (uiBase <= 0 ? 'needs price' : 'needs cost') : fmtINRCompact(uiProfit)}
                                             </dd>
                                             <dt className="text-[#45556c]">In stock</dt>
-                                            <dd className={`m-0 text-right font-semibold tabular-nums ${uiStock < 0 ? 'text-[#d5000c]' : ''}`}>{uiStock} {stockUnit}</dd>
+                                            <dd className={`m-0 min-w-0 truncate text-right font-semibold tabular-nums ${uiStock < 0 ? 'text-[#d5000c]' : ''}`} title={`${uiStock.toLocaleString('en-IN')} ${stockUnit}`}>{fmtQty(uiStock)} {stockUnit}</dd>
                                         </dl>
                                     </div>
 
@@ -1793,7 +1807,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                 hint={saleDiscMode === 'amount' && Number(saleDiscAmt) > 0
                                                     ? (discountToPercent(Number(saleDiscAmt), 'amount', saleDiscBase) === null
                                                         ? 'Amount is more than the price'
-                                                        : `≈ ${Number(formData.discount || 0).toFixed(2)}% of ${fmtINR(saleDiscBase)}`)
+                                                        : `≈ ${Number(formData.discount || 0).toFixed(2)}% of ${fmtINRCompact(saleDiscBase)}`)
                                                     : undefined}
                                             >
                                                 <div className="relative">
@@ -1827,7 +1841,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                 label="Sale price"
                                                 htmlFor="edit-salesPrice"
                                                 hint={uiSales === 0 && uiMrp > 0
-                                                    ? `Sale price blank — MRP ${fmtINR(uiMrp)} will be used`
+                                                    ? `Sale price blank — MRP ${fmtINRCompact(uiMrp)} will be used`
                                                     : uiDiscount > 0
                                                         ? `${uiDiscount}% discount is applied separately at billing`
                                                         : undefined}
@@ -1867,7 +1881,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                 hint={purDiscMode === 'amount' && Number(purDiscAmt) > 0
                                                     ? (discountToPercent(Number(purDiscAmt), 'amount', purDiscBase) === null
                                                         ? 'Amount is more than the price'
-                                                        : `≈ ${Number(formData.purchasediscount || 0).toFixed(2)}% of ${fmtINR(purDiscBase)}`)
+                                                        : `≈ ${Number(formData.purchasediscount || 0).toFixed(2)}% of ${fmtINRCompact(purDiscBase)}`)
                                                     : undefined}
                                             >
                                                 <div className="relative">
@@ -1898,12 +1912,17 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                             </FieldWrap>
 
                                             <FieldWrap label="Your profit">
-                                                <div className="flex h-10 items-center rounded-sm bg-(--dr-sunken) px-3 text-sm tabular-nums text-[#5b6b86]">
-                                                    {uiProfit === null
-                                                        ? (uiBase <= 0 && uiPurchase <= 0 ? 'Add both prices'
-                                                            : uiBase <= 0 ? 'Add sales price or MRP'
-                                                                : 'Add purchase price')
-                                                        : fmtINR(uiProfit)}
+                                                <div
+                                                    className="flex h-10 items-center rounded-sm bg-(--dr-sunken) px-3 text-sm tabular-nums text-[#5b6b86]"
+                                                    title={uiProfit === null ? undefined : fmtINR(uiProfit)}
+                                                >
+                                                    <span className="truncate">
+                                                        {uiProfit === null
+                                                            ? (uiBase <= 0 && uiPurchase <= 0 ? 'Add both prices'
+                                                                : uiBase <= 0 ? 'Add sales price or MRP'
+                                                                    : 'Add purchase price')
+                                                            : fmtINRCompact(uiProfit)}
+                                                    </span>
                                                 </div>
                                             </FieldWrap>
 
@@ -1932,13 +1951,30 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                     placeholder="e.g. 123456"
                                                 />
                                             </FieldWrap>
+
+                                            {enableItemPoints && (
+                                                <FieldWrap label="Points on sale" htmlFor="edit-salePoints" hint="Customer earns this per unit sold">
+                                                    <div className="relative">
+                                                        <input
+                                                            type="number" id="edit-salePoints" name="salePoints" min="0" step="1"
+                                                            value={formData.salePoints ?? ''}
+                                                            onChange={handleChange}
+                                                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                            className={`${INPUT_CLS} pr-10`}
+                                                            disabled={isSaving}
+                                                            placeholder="0"
+                                                        />
+                                                        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">pts</span>
+                                                    </div>
+                                                </FieldWrap>
+                                            )}
                                         </div>
                                     </SectionCard>
 
                                     {/* ---------- STOCK ---------- */}
                                     <SectionCard
                                         icon={<FiBox size={16} />} tone="amber" title="Stock"
-                                        hint={`${uiStock} ${stockUnit}`}
+                                        hint={`${fmtQty(uiStock)} ${stockUnit}`}
                                         badge={stockWarn
                                             ? '1 to check'
                                             : (itemSettings as any)?.requireRestockQuantity && String(formData.restockQuantity ?? '').trim() === ''
@@ -2509,9 +2545,9 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
 
                 {/* ---------- STICKY FOOTER ---------- */}
                 <div className="flex items-center gap-2.5 px-3 md:px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] bg-white border-t border-(--dr-line) shadow-[0_-6px_16px_rgba(21,48,140,0.06)]">
-                    <div className="md:hidden mr-auto grid">
+                    <div className="md:hidden mr-auto grid min-w-0">
                         <span className="text-xs text-[#45556c]">Sale price</span>
-                        <b className="text-xl leading-6 font-semibold tabular-nums text-[#0f172b]">{fmtINR(uiBase)}</b>
+                        <b className="truncate text-xl leading-6 font-semibold tabular-nums text-[#0f172b]" title={fmtINR(uiBase)}>{fmtINRCompact(uiBase)}</b>
                     </div>
                     <span className="hidden md:block mr-auto" />
                     <button

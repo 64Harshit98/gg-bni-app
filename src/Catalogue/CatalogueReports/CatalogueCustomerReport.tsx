@@ -60,7 +60,7 @@ import DetailPanel, {
 } from '../../Pages/Reports/SalesReportComponents/DetailPanel';
 
 type RowFilter = 'all' | 'dues' | 'noname';
-type SortKey = 'name' | 'bills' | 'sales' | 'lastVisit' | 'due' | 'creditNote' | 'loyalty';
+type SortKey = 'name' | 'bills' | 'sales' | 'lastVisit' | 'due' | 'creditNote' | 'loyalty' | 'itemPoints';
 type LoyaltyInfo = { balance: number; earned: number; redeemed: number };
 
 interface BillLine {
@@ -90,6 +90,8 @@ interface CustomerRow {
   sales: number;
   due: number;
   creditNote: number;
+  /** Item-specific points earned on this period's orders (net of returns). */
+  itemPoints: number;
   lastVisit: number;
   dueEntries: DueEntry[];
   recentBills: BillLine[];
@@ -398,6 +400,7 @@ const CatalogueCustomerReport: React.FC = () => {
       sales: 0,
       due: 0,
       creditNote: 0,
+      itemPoints: 0,
       lastVisit: 0,
       dueEntries: [],
       recentBills: [],
@@ -439,6 +442,7 @@ const CatalogueCustomerReport: React.FC = () => {
       if (!isOpening) {
         row.bills += 1;
         row.sales += sale.totalAmount;
+        row.itemPoints += Number(sale.itemPointsTotal) || 0;
         row.lastVisit = Math.max(row.lastVisit, t);
         row.recentBills.push({
           id: String((sale as any).id ?? `${key}-${t}`),
@@ -535,9 +539,13 @@ const CatalogueCustomerReport: React.FC = () => {
       due: listRows.reduce((s, r) => s + r.due, 0),
       credit: listRows.reduce((s, r) => s + r.creditNote, 0),
       loyalty: listRows.reduce((s, r) => s + loyaltyOf(r).balance, 0),
+      itemPoints: listRows.reduce((s, r) => s + r.itemPoints, 0),
     }),
     [listRows, loyaltyOf],
   );
+
+  // Item pts column only when someone earned points in this period
+  const showItemPts = rows.some((r) => r.itemPoints > 0);
 
   // Shape the export code below uses.
   const customerRows = listRows.map((r) => ({
@@ -550,6 +558,7 @@ const CatalogueCustomerReport: React.FC = () => {
     totalDue: r.due,
     creditNote: r.creditNote,
     loyaltyPoints: loyaltyOf(r).balance,
+    itemPoints: r.itemPoints,
   }));
   const exportSummary = {
     totalCustomers: listRows.length,
@@ -597,6 +606,7 @@ const CatalogueCustomerReport: React.FC = () => {
         { header: 'Due (₹)', width: 26 },
         { header: 'Credit Note (₹)', width: 26 },
         ...(showLoyalty ? [{ header: 'Loyalty Pts', width: 14 }] : []),
+        ...(showItemPts ? [{ header: 'Item Pts', width: 14 }] : []),
       ];
       const colCount = COLS.length;
 
@@ -624,6 +634,7 @@ const CatalogueCustomerReport: React.FC = () => {
         aoa[r][5] = Math.round(Math.max(0, row.totalDue));
         aoa[r][6] = Math.round(row.creditNote || 0);
         if (showLoyalty) aoa[r][7] = row.loyaltyPoints;
+        if (showItemPts) aoa[r][showLoyalty ? 8 : 7] = row.itemPoints;
       });
 
       const footerRow = dataStartRow + customerRows.length;
@@ -634,6 +645,7 @@ const CatalogueCustomerReport: React.FC = () => {
       aoa[footerRow][5] = Math.round(exportSummary.totalDue);
       aoa[footerRow][6] = Math.round(customerRows.reduce((sum, c) => sum + (c.creditNote || 0), 0));
       if (showLoyalty) aoa[footerRow][7] = listTotals.loyalty;
+      if (showItemPts) aoa[footerRow][showLoyalty ? 8 : 7] = listTotals.itemPoints;
 
       const worksheet = XLSX.utils.aoa_to_sheet(aoa);
       worksheet['!cols'] = COLS.map((c) => ({ wch: c.width }));
@@ -680,7 +692,7 @@ const CatalogueCustomerReport: React.FC = () => {
         for (let ci = 0; ci < colCount; ci++) {
           const addr = XLSX.utils.encode_cell({ r, c: ci });
           const isCurrency = currencyCols.has(ci);
-          const isNumeric = ci === 3 || isCurrency || (showLoyalty && ci === 7); style(addr, s({ sz: 9, color: { rgb: '1E293B' } }, rowBg, { horizontal: isNumeric ? 'center' : 'left', vertical: 'center', ...(ci === 2 ? { wrapText: true } : {}) }, bblr));
+          const isNumeric = ci === 3 || isCurrency || ci >= 7; style(addr, s({ sz: 9, color: { rgb: '1E293B' } }, rowBg, { horizontal: isNumeric ? 'center' : 'left', vertical: 'center', ...(ci === 2 ? { wrapText: true } : {}) }, bblr));
           if (worksheet[addr] && isCurrency) {
             worksheet[addr].t = 'n';
             worksheet[addr].z = '₹#,##0.00';
@@ -1016,14 +1028,18 @@ const CatalogueCustomerReport: React.FC = () => {
       pdf.setTextColor(107, 114, 128);
       pdf.text(`${customerRows.length} ${customerWord(customerRows.length)}`, brandRight, tableTitleY, { align: 'right' });
 
-      // Customer | Phone | Bills | Sales | Due | Credit [| Loyalty]  (total = contentW = 182mm)
-      const COLW = showLoyalty ? [36, 30, 15, 29, 26, 24, 22] : [42, 32, 20, 32, 28, 28];
+      const extraCols = (showLoyalty ? 1 : 0) + (showItemPts ? 1 : 0);
+      const COLW = extraCols === 2
+        ? [32, 28, 14, 27, 24, 22, 18, 17]
+        : extraCols === 1
+          ? [36, 30, 15, 29, 26, 24, 22]
+          : [42, 32, 20, 32, 28, 28];
       const numStart = 2;
 
       autoTable(pdf, {
         startY: tableTitleY + 4,
         margin: { top: 26, bottom: 22, left: M, right: M },
-        head: [['Customer', 'Phone', 'Bills', 'Sales (Rs.)', 'Due (Rs.)', 'Credit (Rs.)', ...(showLoyalty ? ['Loyalty'] : [])]],
+        head: [['Customer', 'Phone', 'Bills', 'Sales (Rs.)', 'Due (Rs.)', 'Credit (Rs.)', ...(showLoyalty ? ['Loyalty'] : []), ...(showItemPts ? ['Item pts'] : [])]],
         body: customerRows.map((c) => [
           { content: c.customerName, styles: { fontStyle: 'bold' } },
           c.customerNumber || 'N/A',
@@ -1035,6 +1051,7 @@ const CatalogueCustomerReport: React.FC = () => {
           },
           fmt2(c.creditNote || 0),
           ...(showLoyalty ? [String(c.loyaltyPoints)] : []),
+          ...(showItemPts ? [String(c.itemPoints)] : []),
         ]),
         foot: [[
           'Total',
@@ -1044,8 +1061,8 @@ const CatalogueCustomerReport: React.FC = () => {
           fmt2(exportSummary.totalDue),
           fmt2(totalCredit),
           ...(showLoyalty ? [String(listTotals.loyalty)] : []),
-        ]],
-        showFoot: 'lastPage',
+          ...(showItemPts ? [String(listTotals.itemPoints)] : []),
+        ]], showFoot: 'lastPage',
         theme: 'plain',
         styles: {
           font: 'helvetica',
@@ -1254,8 +1271,8 @@ const CatalogueCustomerReport: React.FC = () => {
               <button
                 onClick={() =>
                   navigate(`${ROUTES.CHOME}/${ROUTES.CATALOGUE_PARTY_LEDGER}`, {
-  state: { openParty: phone, range: { start: labelStartMs, end: labelEndMs } },
-})
+                    state: { openParty: phone, range: { start: labelStartMs, end: labelEndMs } },
+                  })
                 }
                 className="ml-auto inline-flex items-center gap-1.5 rounded-sm bg-orange-700 px-4 py-1.5 text-sm font-semibold text-white hover:bg-orange-800"
               >
@@ -1301,6 +1318,7 @@ const CatalogueCustomerReport: React.FC = () => {
                 tone: row.due > 0 ? 'text-yellow-700' : 'text-green-700',
               },
               ...(row.creditNote > 0 ? [{ label: 'Credit note', value: formatCurrency(row.creditNote) }] : []),
+              ...(row.itemPoints > 0 ? [{ label: 'Item points earned', value: `${row.itemPoints} pts` }] : []),
             ]}
           />
         </DetailSection>
@@ -1792,6 +1810,7 @@ const CatalogueCustomerReport: React.FC = () => {
               <option value="lastVisit">Recent visit</option>
               <option value="bills">Most bills</option>
               {showLoyalty && <option value="loyalty">Most points</option>}
+              {showItemPts && <option value="itemPoints">Most item pts</option>}
               <option value="name">Name A–Z</option>
             </select>
             <ChevronDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
@@ -1812,13 +1831,14 @@ const CatalogueCustomerReport: React.FC = () => {
                   {renderSortHeader('Total due', 'due', 'right')}
                   {renderSortHeader('Credit note', 'creditNote', 'right')}
                   {showLoyalty && renderSortHeader('Loyalty pts', 'loyalty', 'right')}
+                  {showItemPts && renderSortHeader('Item pts', 'itemPoints', 'right')}
                   <th className="w-10" />
                 </tr>
               </thead>
               <tbody>
                 {listRows.length === 0 && (
                   <tr>
-                    <td colSpan={showLoyalty ? 9 : 8} className="px-4 py-10 text-center text-sm text-slate-500">
+                    <td colSpan={8 + (showLoyalty ? 1 : 0) + (showItemPts ? 1 : 0)} className="px-4 py-10 text-center text-sm text-slate-500">
                       No customers in this period. They appear here once an order has their name or phone.
                     </td>
                   </tr>
@@ -1879,6 +1899,11 @@ const CatalogueCustomerReport: React.FC = () => {
                           )}
                         </td>
                       )}
+                      {showItemPts && (
+                        <td className="whitespace-nowrap px-4 py-3 text-right font-semibold text-slate-900 tabular-nums">
+                          {row.itemPoints > 0 ? row.itemPoints : <span className="font-normal text-slate-400">—</span>}
+                        </td>
+                      )}
                       <td className="px-3 py-3 text-right">
                         <ChevronRight size={16} className="inline text-slate-400" />
                       </td>
@@ -1899,6 +1924,7 @@ const CatalogueCustomerReport: React.FC = () => {
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right">{formatCurrency(listTotals.credit)}</td>
                     {showLoyalty && <td className="whitespace-nowrap px-4 py-3 text-right">{listTotals.loyalty}</td>}
+                    {showItemPts && <td className="whitespace-nowrap px-4 py-3 text-right">{listTotals.itemPoints}</td>}
                     <td />
                   </tr>
                 </tfoot>
@@ -1941,6 +1967,9 @@ const CatalogueCustomerReport: React.FC = () => {
                   <p className={`text-xs ${row.due > 0 ? 'font-medium text-yellow-700' : 'text-slate-500'}`}>
                     {row.due > 0 ? `Due ${formatCurrency(row.due)}` : 'No due'}
                   </p>
+                  {row.itemPoints > 0 && (
+                    <p className="mt-0.5 text-xs text-slate-500 tabular-nums">{row.itemPoints} item pts</p>
+                  )}
                   {showLoyalty && loyaltyOf(row).found && (
                     <p className="mt-0.5 inline-flex items-center gap-1 text-xs text-slate-500">
                       <Star size={10} className="text-orange-600" />

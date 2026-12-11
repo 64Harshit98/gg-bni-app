@@ -68,15 +68,20 @@ export const ScaledPaper: React.FC<{ width: number; children: React.ReactNode }>
         ro.observe(w);
         if (innerRef.current) ro.observe(innerRef.current);
         return () => ro.disconnect();
-    }, [width]);
+    }, [width, children]);
     return (
         <div
             ref={wrapRef}
-            className="border border-indigo-100 overflow-hidden bg-white shadow-lg rounded-sm"
+            className="overflow-hidden"
             style={{ height: h * scale }}
         >
-            <div ref={innerRef} style={{ width, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
-                {children}
+            <div
+                className="mx-auto bg-white border border-indigo-100 shadow-lg rounded-sm overflow-hidden"
+                style={{ width: width * scale, height: h * scale }}
+            >
+                <div ref={innerRef} style={{ width, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
+                    {children}
+                </div>
             </div>
         </div>
     );
@@ -84,7 +89,8 @@ export const ScaledPaper: React.FC<{ width: number; children: React.ReactNode }>
 
 // ───── Bill paper (same layouts as the real printed bills) ─────
 const PAPER = 'relative bg-white text-black font-[Arial,Helvetica,sans-serif] text-[11px] leading-[1.35] p-3.5 overflow-hidden [&_table]:w-full [&_table]:border-collapse';
-const WM = 'absolute inset-0 grid place-items-center text-[100px] font-bold text-black/[0.06] -rotate-[40deg] pointer-events-none';
+const WM = 'absolute inset-0 z-0 grid place-items-center text-[100px] font-bold text-black/[0.06] -rotate-[40deg] pointer-events-none select-none';
+const WM_THERMAL = 'absolute inset-x-0 top-[22%] z-0 grid place-items-center text-[34px] font-bold text-black/[0.08] -rotate-[40deg] pointer-events-none select-none';
 const GRID_C = 'border border-black px-1 py-1.5 text-center';
 const GRID_L = 'border border-black px-1 py-1.5 text-left';
 const GRID_R = 'border border-black px-1 py-1.5 text-right';
@@ -114,6 +120,20 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
             <div>Scan to Pay</div>
         </div>
     ) : null;
+    // Thermal: real PDF jaisa size (58mm → 28mm, 80mm → 32mm) @ 96dpi
+    const thermalQr = upi ? (
+    <div className="relative z-10 flex flex-col items-center my-1.5 text-[9px] font-bold">
+        <div className="bg-white p-1">
+            <QRCodeSVG
+                value={buildUpiUrl(upi, name, SAMPLE_TOTAL)}
+                size={f === 'THERMAL80' ? 121 : 106}
+                bgColor="#ffffff"
+                fgColor="#000000"
+            />
+        </div>
+        <div className="mt-1">Scan to Pay Rs. {money(SAMPLE_TOTAL)}</div>
+    </div>
+) : null;
     const logo = business.companyLogo ? (
         <img className="max-w-[100px] max-h-[60px] object-contain ml-auto block" src={business.companyLogo} alt="" />
     ) : null;
@@ -125,6 +145,7 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
     if (f === 'THERMAL58' || f === 'THERMAL80') {
         return (
             <div className={`${PAPER} !p-2`} style={{ width: PAPER_W[f] }}>
+                {showWatermark && <div className={WM_THERMAL}>SELLAR.IN</div>}
                 <div className="text-center font-bold text-[15px]">{name}</div>
                 {business.address && <div className="text-center">{business.address}</div>}
                 {phone && <div className="text-center">Ph: {phone}</div>}
@@ -158,6 +179,7 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
                 <hr className={TH_HR} />
                 <div className="text-right font-bold">Total : {money(SAMPLE_TOTAL)}</div>
                 <hr className={TH_HR} />
+                {thermalQr}
                 {terms && <div className="whitespace-pre-line">{terms}</div>}
                 <div className="text-center font-bold mt-1.5">THANK YOU Visit Again</div>
                 <div className="text-center">Powered by SELLAR.IN</div>

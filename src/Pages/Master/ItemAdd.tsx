@@ -507,6 +507,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
   // Add-ons show in both POS and Catalogue when enabled in Item settings
   const addOnsActive = !!(itemSettings as any)?.enableAddOns;
   const enableCustomFields = !!(itemSettings as any)?.enableCustomFields;
+  const enableItemPoints = !!(itemSettings as any)?.enableItemPoints;
   const { templates: addOnTemplates, loaded: addOnsLoaded } =
     useAddOnTemplates(addOnsActive ? currentUser?.companyId : undefined);
   // Needed to resolve a Location column value (e.g. "Warehouse A") to a godown id during bulk import.
@@ -521,6 +522,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
   const [purchaseDiscountMode, setPurchaseDiscountMode] = useState<DiscountMode>('percent');
   const [itemTax, setItemTax] = useState<string>('');
   const [itemAmount, setItemAmount] = useState<string>('');
+  const [itemPoints, setItemPoints] = useState<string>('');
   const [restockQuantity, setRestockQuantity] = useState<string>('');
   const [itemDescription, setItemDescription] = useState<string>('');
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
@@ -887,6 +889,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     if (!keep) { setItemDiscountMode('percent'); setPurchaseDiscountMode('percent'); }
     if (!keep) setItemTax('');
     setItemAmount('');
+    setItemPoints('');
     setRestockQuantity('');
     setItemDescription('');
     setHsnCode('');
@@ -1126,7 +1129,14 @@ const ItemAdd: React.FC<ItemAddProps> = ({
   const removeQuantitySlab = (id: string) => {
     setQuantitySlabs(prev => prev.filter(s => s.id !== id));
   };
-
+  // A pricing option the user added but never filled in at all
+  const isTierEmpty = (t: PriceTierForm) =>
+    !String(t.label ?? '').trim() &&
+    !String(t.quantity ?? '').trim() &&
+    !String(t.mrp ?? '').trim() &&
+    !String(t.salesPrice ?? '').trim() &&
+    !String(t.purchasePrice ?? '').trim() &&
+    !String(t.barcode ?? '').trim();
   const handleAddItem = async () => {
     if (!dbOperations || !currentUser || !itemSettings) {
       setModal({ message: 'App not ready.', type: State.ERROR }); return;
@@ -1155,7 +1165,10 @@ const ItemAdd: React.FC<ItemAddProps> = ({
       setModal({ message: 'Please enter either MRP or Sales Price.', type: State.ERROR }); return;
     }
     // Only validate/save tiers when the feature is enabled in settings
-    const activeTiers = itemSettings.enablePriceTiers ? priceTiers.map(fromPriceTierForm) : [];
+    // Completely empty options are ignored; half-filled ones are still validated below
+    const activeTiers = itemSettings.enablePriceTiers
+      ? priceTiers.filter(t => !isTierEmpty(t)).map(fromPriceTierForm)
+      : [];
 
     // Validate price tiers
     for (const tier of activeTiers) {
@@ -1218,6 +1231,12 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     }
     if (mrpValue > 0 && saleValue > 0 && saleValue > mrpValue) {
       setModal({ message: 'Sales Price cannot be greater than MRP', type: State.ERROR }); return;
+    }
+
+    const pointsValue = enableItemPoints ? Math.floor(parseFloat(itemPoints) || 0) : 0;
+    if (pointsValue < 0) {
+      openCard('pricing');
+      setModal({ message: 'Points on sale cannot be negative.', type: State.ERROR }); return;
     }
 
     if (itemSettings.requireImage && !imageFile && !imageUrl.trim()) {
@@ -1384,6 +1403,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
         barcode: finalBarcode,
         restockQuantity: parseQty(restockQuantity, itemUnit),
         moq: parseQty(moq, itemUnit) || 1,
+        salePoints: pointsValue,
         unit: itemUnit.trim(),
         unitMultiplier: currentMultiplier,
         packetSize: itemUnit === 'pkt' ? parseInt(packetSize, 10) : null,
@@ -2647,6 +2667,12 @@ const ItemAdd: React.FC<ItemAddProps> = ({
                       )}
                     </div>,
                     { div: true, hint: 'Sales price − purchase price' })}
+                  {enableItemPoints && fl('Points on sale',
+                    <div className="ai-field">
+                      <input type="number" min="0" step="1" value={itemPoints} onWheel={(e) => (e.target as HTMLInputElement).blur()} onChange={(e) => setItemPoints(e.target.value)} placeholder="0" />
+                      <i>pts</i>
+                    </div>,
+                    { hint: 'Customer earns this many points per unit sold' })}
                 </div>
               )}
             </div>
@@ -2792,12 +2818,16 @@ const ItemAdd: React.FC<ItemAddProps> = ({
                         <span className="rounded-full bg-[#e6eeff] px-2 text-[11px] font-semibold leading-5 text-[#155dfc]">{addOnGroupIds.length} selected</span>
                       )}
                     </b>
-                    <small className="block text-[11px] leading-4 text-[#5b6b86]">Pick groups created in Item groups, then choose which options this item shows</small>
+                    <small className="block text-[11px] leading-4 text-[#5b6b86]">
+                      <span className="sm:hidden">Choose add-on groups for this item</span>
+                      <span className="hidden sm:inline">Pick groups created in Item groups, then choose which options this item shows</span>
+                    </small>
                   </div>
                 </button>
                 <button type="button" onClick={() => navigate(routes.itemGroup)}
-                  className={`shrink-0 text-xs font-semibold hover:underline ${activeTheme.text}`}>
-                  Manage add-ons
+                  className={`shrink-0 text-[11px] sm:text-xs font-semibold hover:underline ${activeTheme.text}`}>
+                  Manage
+                  <span className="hidden sm:inline"> add-ons</span>
                 </button>
                 <button type="button" className="ai-iconbtn ai-chev" aria-expanded={openCards.addons}
                   aria-label={`${openCards.addons ? 'Collapse' : 'Expand'} Add-ons`} onClick={() => toggleCard('addons')}>

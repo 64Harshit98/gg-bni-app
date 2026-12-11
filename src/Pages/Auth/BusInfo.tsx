@@ -473,7 +473,7 @@ const BusinessInfoPage: React.FC = () => {
   };
 
   return (
-    <AuthLayout panelLabel="Bill preview" panel={<BillPanel {...billPreview} />} headerAside={<SupportLink />}>
+    <AuthLayout panelLabel="Bill preview" panel={<BillPanel {...billPreview} />} headerAside={<SupportLink context="setting up my shop details" />}>
       <form onSubmit={handleFinishSetup} noValidate className="mx-auto w-full max-w-[680px]">
         <AuthCard
           split

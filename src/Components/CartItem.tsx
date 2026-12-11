@@ -1,4 +1,6 @@
 import { FiEdit, FiTrash2 } from 'react-icons/fi';
+import BarcodeScanner from '../UseComponents/BarcodeScanner';
+import { IconScanCircle } from '../constants/Icons';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import type { Item } from '../constants/models';
 import { isLooseUnit, roundQty, qtyAltOf } from '../constants/models';
@@ -60,7 +62,7 @@ interface GenericCartListProps<T extends CartItem> {
   onPricePressEnd?: () => void;
   onPriceClick?: () => void;
   /** Quick-added (NEW) lines: edit name / MRP / GST / extra price inline. */
-  onNewItemFieldChange?: (id: string, field: 'name' | 'mrp' | 'tax' | 'extraPrice', value: string) => void;
+  onNewItemFieldChange?: (id: string, field: 'name' | 'mrp' | 'tax' | 'extraPrice' | 'barcode', value: string) => void;
   /** The second price shown on NEW lines: purchase price (Sales) or sale price (Purchase). */
   newItemExtraPrice?: { key: string; label: string };
   /** Focus this line's Net Price box once (set right after a quick-add). */
@@ -306,7 +308,7 @@ const NewItemStrip = ({
 }: {
   item: CartItem;
   extraPrice?: { key: string; label: string };
-  onChange: (field: 'name' | 'mrp' | 'tax' | 'extraPrice', value: string) => void;
+  onChange: (field: 'name' | 'mrp' | 'tax' | 'extraPrice' | 'barcode', value: string) => void;
   matcher?: ItemMatcher;
   suggestion?: Item;
   onAttach?: (picked: Item) => void;
@@ -318,6 +320,7 @@ const NewItemStrip = ({
   const canSearch = !!matcher && !!onAttach;
   // MRP / GST / extra price are optional, so they stay folded until asked for (phone + desktop)
   const [showMore, setShowMore] = useState(false);
+  const [isScanOpen, setIsScanOpen] = useState(false);
   const query = (item.name || '').trim();
   // Same name as an existing item: saving would be refused, so offer the link right away
   const exact = canSearch && query ? matcher!.exact(query) : undefined;
@@ -335,9 +338,9 @@ const NewItemStrip = ({
           aria-expanded={showMore}
           className="self-start px-0.5 text-xs font-semibold text-blue-600"
         >
-          {showMore ? '− Hide details' : `+ MRP, GST, ${extraPrice?.label ?? 'price'}`}
+          {showMore ? '− Hide details' : `+ MRP, GST, ${extraPrice?.label ?? 'price'}, Barcode`}
         </button>
-        <div className={`${showMore ? 'flex' : 'hidden'} items-center gap-2 flex-nowrap overflow-x-auto pt-1.5`}>
+        <div className={`${showMore ? 'flex' : 'hidden'} items-center gap-x-2 gap-y-3 flex-wrap pt-2 pb-1 px-0.5`}>
           <div className="relative w-[78px] flex-shrink-0">
             <label className={label}>MRP</label>
             <FloatingInput
@@ -373,6 +376,30 @@ const NewItemStrip = ({
               />
             </div>
           )}
+          <div className="flex items-center gap-1.5 flex-1 min-w-[170px]">
+            <div className="relative flex-1 min-w-0">
+              <label className={label}>Barcode</label>
+              {/* plain input: FloatingInput sirf decimal allow karta hai */}
+              <input
+                type="text"
+                value={item.barcode || ''}
+                onChange={(e) => onChange('barcode', e.target.value.replace(/\s/g, ''))}
+                placeholder="Optional"
+                autoComplete="off"
+                aria-label="Barcode"
+                className="w-full h-9 px-1.5 text-sm border border-amber-300 rounded-sm bg-white focus:outline-none focus:border-blue-500"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsScanOpen(true)}
+              aria-label="Scan barcode"
+              title="Scan barcode"
+              className="inline-flex items-center justify-center w-9 h-9 flex-shrink-0 rounded-sm border border-amber-300 bg-white text-gray-700 hover:bg-amber-100 transition-colors"
+            >
+              <IconScanCircle width={18} height={18} />
+            </button>
+          </div>
           <span className="hidden lg:inline text-[11px] text-amber-700 whitespace-nowrap">Saved to items with this bill</span>
         </div>
       </div>
@@ -403,6 +430,15 @@ const NewItemStrip = ({
           </button>
         </div>
       )}
+
+      <BarcodeScanner
+        isOpen={isScanOpen}
+        onClose={() => setIsScanOpen(false)}
+        onScanSuccess={(code: string) => {
+          onChange('barcode', String(code).trim());
+          setIsScanOpen(false);
+        }}
+      />
     </div>
   );
 };

@@ -65,7 +65,11 @@ const ForgotPasswordPage: React.FC = () => {
   }
 
   return (
-    <AuthLayout panelLabel="Keeping your account safe" panel={<AccountSafePanel />} headerAside={<SupportLink />}>
+    <AuthLayout
+      panelLabel="Keeping your account safe"
+      panel={<AccountSafePanel />}
+      headerAside={<SupportLink context="resetting my password" />}
+    >
       <div className="mx-auto flex w-full max-w-[440px] flex-1 flex-col gap-3 lg:justify-center">
         <Link
           to={ROUTES.LANDING}

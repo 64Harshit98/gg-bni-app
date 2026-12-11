@@ -42,6 +42,7 @@ import CustomRangePanel from '../../Pages/Reports/SalesReportComponents/CustomRa
 import DetailPanel, { DetailItems, DetailRows, DetailSection } from '../../Pages/Reports/SalesReportComponents/DetailPanel';
 import useCataloguePartyLedger, {
     normalizePartyNumber,
+    type BulkImportFailure,
     type BulkOpeningBalanceRow,
     type LedgerTransaction,
     type PartySummary,
@@ -244,6 +245,10 @@ const CataloguePartyLedger: React.FC = () => {
     const bulkFileInputRef = useRef<HTMLInputElement>(null);
     const [isBulkUploading, setIsBulkUploading] = useState(false);
     const [bulkUploadProgress, setBulkUploadProgress] = useState<{ current: number; total: number } | null>(null);
+    const [bulkFailures, setBulkFailures] = useState<BulkImportFailure[]>([]);
+    const [bulkSummary, setBulkSummary] = useState<{ total: number; imported: number } | null>(null);
+    const [bulkHiddenCount, setBulkHiddenCount] = useState(0); // imported but dated outside the selected period
+    const [showBulkFailureDialog, setShowBulkFailureDialog] = useState(false);
 
     // Delete party / delete all
     const [partyToDelete, setPartyToDelete] = useState<PartySummary | null>(null);
@@ -432,26 +437,46 @@ const CataloguePartyLedger: React.FC = () => {
     };
 
     /* ---------- BULK IMPORT ---------- */
-    const parseExcelDate = (val: any): number | undefined => {
-        if (!val) return undefined;
-        if (val instanceof Date) return val.getTime();
+    const BULK_LIMITS = { name: 100, note: 500, address: 300 };
+    const GST_REGEX = /^[0-9]{2}[A-Z0-9]{13}$/;
+
+    // undefined = cell blank, null = filled but not a real date
+    const parseExcelDate = (val: any): number | null | undefined => {
+        if (val === null || val === undefined) return undefined;
+        if (val instanceof Date) return isNaN(val.getTime()) ? null : val.getTime();
         const str = val.toString().trim();
         if (!str) return undefined;
-        const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
-        if (dmy) {
-            const day = parseInt(dmy[1], 10), month = parseInt(dmy[2], 10), year = parseInt(dmy[3], 10);
-            if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-                const d = new Date(year, month - 1, day);
-                if (!isNaN(d.getTime())) return d.getTime();
-            }
-        }
+
+        const dmy = str.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
         const iso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-        if (iso) {
-            const d = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
-            if (!isNaN(d.getTime())) return d.getTime();
+        const parts = dmy ? [+dmy[3], +dmy[2], +dmy[1]] : iso ? [+iso[1], +iso[2], +iso[3]] : null;
+        if (parts) {
+            const [y, m, d] = parts;
+            const dt = new Date(y, m - 1, d);
+            // JS rolls 31/02 over to March — reject those instead
+            return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d ? dt.getTime() : null;
         }
-        const parsed = new Date(str);
-        return isNaN(parsed.getTime()) ? undefined : parsed.getTime();
+        if (/^\d{5}$/.test(str)) return Math.round((Number(str) - 25569) * 86400000); // Excel serial number
+        return null;
+    };
+
+    // undefined = blank, null = not a valid positive amount. Accepts 5000, 5,00,000, ₹5,000, Rs. 1250.50, 5000/-
+    const parseAmount = (raw: string): number | null | undefined => {
+        const s = raw.trim();
+        if (!s) return undefined;
+        const m = s.match(/^(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d+)?|\.\d+)\s*(?:\/-)?$/i);
+        if (!m) return null;
+        const n = Number(m[1].replace(/,/g, ''));
+        return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+    };
+
+    // Returns a clean 10-digit number, or null. Strips +91 / leading 0.
+    const cleanPhone = (raw: string): string | null => {
+        let d = raw.trim().replace(/\.0+$/, '').replace(/\D/g, '');
+        if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+        else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+        if (d.length !== 10 || /^(\d)\1{9}$/.test(d)) return null;
+        return d;
     };
 
     const handleBulkFileSelected = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -464,6 +489,10 @@ const CataloguePartyLedger: React.FC = () => {
         if (!companyId) return;
         setIsBulkUploading(true);
         setBulkUploadProgress(null);
+        setBulkFailures([]);
+        setBulkSummary(null);
+        setBulkHiddenCount(0);
+        setShowBulkFailureDialog(false);
         try {
             const workbook = new ExcelJS.Workbook();
             await workbook.xlsx.load(await file.arrayBuffer());
@@ -487,54 +516,111 @@ const CataloguePartyLedger: React.FC = () => {
             const dataStartRow = headerRowNum + 2;
 
             const rowsToImport: BulkOpeningBalanceRow[] = [];
-            let skippedCount = 0;
+            const parseFailures: BulkImportFailure[] = [];
+            const todayEnd = new Date().setHours(23, 59, 59, 999);
+
             for (let r = dataStartRow; r <= worksheet.rowCount; r++) {
                 const row = worksheet.getRow(r);
-                const partyName = (safeGetVal(row, 3) as string).trim();
-                if (!partyName) continue;
-
+                const txt = (c: number) => {
+                    const v = safeGetVal(row, c);
+                    return v instanceof Date ? '' : String(v).trim();
+                };
                 const dateVal = safeGetVal(row, 1);
-                const typeVal = (safeGetVal(row, 2) as string).toLowerCase();
-                const partyNumber = (safeGetVal(row, 4) as string).trim();
-                const dueVal = parseFloat(safeGetVal(row, 5) as string) || 0;
-                const advanceVal = parseFloat(safeGetVal(row, 6) as string) || 0;
-                const narration = (safeGetVal(row, 7) as string).trim();
-                const address = (safeGetVal(row, 8) as string).trim();
-                const gstNumber = (safeGetVal(row, 9) as string).trim().toUpperCase();
+                const typeRaw = txt(2), partyName = txt(3), numberRaw = txt(4);
+                const dueRaw = txt(5), advRaw = txt(6), narration = txt(7);
+                const address = txt(8);
+                let gstRaw = txt(9);
 
-                // Type must be explicitly Customer/Supplier; number must be a valid 10-digit phone.
-                if (!typeVal || !(typeVal.startsWith('c') || typeVal.startsWith('s'))) { skippedCount++; continue; }
-                if (partyNumber.replace(/\D/g, '').length !== 10) { skippedCount++; continue; }
-                // Both filled is ambiguous; neither filled just adds the party.
-                if (dueVal > 0 && advanceVal > 0) { skippedCount++; continue; }
+                // completely empty row — ignore quietly
+                if (!dateVal && ![typeRaw, partyName, numberRaw, dueRaw, advRaw, narration, address, gstRaw].some(Boolean)) continue;
 
+                const problems: { kind: string; reason: string }[] = [];
+                const add = (kind: string, reason: string) => problems.push({ kind, reason });
+
+                if (!partyName) add('Name missing', 'Party Name is missing.');
+                else if (partyName.length > BULK_LIMITS.name) add('Name too long', `Party Name is too long (${partyName.length} chars, max ${BULK_LIMITS.name}).`);
+
+                const typeLower = typeRaw.toLowerCase();
+                const partyType: 'Customer' | 'Supplier' | null = typeLower === 'customer' ? 'Customer' : typeLower === 'supplier' ? 'Supplier' : null;
+                if (!partyType) add('Invalid type', typeRaw ? `Type "${typeRaw}" is not valid. Use exactly Customer or Supplier.` : 'Type is missing (Customer or Supplier).');
+
+                const phone = cleanPhone(numberRaw);
+                if (!phone) add('Invalid phone', numberRaw ? `Phone "${numberRaw}" is not a valid 10-digit number.` : 'Party Number is missing.');
+
+                const due = parseAmount(dueRaw);
+                const adv = parseAmount(advRaw);
+                if (due === null) add('Invalid amount', `Due Amount "${dueRaw}" is not a valid positive number.`);
+                if (adv === null) add('Invalid amount', `Advance Amount "${advRaw}" is not a valid positive number.`);
+                if ((due ?? 0) > 0 && (adv ?? 0) > 0) add('Both amounts filled', 'Both Due and Advance are filled. Fill only one.');
+                if ((due ?? 0) > 1e9 || (adv ?? 0) > 1e9) add('Invalid amount', 'Amount is too large.');
+
+                const ts = parseExcelDate(dateVal);
+                if (ts === null) add('Invalid date', `Date "${dateVal instanceof Date ? 'invalid' : dateVal}" is not a real date. Use DD/MM/YYYY.`);
+                else if (ts !== undefined && ts > todayEnd) add('Invalid date', 'Date is in the future.');
+                else if (ts !== undefined && new Date(ts).getFullYear() < 2000) add('Invalid date', 'Date is before the year 2000.');
+
+                if (/^(na|n\/a|-)$/i.test(gstRaw)) gstRaw = '';
+                const gst = gstRaw.toUpperCase();
+                if (gst && !GST_REGEX.test(gst)) add('Invalid GSTIN', `GSTIN "${gstRaw}" should be 15 characters, e.g. 09ABCDE1234F1Z5.`);
+                if (narration.length > BULK_LIMITS.note) add('Text too long', `Narration is too long (max ${BULK_LIMITS.note} chars).`);
+                if (address.length > BULK_LIMITS.address) add('Text too long', `Address is too long (max ${BULK_LIMITS.address} chars).`);
+
+                if (problems.length > 0) {
+                    parseFailures.push({
+                        row: r, name: partyName, number: numberRaw,
+                        kind: problems[0].kind,
+                        reason: problems.map(p => p.reason).join(' '),
+                    });
+                    continue;
+                }
+
+                const amount = (due ?? 0) > 0 ? due! : (adv ?? 0) > 0 ? adv! : 0;
                 rowsToImport.push({
+                    rowNumber: r,
                     partyName,
-                    partyNumber,
-                    partyType: typeVal.startsWith('s') ? 'Supplier' : 'Customer',
-                    amount: dueVal > 0 ? dueVal : advanceVal > 0 ? advanceVal : 0,
-                    balanceType: dueVal > 0 ? 'due' : advanceVal > 0 ? 'advance' : 'due',
+                    partyNumber: phone!,
+                    partyType: partyType!,
+                    amount,
+                    balanceType: (adv ?? 0) > 0 ? 'advance' : 'due',
                     note: narration,
                     address: address || undefined,
-                    gstNumber: gstNumber || undefined,
-                    date: parseExcelDate(dateVal),
+                    gstNumber: gst || undefined,
+                    date: ts ?? undefined,
                 });
             }
-            if (rowsToImport.length === 0) {
-                throw new Error('No valid rows found. Check Party Name and Credit/Debit Balance columns.');
+
+            if (rowsToImport.length === 0 && parseFailures.length === 0) {
+                throw new Error('No rows found. Fill your data below the notes row of the template and try again.');
             }
 
-            setBulkUploadProgress({ current: 0, total: rowsToImport.length });
-            const result = await addBulkOpeningBalances(rowsToImport, (current, total) => setBulkUploadProgress({ current, total }));
+            let result: Awaited<ReturnType<typeof addBulkOpeningBalances>> = { success: 0, failed: 0, duplicates: 0, failures: [] };
+            if (rowsToImport.length > 0) {
+                setBulkUploadProgress({ current: 0, total: rowsToImport.length });
+                result = await addBulkOpeningBalances(rowsToImport, (current, total) => setBulkUploadProgress({ current, total }));
+            }
 
-            const noteParts = [
-                skippedCount ? `${skippedCount} skipped (missing type/number, or both balances filled)` : '',
-                result.duplicates ? `${result.duplicates} skipped as duplicate number` : '',
-            ].filter(Boolean).join(', ');
-            if (result.failed > 0 || result.duplicates > 0) {
-                showToast(`Imported ${result.success}, ${result.failed} failed${noteParts ? `, ${noteParts}` : ''}.`, 'error');
+            const allFailures = [...parseFailures, ...result.failures].sort((a, b) => a.row - b.row);
+            const failedRows = new Set(allFailures.map(f => f.row));
+            // imported OK, but dated outside the selected period → not visible in the list right now
+            const hidden = appliedFilters
+                ? rowsToImport.filter(x => {
+                    if (failedRows.has(x.rowNumber!)) return false;
+                    const t = x.date ?? Date.now();
+                    return t < appliedFilters.start || t > appliedFilters.end;
+                }).length
+                : 0;
+
+            setBulkHiddenCount(hidden);
+            setBulkSummary({ total: rowsToImport.length + parseFailures.length, imported: result.success });
+
+            if (allFailures.length > 0) {
+                setBulkFailures(allFailures);
+                setShowBulkFailureDialog(true);
             } else {
-                showToast(`Imported ${result.success} opening balances successfully!${noteParts ? ` (${noteParts})` : ''}`, 'success');
+                showToast(
+                    `Imported ${result.success} parties successfully!${hidden ? ` ${hidden} dated outside the selected period — change the period to see them.` : ''}`,
+                    'success',
+                );
             }
         } catch (err: any) {
             showToast(err.message || 'Failed to import file.', 'error');
@@ -544,7 +630,18 @@ const CataloguePartyLedger: React.FC = () => {
             if (bulkFileInputRef.current) bulkFileInputRef.current.value = '';
         }
     };
-
+    const handleDownloadBulkFailedRows = () => {
+        if (!bulkFailures.length) return;
+        const aoa = [
+            ['Excel Row', 'Party Name', 'Party Number', 'Problem'],
+            ...bulkFailures.map(f => [f.row, f.name, f.number, f.reason]),
+        ];
+        const ws = XLSX.utils.aoa_to_sheet(aoa);
+        ws['!cols'] = [{ wch: 10 }, { wch: 32 }, { wch: 18 }, { wch: 70 }];
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Failed Rows');
+        XLSX.writeFile(wb, 'Sellar_Party_Import_Failed_Rows.xlsx');
+    };
     const handleDownloadBulkSample = () => {
         const s = (font: any, fill?: any, alignment?: any, border?: any) => ({
             font: { name: 'Arial', ...font },
@@ -1578,7 +1675,60 @@ const CataloguePartyLedger: React.FC = () => {
                     </div>
                 </div>
             )}
+            {showBulkFailureDialog && bulkFailures.length > 0 && (
+                <div className="fixed inset-0 z-[9000] flex items-end justify-center bg-black/40 md:items-center md:px-4" onClick={() => setShowBulkFailureDialog(false)}>
+                    <div onClick={(e) => e.stopPropagation()} className="flex max-h-[90vh] w-full flex-col rounded-t-sm bg-white shadow-float md:max-w-3xl md:rounded-sm">
+                        <div className="flex items-start gap-3 border-b border-orange-100 px-5 py-4">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm bg-red-50 text-red-600"><AlertTriangle size={18} /></span>
+                            <div className="min-w-0 flex-1">
+                                <h2 className="text-base font-semibold text-slate-900">Import finished with errors</h2>
+                                <p className="text-xs text-slate-500">
+                                    {bulkSummary ? `${bulkSummary.imported} of ${bulkSummary.total} rows imported · ` : ''}{bulkFailures.length} not imported. Fix them in your Excel file and upload again.
+                                </p>
+                            </div>
+                            <button onClick={() => setShowBulkFailureDialog(false)} aria-label="Close" className="rounded-sm p-1 text-slate-400 hover:bg-orange-50"><X size={18} /></button>
+                        </div>
 
+                        <div className="space-y-3 overflow-y-auto px-5 py-4">
+                            <div className="flex flex-wrap gap-1.5">
+                                {Object.entries(bulkFailures.reduce<Record<string, number>>((acc, f) => ({ ...acc, [f.kind]: (acc[f.kind] || 0) + 1 }), {})).map(([kind, n]) => (
+                                    <span key={kind} className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-medium text-red-600">{n} {kind}</span>
+                                ))}
+                            </div>
+                            {bulkHiddenCount > 0 && (
+                                <p className="rounded-sm bg-yellow-50 px-3 py-2 text-xs text-yellow-800">
+                                    {bulkHiddenCount} imported parties are dated outside the selected period, so they won't show in this list. Change the period to see them.
+                                </p>
+                            )}
+                            <div className="max-h-[45vh] overflow-auto rounded-sm border border-orange-100">
+                                <table className="w-full text-xs">
+                                    <thead className="sticky top-0 bg-orange-50 text-left text-orange-800">
+                                        <tr><th className="px-3 py-2 font-semibold">Row</th><th className="px-3 py-2 font-semibold">Party</th><th className="px-3 py-2 font-semibold">Number</th><th className="px-3 py-2 font-semibold">Problem</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        {bulkFailures.slice(0, 50).map((f, i) => (
+                                            <tr key={`${f.row}-${i}`} className="border-t border-orange-100 align-top">
+                                                <td className="px-3 py-2 tabular-nums text-slate-500">{f.row}</td>
+                                                <td className="break-words px-3 py-2">{f.name || '-'}</td>
+                                                <td className="px-3 py-2">{f.number || '-'}</td>
+                                                <td className="break-words px-3 py-2 text-red-600">{f.reason}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                            {bulkFailures.length > 50 && <p className="text-xs text-slate-500">Showing first 50 of {bulkFailures.length}. Download the file for the full list.</p>}
+                        </div>
+
+                        <div className="flex justify-end gap-2 border-t border-orange-100 px-5 py-4">
+                            <button onClick={() => setShowBulkFailureDialog(false)} className="rounded-sm px-3.5 py-2 text-sm font-medium text-slate-600 hover:bg-orange-50">Close</button>
+                            <button onClick={handleDownloadBulkFailedRows} className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm ${primaryBtn}`}>
+                                <ArrowDownToLine size={15} /> Download failed rows
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
             {bulkUploadProgress && (
                 <div className="fixed inset-0 z-[9000] flex items-center justify-center bg-black/40">
                     <div className="w-80 rounded-sm bg-white p-8 text-center shadow-float">
@@ -2176,6 +2326,17 @@ const CataloguePartyLedger: React.FC = () => {
                     )}
                 </div>
             </header>
+
+            {bulkFailures.length > 0 && (
+                <div className="mb-4 flex flex-wrap items-center gap-2 rounded-sm bg-red-50 px-4 py-2.5 text-sm font-medium text-red-600">
+                    <span className="flex-1">{bulkFailures.length} rows could not be imported</span>
+                    <button onClick={() => setShowBulkFailureDialog(true)} className="rounded-sm border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-red-50">View details</button>
+                    <button onClick={handleDownloadBulkFailedRows} className="inline-flex items-center gap-1.5 rounded-sm border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-red-50">
+                        <ArrowDownToLine size={13} /> Download failed rows
+                    </button>
+                    <button onClick={() => setBulkFailures([])} aria-label="Dismiss"><X size={15} /></button>
+                </div>
+            )}
 
             <div className={`grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] ${dimClass}`}>
                 <div className="min-w-0 space-y-4">

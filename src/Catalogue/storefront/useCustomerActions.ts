@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { addDoc, collection, doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../../lib/Firebase';
 import type { Item } from '../../constants/models';
 import { ensurePendingApprovalEntry } from '../hooks/ensureApprovalEntry';
@@ -80,7 +80,8 @@ export const useCustomerActions = (companyId: string | null, approvalEnabled: bo
         const number = cleanNumber(lead.number);
         if (!number) { openLead(() => setAskItem(item)); return; }
         try {
-            await setDoc(doc(db, 'companies', companyId, 'PersonalizationRequests', `${number}_${String(item?.id ?? Date.now())}`), {
+            // addDoc = auto-generated unique ID, so every question is always a CREATE
+            await addDoc(collection(db, 'companies', companyId, 'PersonalizationRequests'), {
                 customerName: lead.name || 'Guest User',
                 customerNumber: number,
                 itemId: String(item?.id ?? ''),
@@ -90,7 +91,7 @@ export const useCustomerActions = (companyId: string | null, approvalEnabled: bo
                 status: 'pending',
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
-            }, { merge: true });
+            });
             ensurePendingApprovalEntry(companyId, lead.name || 'Guest User', number);
             setAskItem(undefined);
             setToast("Question sent. The shop will get back to you soon.");

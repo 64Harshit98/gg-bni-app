@@ -2639,8 +2639,9 @@ const PurchasePage: React.FC = () => {
                   onQtyUnitChange={handleQtyUnitChange}
                   onNewItemFieldChange={handleNewItemFieldChangeWithBarcode}
                   newItemExtraPrice={{ key: 'salesPrice', label: 'Sale' }}
-                  focusLineId={focusLineId}
+                                   focusLineId={focusLineId}
                   onAttachNewItem={isTutorialActive ? undefined : handleAttachNewItem}
+                  onOpenLinkModal={isTutorialActive ? undefined : (cartItem) => handleOpenLinkModal(cartItem as PurchaseItem)}
                 />
               </div>
 
@@ -2702,7 +2703,7 @@ const PurchasePage: React.FC = () => {
           </div>
         </div>
       )}
-      {renderCommonOverlays()}
+      {/* {renderCommonOverlays()} */}
     </div>
   );
 };

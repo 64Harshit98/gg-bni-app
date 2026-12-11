@@ -514,10 +514,13 @@ function RequestPage() {
             return all.length ? Math.min(...all) : 0;
         };
 
+        const byNewest = <T extends { createdAt?: any }>(list: T[]) =>
+            [...list].sort((a, b) => secs(b.createdAt) - secs(a.createdAt));
+
         const notifyRows: PreOrderRow[] = notifyRequests.map(r => {
             const phone = digits(r.customerNumber);
-            const bulks = bulkByPhone[phone] || [];
-            const queries = personalizationByPhone[phone] || [];
+            const bulks = byNewest(bulkByPhone[phone] || []);
+            const queries = byNewest(personalizationByPhone[phone] || []);
             return {
                 key: r.id,
                 phone,
@@ -540,8 +543,8 @@ function RequestPage() {
                 createdAt: latest?.createdAt,
                 ts: c.latestAt,
                 firstTs: firstOf([...c.bulks, ...c.queries].map(x => x.createdAt)),
-                bulks: c.bulks,
-                queries: c.queries,
+                bulks: byNewest(c.bulks),
+                queries: byNewest(c.queries),
             };
         });
 

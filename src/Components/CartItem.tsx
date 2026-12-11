@@ -376,25 +376,28 @@ const NewItemStrip = ({
               />
             </div>
           )}
-          <div className="relative flex-1 min-w-[140px]">
-            <label className={label}>Barcode</label>
-            {/* plain input: FloatingInput sirf decimal allow karta hai */}
-            <input
-              type="text"
-              value={item.barcode || ''}
-              onChange={(e) => onChange('barcode', e.target.value.replace(/\s/g, ''))}
-              placeholder="Optional"
-              autoComplete="off"
-              aria-label="Barcode"
-              className="w-full h-9 pl-1.5 pr-10 text-sm border border-amber-300 rounded-sm bg-white focus:outline-none focus:border-blue-500"
-            />
+          <div className="flex items-center gap-1.5 flex-1 min-w-[170px]">
+            <div className="relative flex-1 min-w-0">
+              <label className={label}>Barcode</label>
+              {/* plain input: FloatingInput sirf decimal allow karta hai */}
+              <input
+                type="text"
+                value={item.barcode || ''}
+                onChange={(e) => onChange('barcode', e.target.value.replace(/\s/g, ''))}
+                placeholder="Optional"
+                autoComplete="off"
+                aria-label="Barcode"
+                className="w-full h-9 px-1.5 text-sm border border-amber-300 rounded-sm bg-white focus:outline-none focus:border-blue-500"
+              />
+            </div>
             <button
               type="button"
               onClick={() => setIsScanOpen(true)}
               aria-label="Scan barcode"
-              className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-8 h-8 rounded-sm bg-blue-600 text-white hover:bg-blue-700"
+              title="Scan barcode"
+              className="inline-flex items-center justify-center w-9 h-9 flex-shrink-0 rounded-sm border border-amber-300 bg-white text-gray-700 hover:bg-amber-100 transition-colors"
             >
-              <IconScanCircle width={16} height={16} />
+              <IconScanCircle width={18} height={18} />
             </button>
           </div>
           <span className="hidden lg:inline text-[11px] text-amber-700 whitespace-nowrap">Saved to items with this bill</span>

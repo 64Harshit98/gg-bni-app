@@ -184,7 +184,7 @@ export const QuickItemSheet = ({
 
             <div>
               <label className={LABEL}>Barcode (optional)</label>
-              <div className="relative">
+              <div className="flex items-center gap-2">
                 <input
                   data-step
                   value={barcode}
@@ -193,15 +193,16 @@ export const QuickItemSheet = ({
                   enterKeyHint="done"
                   autoComplete="off"
                   placeholder="Scan or type barcode"
-                  className={`${FIELD} pr-12`}
+                  className={`${FIELD} flex-1 min-w-0`}
                 />
                 <button
                   type="button"
                   onClick={() => setIsScanOpen(true)}
                   aria-label="Scan barcode"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-9 h-9 rounded-sm bg-[#155dfc] text-white hover:bg-[#1447e6] transition-colors"
+                  title="Scan barcode"
+                  className="inline-flex items-center justify-center w-11 h-11 flex-shrink-0 rounded-sm border border-[#7a8aa3] bg-white text-[#0f172b] hover:bg-[#f5f7ff] transition-colors"
                 >
-                  <IconScanCircle width={18} height={18} />
+                  <IconScanCircle width={20} height={20} />
                 </button>
               </div>
             </div>

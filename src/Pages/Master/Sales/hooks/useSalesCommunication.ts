@@ -14,6 +14,7 @@ import type { SalesItem } from '../sales.types';
 import { useOptionalLoyaltySettings } from '../../../../context/SettingsContext';
 import { loyaltyForPrint } from '../../../../lib/loyalty';
 import { fetchPosPreviousBalance } from '../../../../lib/partyBalance';
+import { creditNoteUsedOf, creditNoteIssuedOf } from '../../../../lib/creditNote';
 
 interface UseSalesCommunicationParams {
     currentUser: any;
@@ -200,6 +201,15 @@ export const useSalesCommunication = ({
                 return total > 0 ? total : 0;
             })(),
             due: invoice.dueAmount || 0,
+                        creditNoteUsed: creditNoteUsedOf(invoice.paymentMethods),
+            creditNoteIssued: creditNoteIssuedOf(invoice),
+            // Credit note ki apni row hai, isliye yahan sirf baaki methods
+            paymentBreakdown: Object.entries(invoice.paymentMethods || {})
+                .filter(([key, val]) => key !== 'due' && !/credit/i.test(key) && Number(val) > 0)
+                .map(([key, val]) => ({
+                    label: key.toLowerCase() === 'upi' ? 'UPI' : key.charAt(0).toUpperCase() + key.slice(1),
+                    amount: Number(val),
+                })),
             // Same figure the Party Ledger shows (net of purchase dues, merged numbers)
             previousBalance: await fetchPosPreviousBalance(currentUser?.companyId, invoice.partyNumber, { id: invoice.id, kind: 'sale' }),
             // Credit note balance (informational row on A4 bill)

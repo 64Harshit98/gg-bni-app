@@ -1650,8 +1650,8 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
 
     // --- EXTRAS (each opens a pop-up) ---
     const showPartyExtras = enableCustomerDetails && !isCalculator;
-    const showNoteExtra = showPartyExtras && isSale && enableNarration;
-    const showExpenseExtra = showPartyExtras && isSale && enableExtraExpense;
+   const showNoteExtra = showPartyExtras && enableNarration;
+const showExpenseExtra = showPartyExtras && enableExtraExpense;
     const showTransportExtra = showPartyExtras && enableTransportDetails;
 
     const curGST = addressType === 'billing' ? partyGST : shippingGST;

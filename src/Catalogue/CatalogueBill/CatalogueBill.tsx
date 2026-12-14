@@ -86,7 +86,11 @@ export interface CatalogueInvoiceData {
   advancePaid?: number;
   previousBalance?: number;
   creditNoteBalance?: number;
-  /** Loyalty points line for the bill (null = don't print). Filled by prepareCatalogueBillData. */
+  creditNoteUsed?: number;
+  creditNoteIssued?: number;
+  /** Other payment methods used on this order (Cash, Card, UPI...), without credit note and due. */
+  paymentBreakdown?: { label: string; amount: number }[];
+  /** Loyalty points line for the bill  (null = don't print). Filled by prepareCatalogueBillData. */
   printLoyalty?: BillLoyalty | null;
   billDiscount?: number;
   transportDetails?: {
@@ -463,7 +467,7 @@ export const CatalogueBill = async (
         : `${disc1Amt.toFixed(2)} + ${disc2Amt.toFixed(2)}`)
       : (data.discountDisplayMode === 'percentage'
         ? `${disc1Pct.toFixed(2)}%`
-        : `${disc1Amt.toFixed(2)}`);
+        : `${itemDisc.toFixed(2)}`);
 
     if (!showTaxColumns) {
       return [
@@ -511,8 +515,11 @@ export const CatalogueBill = async (
   const hasCreditNote = creditNoteBal > 0;
   const totalDue = prevBal + currentDue;
   const hasPrevOrDue = prevBal > 0 || currentDue > 0;
-  const wordsH = hasPrevOrDue ? (hasCreditNote ? 18 : 12) : 8;
-  const leftColW = contentWidth - (hasPrevOrDue ? 70 : 0);
+  const showBalanceBox = hasPrevOrDue || hasCreditNote;
+  const creditNoteUsed = Number(data.creditNoteUsed) || 0;
+  const creditNoteIssued = Number(data.creditNoteIssued) || 0;
+  const wordsH = showBalanceBox ? (hasCreditNote ? 18 : 12) : 8;
+  const leftColW = contentWidth - (showBalanceBox ? 70 : 0);
 
   // Emoji / non-Latin special instruction -> pre-rendered once as an image
   const noteImg = data.specialInstruction && needsImageText(data.specialInstruction)
@@ -816,6 +823,11 @@ export const CatalogueBill = async (
     // Shown on estimates too: currentDue below subtracts the advance, so hiding it
     // would make Total Balance Due not add up on the printed estimate.
     if (advance > 0) {
+      const paidBlockTop = finalY;
+      const methods = (data.paymentBreakdown || []).filter(m => Number(m.amount) > 0);
+      // Advance Paid + (Credit Note) + Balance Due
+      const rowsInBlock = 2 + (creditNoteUsed > 0 ? 1 : 0);
+
       // Advance Paid row — no bottom border (so it joins visually with Balance Due below)
       doc.line(startX, finalY, startX, finalY + 6);       // left
       doc.line(endX, finalY, endX, finalY + 6);           // right
@@ -825,6 +837,25 @@ export const CatalogueBill = async (
       doc.text('Advance Paid (-)', vBoxX - 2, finalY + 4, { align: 'right' });
       doc.text(advance.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 4, { align: 'right' });
       finalY += 6;
+
+      if (creditNoteUsed > 0) {
+        doc.line(startX, finalY, startX, finalY + 6);
+        doc.line(endX, finalY, endX, finalY + 6);
+        doc.line(vBoxX, finalY, vBoxX, finalY + 6);
+        doc.setFontSize(9); doc.setFont('helvetica', 'normal');
+        doc.text('Paid via Credit Note', vBoxX - 2, finalY + 4, { align: 'right' });
+        doc.text(Math.min(creditNoteUsed, advance).toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 4, { align: 'right' });
+        finalY += 6;
+      }
+
+      // More methods than rows: add empty rows (only side borders) so every method gets its own line
+      const extraRows = Math.max(0, methods.length - rowsInBlock);
+      for (let i = 0; i < extraRows; i++) {
+        doc.line(startX, finalY, startX, finalY + 6);
+        doc.line(endX, finalY, endX, finalY + 6);
+        doc.line(vBoxX, finalY, vBoxX, finalY + 6);
+        finalY += 6;
+      }
 
       // Balance Due row — no top border (removes the line between the two rows)
       doc.setFontSize(9); doc.setFont('helvetica', 'bold');
@@ -836,6 +867,27 @@ export const CatalogueBill = async (
       doc.line(vBoxX, finalY + 8, endX, finalY + 8);         // amount box bottom
       doc.text(settledAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 5.5, { align: 'right' });
       finalY += 8;
+
+      // Left blank area: one line per payment method
+      doc.setFontSize(8); doc.setFont('helvetica', 'normal');
+      methods.forEach((m, i) => {
+        doc.text(
+          `Paid via ${m.label} : ${Number(m.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+          startX + 2,
+          paidBlockTop + i * 6 + 4
+        );
+      });
+
+      if (creditNoteIssued > 0) {
+        doc.line(startX, finalY, startX, finalY + 6);
+        doc.line(endX, finalY, endX, finalY + 6);
+        doc.line(vBoxX, finalY, vBoxX, finalY + 6);
+        doc.line(startX, finalY + 6, endX, finalY + 6);
+        doc.setFontSize(9); doc.setFont('helvetica', 'normal');
+        doc.text('Credit Note Issued (Return)', vBoxX - 2, finalY + 4, { align: 'right' });
+        doc.text(creditNoteIssued.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 4, { align: 'right' });
+        finalY += 6;
+      }
     }
 
     // TAX BREAKDOWN TABLE - Hidden if composition or exempt
@@ -888,8 +940,8 @@ export const CatalogueBill = async (
 
     doc.rect(startX, finalY, contentWidth, wordsH);
     doc.setFontSize(8); doc.setFont('helvetica', 'bold');
-    doc.text(`Rs. ${convertNumberToWords(invoiceTotal)}`, startX + 2, finalY + (hasPrevOrDue ? 7 : 5.5));
-    if (hasPrevOrDue) {
+    doc.text(`Rs. ${convertNumberToWords(invoiceTotal)}`, startX + 2, finalY + (showBalanceBox ? 7 : 5.5));
+    if (showBalanceBox) {
       const divX = startX + leftColW;
       const totalRowY = hasCreditNote ? 16.5 : 10;
       doc.line(divX, finalY, divX, finalY + wordsH); doc.line(divX, finalY + 6, endX, finalY + 6);
@@ -897,7 +949,7 @@ export const CatalogueBill = async (
       doc.setFont('helvetica', 'normal'); doc.text('Previous Balance :', divX + 2, finalY + 4.5);
       doc.text(prevBal.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 4.5, { align: 'right' });
       if (hasCreditNote) {
-        doc.text('Credit Note :', divX + 2, finalY + 10.5);
+        doc.text('Credit Note Bal. :', divX + 2, finalY + 10.5);
         doc.text(creditNoteBal.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 10.5, { align: 'right' });
       }
       doc.setFont('helvetica', 'bold'); doc.text('Total Balance Due :', divX + 2, finalY + totalRowY);

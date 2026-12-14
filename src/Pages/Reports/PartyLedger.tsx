@@ -35,7 +35,7 @@ import {
     parseInputDate,
 } from './SalesReportComponents/salesReport.utils';
 import CustomRangePanel from './SalesReportComponents/CustomRangePanel';
-import DetailPanel, { DetailItems, DetailRows, DetailSection } from './SalesReportComponents/DetailPanel';
+import DetailPanel, { DetailItems, DetailSection } from './SalesReportComponents/DetailPanel';
 import usePartyLedger, { type LedgerTransaction, type PartySummary, type PaymentRecord, normalizePartyNumber } from './PartyLedger/usePartyLedger';
 import XLSX from 'xlsx-js-style';
 import ExcelJS from 'exceljs';
@@ -913,6 +913,11 @@ const PartyLedger: React.FC = () => {
                         }
 
                         setAvailableCredit(prev => Math.max(0, prev - amount));
+                        if (invoice.type === 'purchase' && isDebitNote) {
+                            setPartyDebit((prev) => (prev === null ? prev : Math.max(0, prev - amount)));
+                        } else {
+                            setPartyCredit((prev) => (prev === null ? prev : Math.max(0, prev - amount)));
+                        }
                     }
                 }
 
@@ -1157,6 +1162,8 @@ const PartyLedger: React.FC = () => {
         /** Return / exchange / credit note issued against a sale bill. Info only: effect is 0. */
         isReturn?: boolean;
         amount?: number;
+        /** Exchange only: the new items the customer took, e.g. "Rice × 2". */
+        exchangedText?: string;
         txn: LedgerTxn;
     }
 
@@ -1182,8 +1189,9 @@ const PartyLedger: React.FC = () => {
             });
             if (!t.isOpeningBalance && !purchase) {
                 (t.returnHistory || []).forEach((r, i) => {
-                    const isExchange = r.modeOfReturn.trim().toLowerCase() === 'exchange';
+                    const isExchange = r.modeOfReturn.trim().toLowerCase().startsWith('exchange');
                     const itemsText = r.items.map((it) => `${it.name} × ${it.quantity}`).join(', ');
+                    const exchangedText = (r.exchangedItems || []).map((it) => `${it.name} × ${it.quantity}`).join(', ');
                     entries.push({
                         key: `r-${t.id}-${i}`,
                         date: r.returnedAt || t.createdAt,
@@ -1194,6 +1202,7 @@ const PartyLedger: React.FC = () => {
                         isPayment: false,
                         isReturn: true,
                         amount: r.amount,
+                        exchangedText: exchangedText || undefined,
                         txn: t,
                     });
                 });
@@ -1248,6 +1257,98 @@ const PartyLedger: React.FC = () => {
             ...bal,
         };
     }, [selectedPartyLedger]);
+
+    // One card per bill: the bill + its payments + its returns together,
+    // so nothing shows up as a separate "action" row.
+    const billGroups = useMemo(() => {
+        if (!statement) return [];
+        const map = new Map<string, {
+            key: string; txn: LedgerTxn; date: number; title: string; sub: string;
+            effect: number; paid: number; returned: number;
+            lines: (typeof statement.rows)[number][];
+        }>();
+        statement.rows.forEach((r) => {
+            let g = map.get(r.txn.id);
+            if (!g) {
+                g = { key: r.txn.id, txn: r.txn, date: r.txn.createdAt, title: '', sub: '', effect: 0, paid: 0, returned: 0, lines: [] };
+                map.set(r.txn.id, g);
+            }
+            if (r.isPayment || r.isReturn) {
+                g.lines.push(r);
+                if (r.isPayment) g.paid += Math.abs(r.effect);
+                else g.returned += r.amount || 0;
+            } else {
+                g.title = r.title;
+                g.sub = r.sub;
+                g.effect = r.effect;
+            }
+        });
+        let running = 0;
+        return [...map.values()]
+            .sort((a, b) => a.date - b.date)
+            .map((g) => {
+                running += g.effect + g.lines.reduce((s, l) => s + l.effect, 0);
+                return { ...g, balance: running };
+            });
+    }, [statement]);
+
+    // Customer's total credit note balance (sum of merged numbers). null = loading.
+    const [partyCredit, setPartyCredit] = useState<number | null>(null);
+
+    // Supplier ke liye debit note: suppliers/{phone}.debitBalance
+    const [partyDebit, setPartyDebit] = useState<number | null>(null);
+    useEffect(() => {
+        if (!companyId || selectedPartyLedger?.partyType !== 'Supplier') {
+            setPartyDebit(null);
+            return;
+        }
+        const phone = normalizePartyNumber(selectedPartyLedger.partyNumber);
+        if (!phone) { setPartyDebit(null); return; }
+        let cancelled = false;
+        fsGetDoc(fsDocRef(firebaseDb, 'companies', companyId, 'suppliers', phone))
+            .then((snap) => { if (!cancelled) setPartyDebit(Number(snap.data()?.debitBalance) || 0); })
+            .catch(() => { if (!cancelled) setPartyDebit(0); });
+        return () => { cancelled = true; };
+    }, [companyId, selectedPartyLedger?.partyNumber, selectedPartyLedger?.partyType]);
+
+    // Card ke liye: supplier => debit note, baaki => credit note
+    const isSupplierParty = selectedPartyLedger?.partyType === 'Supplier';
+    const noteBalance = isSupplierParty ? partyDebit : partyCredit;
+    const noteLabel = isSupplierParty ? 'Debit note' : 'Credit note';
+    useEffect(() => {
+        if (!selectedPartyLedger || !companyId) { setPartyCredit(null); return; }
+        const phone = normalizePartyNumber(selectedPartyLedger.partyNumber);
+        if (!phone) { setPartyCredit(0); return; }
+        let cancelled = false;
+        setPartyCredit(null);
+        loadGroupCredit(companyId, aliases, phone)
+            .then((v) => { if (!cancelled) setPartyCredit(v); })
+            .catch(() => { if (!cancelled) setPartyCredit(0); });
+        return () => { cancelled = true; };
+    }, [selectedPartyLedger?.partyNumber, companyId, aliases]);
+
+    // Small lines under an order: "PAID ₹650 CASH 04 Dec" / "RETURN ₹250 CREDIT NOTE 04 Dec"
+    const groupLines = (g: (typeof billGroups)[number]) =>
+        g.lines.length > 0 && (
+            <ul className="mt-2 space-y-1 border-l-2 border-slate-200 pl-3">
+                {g.lines.map((l) => (
+                    <li key={l.key} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600">
+                        <span className={`rounded-sm px-1.5 py-0.5 text-[10px] font-semibold uppercase ${l.isReturn ? 'bg-amber-50 text-amber-700' : 'bg-green-50 text-green-700'}`}>
+                            {l.isReturn ? l.title : 'Paid'}
+                        </span>
+                        <span className="font-medium text-slate-800">{inr(l.isReturn ? l.amount || 0 : l.effect)}</span>
+                        {l.mode && <span className="rounded-sm bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">{l.mode}</span>}
+                        <span className="text-slate-400">{formatDayMonth(l.date)}</span>
+                        {l.isReturn && (
+                            <span className="basis-full text-slate-500">
+                                Returned: {l.sub.replace(/^against [^·]*·?\s*/, '')}
+                                {l.exchangedText && <span className="block">Exchanged for: {l.exchangedText}</span>}
+                            </span>
+                        )}
+                    </li>
+                ))}
+            </ul>
+        );
 
     const balanceWords = (net: number) =>
         net > 0 ? { label: 'They owe you', value: inr(net), cls: 'text-green-700' }
@@ -2001,6 +2102,9 @@ const PartyLedger: React.FC = () => {
             const billTotal = originalTotalOf(t);
             const paid = Math.max(billTotal - t.dueAmount, 0);
             const time = new Date(t.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+            // This bill's payments + returns, already in date order (from billGroups)
+            const lines = billGroups.find((g) => g.key === t.id)?.lines || [];
+            const returned = returnedOf(t);
             return (
                 <DetailPanel
                     open
@@ -2031,6 +2135,29 @@ const PartyLedger: React.FC = () => {
                 >
                     {t.note && <p className="rounded-sm bg-sunken px-3 py-2.5 text-sm text-slate-600">Note: {t.note}</p>}
 
+                    {/* Summary first: how much was billed, received and is still pending */}
+                    <div className="grid grid-cols-3 gap-2">
+                        <div className="rounded-sm bg-sunken px-3 py-2.5">
+                            <p className="text-[11px] text-slate-500">{t.isOpeningBalance ? 'Amount' : 'Bill total'}</p>
+                            <p className="text-base font-bold text-slate-900">{inr(billTotal)}</p>
+                        </div>
+                        <div className="rounded-sm bg-green-50 px-3 py-2.5">
+                            <p className="text-[11px] text-green-700">{purchase || advance ? 'Paid' : 'Received'}</p>
+                            <p className="text-base font-bold text-green-700">{inr(paid)}</p>
+                        </div>
+                        <div className={`rounded-sm px-3 py-2.5 ${t.dueAmount > 0 && !advance ? 'bg-amber-50' : 'bg-green-50'}`}>
+                            <p className={`text-[11px] ${t.dueAmount > 0 && !advance ? 'text-amber-700' : 'text-green-700'}`}>Pending</p>
+                            <p className={`text-base font-bold ${t.dueAmount > 0 && !advance ? 'text-amber-700' : 'text-green-700'}`}>
+                                {t.dueAmount > 0 ? inr(t.dueAmount) : 'Settled ✓'}
+                            </p>
+                        </div>
+                    </div>
+                    {returned > 0 && (
+                        <p className="rounded-sm bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                            {inr(returned)} returned against this bill (return / credit note / exchange). See details below.
+                        </p>
+                    )}
+
                     {!t.isOpeningBalance && (
                         <DetailSection title={`Items · ${(t.items || []).length}`}>
                             <DetailItems
@@ -2043,68 +2170,40 @@ const PartyLedger: React.FC = () => {
                         </DetailSection>
                     )}
 
-                    <DetailSection title="Payments">
-                        {(t.paymentHistory || []).length === 0 ? (
-                            <p className="rounded-sm bg-sunken px-3 py-2.5 text-sm text-slate-500">No payments recorded against this yet.</p>
+                    <DetailSection title={`Payments & returns · ${lines.length}`}>
+                        {lines.length === 0 ? (
+                            <p className="rounded-sm bg-sunken px-3 py-2.5 text-sm text-slate-500">No payments or returns recorded against this yet.</p>
                         ) : (
                             <ul className="divide-y divide-line rounded-sm border border-line">
-                                {(t.paymentHistory || []).map((p, i) => {
-                                    const when = p.timestamp || Date.parse(p.date) || t.createdAt;
-                                    return (
-                                        <li key={i} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
-                                            <div>
-                                                <p className="font-medium text-slate-800">{formatFullDate(when)}</p>
-                                                <p className="text-xs text-slate-500">
-                                                    {new Date(when).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}
-                                                    {p.method ? ` · ${modeLabel(p.method)}` : ''}
-                                                </p>
+                                {lines.map((l) => (
+                                    <li key={l.key} className="flex items-start justify-between gap-3 px-3 py-2.5 text-sm">
+                                        <div className="min-w-0">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className={`rounded-sm px-1.5 py-0.5 text-[10px] font-semibold uppercase ${l.isReturn ? 'bg-amber-50 text-amber-700' : 'bg-green-50 text-green-700'}`}>
+                                                    {l.isReturn ? l.title : purchase || advance ? 'Paid' : 'Received'}
+                                                </span>
+                                                {l.mode && <span className="rounded-sm bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">{l.mode}</span>}
                                             </div>
-                                            <span className="font-semibold text-green-700">{inr(p.amount)}</span>
-                                        </li>
-                                    );
-                                })}
+                                            <p className="mt-1 text-xs text-slate-500">
+                                                {formatFullDate(l.date)}
+                                                {!l.isReturn && `, ${new Date(l.date).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}`}
+                                            </p>
+                                            {l.isReturn && l.sub.replace(/^against [^·]*·?\s*/, '') && (
+                                                <p className="text-xs text-slate-500">Returned: {l.sub.replace(/^against [^·]*·?\s*/, '')}</p>
+                                            )}
+                                            {l.exchangedText && (
+                                                <p className="text-xs text-slate-500">Exchanged for: {l.exchangedText}</p>
+                                            )}
+                                        </div>
+                                        <span className={`shrink-0 font-semibold ${l.isReturn ? 'text-amber-700' : 'text-green-700'}`}>
+                                            {inr(l.isReturn ? l.amount || 0 : l.effect)}
+                                        </span>
+                                    </li>
+                                ))}
                             </ul>
                         )}
                     </DetailSection>
 
-                    {!t.isOpeningBalance && !purchase && (t.returnHistory || []).length > 0 && (
-                        <DetailSection title={`Returns · ${(t.returnHistory || []).length}`}>
-                            <ul className="divide-y divide-line rounded-sm border border-line">
-                                {[...(t.returnHistory || [])].sort((a, b) => a.returnedAt - b.returnedAt).map((r, i) => {
-                                    const isExchange = r.modeOfReturn.trim().toLowerCase() === 'exchange';
-                                    return (
-                                        <li key={i} className="flex items-start justify-between gap-3 px-3 py-2.5 text-sm">
-                                            <div className="min-w-0">
-                                                <span className={`rounded-sm px-1.5 py-0.5 text-[10px] font-semibold uppercase ${isExchange ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700'}`}>
-                                                    {r.modeOfReturn}
-                                                </span>
-                                                <span className="ml-1.5 text-xs text-slate-500">
-                                                    {r.returnedAt ? formatFullDate(r.returnedAt) : '—'}
-                                                </span>
-                                                {r.items.length > 0 && (
-                                                    <p className="mt-0.5 truncate text-xs text-slate-500">
-                                                        {r.items.map((it) => `${it.name} × ${it.quantity}`).join(', ')}
-                                                    </p>
-                                                )}
-                                            </div>
-                                            <span className="shrink-0 font-semibold text-slate-800">{inr(r.amount)}</span>
-                                        </li>
-                                    );
-                                })}
-                            </ul>
-                        </DetailSection>
-                    )}
-
-                    <DetailSection title="Total">
-                        <DetailRows
-                            rows={[
-                                { label: t.isOpeningBalance ? 'Amount' : 'Bill total', value: inr(billTotal) },
-                                { label: purchase || advance ? 'Paid' : 'Received', value: inr(paid), tone: 'text-green-700' },
-                                ...(returnedOf(t) > 0 ? [{ label: 'Returned', value: inr(returnedOf(t)), tone: 'text-slate-700' }] : []),
-                                { label: 'Pending', value: t.dueAmount > 0 ? inr(t.dueAmount) : 'Settled ✓', tone: t.dueAmount > 0 ? 'text-amber-700' : 'text-green-700', strong: true },
-                            ]}
-                        />
-                    </DetailSection>
                 </DetailPanel>
             );
         })();
@@ -2113,9 +2212,21 @@ const PartyLedger: React.FC = () => {
             { label: 'Total billed', value: inr(statement.billed), hint: `${party.transactions.length} ${party.transactions.length === 1 ? 'entry' : 'entries'}${party.totalTransactions === 0 ? ' · opening balance' : ''}`, icon: FileText, iconClass: 'bg-blue-50 text-blue-600', valueClass: 'text-slate-900' },
             { label: side === 'receive' ? 'Received' : 'Paid', value: inr(side === 'receive' ? statement.received : statement.paidOut), hint: `${statement.payments.length} ${statement.payments.length === 1 ? 'payment' : 'payments'}${statement.modes.length ? ` · ${statement.modes.join(', ').toLowerCase()}` : ''}`, icon: Wallet, iconClass: 'bg-green-50 text-green-600', valueClass: 'text-slate-900' },
             { label: 'Pending', value: statement.net === 0 ? '₹0' : inr(statement.net), hint: statement.net > 0 ? `they owe you${statement.oldestDue ? ` · ${daysSince(statement.oldestDue)} days` : ''}` : statement.net < 0 ? 'you owe them' : 'settled', icon: Scale, iconClass: statement.net < 0 ? 'bg-red-50 text-red-600' : 'bg-green-50 text-green-600', valueClass: statement.net > 0 ? 'text-green-700' : statement.net < 0 ? 'text-red-600' : 'text-slate-900' },
-            { label: 'Last payment', value: statement.lastPayment ? formatDayMonth(statement.lastPayment.date) : '—', hint: statement.lastPayment ? `${inr(statement.lastPayment.effect)} · ${daysSince(statement.lastPayment.date)} days ago` : 'no payments yet', icon: CalendarDays, iconClass: 'bg-blue-50 text-blue-600', valueClass: 'text-slate-900' },
+            { label: 'Last payment', value: statement.lastPayment ? formatDayMonth(statement.lastPayment.date) : '—', hint: statement.lastPayment ? `${inr(statement.lastPayment.effect)} · ${daysSince(statement.lastPayment.date)} days ago` : 'no payments yet', icon: CalendarDays, iconClass: 'bg-orange-100 text-orange-700', valueClass: 'text-slate-900' },
+            {
+                label: noteLabel,
+                value: noteBalance === null ? '…' : inr(noteBalance),
+                hint: (() => {
+                    const returnedTotal = billGroups.reduce((s, g) => s + g.returned, 0);
+                    if (noteBalance === null) return 'loading';
+                    if (returnedTotal > 0) return `${inr(returnedTotal)} returned · ${noteBalance > 0 ? 'unused credit' : 'all used'}`;
+                    return noteBalance > 0 ? 'unused balance' : `no ${noteLabel.toLowerCase()}`;
+                })(),
+                icon: Undo2,
+                iconClass: 'bg-yellow-50 text-yellow-700',
+                valueClass: noteBalance ? 'text-yellow-700' : 'text-slate-900',
+            },
         ];
-
         return (
             <div className="min-h-screen bg-canvas px-3 pb-28 pt-3 md:px-6 md:pb-8 md:pt-5">
                 {modals}
@@ -2175,6 +2286,14 @@ const PartyLedger: React.FC = () => {
                                     </div>
                                 </>
                             )}
+                            {!!noteBalance && noteBalance > 0 && (
+                                <div className="mt-3 flex items-center justify-between rounded-sm bg-yellow-50 px-3 py-2 text-xs">
+                                    <span className="inline-flex items-center gap-1.5 font-medium text-yellow-800">
+                                        <Undo2 size={13} /> {noteLabel} available
+                                    </span>
+                                    <span className="font-bold text-yellow-700">{inr(noteBalance)}</span>
+                                </div>
+                            )}
                         </div>
                         {(showRemind || hasDue) && (
                             <div className="grid grid-cols-2 gap-2.5 md:hidden">
@@ -2192,7 +2311,7 @@ const PartyLedger: React.FC = () => {
                         )}
 
                         {/* DESKTOP: KPIs + progress */}
-                        <div className="hidden grid-cols-4 gap-4 md:grid">
+                        <div className="hidden grid-cols-2 gap-4 md:grid lg:grid-cols-3 2xl:grid-cols-5">
                             {kpis.map(({ label, value, hint, icon: Icon, iconClass, valueClass }) => (
                                 <div key={label} className="min-w-0 rounded-sm border border-line bg-white p-4 shadow-card">
                                     <div className="flex items-center gap-2">
@@ -2245,13 +2364,12 @@ const PartyLedger: React.FC = () => {
 
                             {/* Desktop table */}
                             {statement.rows.length > 0 && (
-                                <div className="hidden overflow-x-auto md:block">
+                                <div className="hidden max-h-[70vh] overflow-auto md:block">
                                     <table className="w-full text-sm">
-                                        <thead className="bg-sunken text-[11px] uppercase tracking-wide text-blue-700/80">
+                                        <thead className="sticky top-0 z-10 bg-sunken text-[11px] uppercase tracking-wide text-blue-700/80 shadow-[0_1px_0_#dfe6fb]">
                                             <tr>
                                                 <th className="px-4 py-3 text-left font-semibold">Date</th>
                                                 <th className="px-4 py-3 text-left font-semibold">Entry</th>
-                                                <th className="px-4 py-3 text-left font-semibold">Mode</th>
                                                 <th className="px-4 py-3 text-right font-semibold">Billed</th>
                                                 <th className="px-4 py-3 text-right font-semibold">Paid</th>
                                                 <th className="px-4 py-3 text-right font-semibold">Balance</th>
@@ -2259,55 +2377,45 @@ const PartyLedger: React.FC = () => {
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {statement.rows.map((r) => {
-                                                const t = r.txn;
-                                                const canSettle = !r.isPayment && t.dueAmount > 0 && !isAdvance(t);
+                                            {billGroups.map((g) => {
+                                                const t = g.txn;
+                                                const canSettle = t.dueAmount > 0 && !isAdvance(t);
                                                 return (
-                                                    <React.Fragment key={r.key}>
-                                                        <tr onClick={() => setExpandedBillId(t.id)} className={`cursor-pointer border-t border-line ${expandedBillId === t.id ? 'bg-blue-50' : 'hover:bg-sunken'}`}>
-                                                            <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                                                                {formatFullDate(r.date)}
-                                                                {r.isPayment && <span className="block text-xs text-slate-400">{new Date(r.date).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</span>}
-                                                            </td>
-                                                            <td className="px-4 py-3">
-                                                                <span className={`font-medium ${r.isPayment ? 'text-slate-700' : 'text-slate-900'}`}>{r.title}</span>
-                                                                {t.isOpeningBalance && !r.isPayment && (
-                                                                    <span className="ml-2 rounded-sm bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-700">{isAdvance(t) ? 'Advance' : 'Opening'}</span>
-                                                                )}
-                                                                {r.sub && <span className="block text-xs text-slate-500">{r.sub}</span>}
-                                                            </td>
-                                                            <td className="px-4 py-3">
-                                                                {r.mode ? <span className="rounded-sm bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">{r.mode}</span> : <span className="text-slate-400">—</span>}
-                                                            </td>
-                                                            <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700">
-                                                                {r.isPayment || r.isReturn ? <span className="text-slate-400">—</span> : `${r.effect < 0 ? '− ' : ''}${inr(r.effect)}`}
-                                                            </td>
-                                                            <td className={`whitespace-nowrap px-4 py-3 text-right ${r.effect < 0 ? 'text-green-700' : 'text-slate-700'}`}>
-                                                                {r.isPayment
-                                                                    ? `${r.effect < 0 ? '+ ' : '− '}${inr(r.effect)}`
-                                                                    : r.isReturn
-                                                                        ? <span className="text-amber-700">{inr(r.amount || 0)}</span>
-                                                                        : <span className="text-slate-400">—</span>}
-                                                            </td>
-                                                            <td className="whitespace-nowrap px-4 py-3 text-right font-semibold text-slate-900">
-                                                                {inr(r.balance)}
-                                                                {r.balance !== 0 && <span className="block text-[11px] font-normal text-slate-500">{r.balance > 0 ? 'they owe' : 'you owe'}</span>}
-                                                            </td>
-                                                            <td className="px-3 py-3 text-right">
-                                                                {canSettle && (
-                                                                    <button onClick={(e) => { e.stopPropagation(); openSettleForTxn(party, t); }} className="rounded-sm px-2.5 py-1 text-xs font-semibold text-blue-600 hover:bg-blue-50">
-                                                                        Settle
-                                                                    </button>
-                                                                )}
-                                                            </td>
-                                                        </tr>
-                                                    </React.Fragment>
+                                                    <tr key={g.key} onClick={() => setExpandedBillId(t.id)} className={`cursor-pointer border-t border-line align-top ${expandedBillId === t.id ? 'bg-blue-50' : 'hover:bg-sunken'}`}>
+                                                        <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatFullDate(g.date)}</td>
+                                                        <td className="px-4 py-3">
+                                                            <span className="font-medium text-slate-900">{g.title}</span>
+                                                            {t.isOpeningBalance && (
+                                                                <span className="ml-2 rounded-sm bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-700">{isAdvance(t) ? 'Advance' : 'Opening'}</span>
+                                                            )}
+                                                            {g.sub && <span className="block text-xs text-slate-500">{g.sub}</span>}
+                                                            {groupLines(g)}
+                                                        </td>
+                                                        <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700">
+                                                            {g.effect < 0 ? '− ' : ''}{inr(g.effect)}
+                                                            {g.returned > 0 && <span className="block text-[11px] text-amber-700">{inr(g.returned)} returned</span>}
+                                                        </td>
+                                                        <td className="whitespace-nowrap px-4 py-3 text-right">
+                                                            {g.paid > 0 ? <span className="text-green-700">{inr(g.paid)}</span> : <span className="text-slate-400">—</span>}
+                                                        </td>
+                                                        <td className="whitespace-nowrap px-4 py-3 text-right font-semibold text-slate-900">
+                                                            {inr(g.balance)}
+                                                            {g.balance !== 0 && <span className="block text-[11px] font-normal text-slate-500">{g.balance > 0 ? 'they owe' : 'you owe'}</span>}
+                                                        </td>
+                                                        <td className="px-3 py-3 text-right">
+                                                            {canSettle && (
+                                                                <button onClick={(e) => { e.stopPropagation(); openSettleForTxn(party, t); }} className="rounded-sm px-2.5 py-1 text-xs font-semibold text-blue-600 hover:bg-blue-50">
+                                                                    Settle
+                                                                </button>
+                                                            )}
+                                                        </td>
+                                                    </tr>
                                                 );
                                             })}
                                         </tbody>
-                                        <tfoot className="border-t border-line bg-sunken text-sm font-semibold text-slate-900">
+                                        <tfoot className="sticky bottom-0 z-10 bg-sunken text-sm font-semibold text-slate-900 shadow-[0_-1px_0_#dfe6fb]">
                                             <tr>
-                                                <td colSpan={3} className="px-4 py-3">Closing balance · {statement.closing > 0 ? 'they owe you' : statement.closing < 0 ? 'you owe' : 'settled'}</td>
+                                                <td colSpan={2} className="px-4 py-3">Closing balance · {statement.closing > 0 ? 'they owe you' : statement.closing < 0 ? 'you owe' : 'settled'}</td>
                                                 <td className="px-4 py-3 text-right">{inr(statement.receivableBilled)}{statement.payableBilled > 0 && <span className="block text-xs font-normal text-slate-500">− {inr(statement.payableBilled)}</span>}</td>
                                                 <td className="px-4 py-3 text-right">{inr(statement.received)}{statement.paidOut > 0 && <span className="block text-xs font-normal text-slate-500">− {inr(statement.paidOut)}</span>}</td>
                                                 <td className={`px-4 py-3 text-right ${statement.closing > 0 ? 'text-amber-700' : statement.closing === 0 ? 'text-green-700' : ''}`}>{statement.closing === 0 ? 'Settled ✓' : inr(statement.closing)}</td>
@@ -2321,31 +2429,25 @@ const PartyLedger: React.FC = () => {
                             {/* Mobile rows */}
                             {statement.rows.length > 0 && (
                                 <ul className="md:hidden">
-                                    {statement.rows.map((r, idx) => {
-                                        const t = r.txn;
-                                        const canSettle = !r.isPayment && t.dueAmount > 0 && !isAdvance(t);
+                                    {billGroups.map((g, idx) => {
+                                        const t = g.txn;
+                                        const canSettle = t.dueAmount > 0 && !isAdvance(t);
                                         return (
-                                            <li key={r.key} onClick={() => setExpandedBillId(t.id)} className={`flex cursor-pointer items-center gap-3 px-4 py-3 active:bg-sunken ${idx > 0 ? 'border-t border-line' : ''}`}>
-                                                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-sm ${r.isPayment ? 'bg-green-50 text-green-600' : r.isReturn || t.isOpeningBalance ? 'bg-amber-50 text-amber-600' : 'bg-blue-50 text-blue-600'}`}>
-                                                    {r.isPayment ? <Wallet size={16} /> : r.isReturn ? <Undo2 size={16} /> : <FileText size={16} />}
-                                                </span>
-                                                <div className="min-w-0 flex-1">
-                                                    <p className="truncate text-sm font-medium text-slate-900">{r.title}</p>
-                                                    <p className="truncate text-xs text-slate-500">
-                                                        {formatDayMonth(r.date)}{r.isPayment ? ` · ${new Date(r.date).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` : ''}{r.mode ? ` · ${r.mode}` : ''}{!r.isPayment && r.sub ? ` · ${r.sub}` : ''}
-                                                    </p>
-                                                    {canSettle && (
-                                                        <button onClick={(e) => { e.stopPropagation(); openSettleForTxn(party, t); }} className="mt-1 text-xs font-semibold text-blue-600">Settle this</button>
-                                                    )}
+                                            <li key={g.key} onClick={() => setExpandedBillId(t.id)} className={`cursor-pointer px-4 py-3 active:bg-sunken ${idx > 0 ? 'border-t border-line' : ''}`}>
+                                                <div className="flex items-start justify-between gap-3">
+                                                    <div className="min-w-0">
+                                                        <p className="truncate text-sm font-medium text-slate-900">{g.title}</p>
+                                                        <p className="truncate text-xs text-slate-500">{formatDayMonth(g.date)}{g.sub ? ` · ${g.sub}` : ''}</p>
+                                                    </div>
+                                                    <div className="shrink-0 text-right">
+                                                        <p className="text-sm font-semibold text-slate-900">{g.effect < 0 ? '− ' : ''}{inr(g.effect)}</p>
+                                                        <p className="text-[11px] text-slate-500">bal {inr(g.balance)}</p>
+                                                    </div>
                                                 </div>
-                                                <div className="shrink-0 text-right">
-                                                    <p className={`text-sm font-semibold ${r.isReturn ? 'text-amber-700' : r.isPayment && r.effect < 0 ? 'text-green-700' : 'text-slate-900'}`}>
-                                                        {r.isReturn
-                                                            ? inr(r.amount || 0)
-                                                            : r.isPayment ? `${r.effect < 0 ? '+ ' : '− '}${inr(r.effect)}` : `${r.effect < 0 ? '− ' : ''}${inr(r.effect)}`}
-                                                    </p>
-                                                    <p className="text-[11px] text-slate-500">bal {inr(r.balance)}</p>
-                                                </div>
+                                                {groupLines(g)}
+                                                {canSettle && (
+                                                    <button onClick={(e) => { e.stopPropagation(); openSettleForTxn(party, t); }} className="mt-2 text-xs font-semibold text-blue-600">Settle this</button>
+                                                )}
                                             </li>
                                         );
                                     })}

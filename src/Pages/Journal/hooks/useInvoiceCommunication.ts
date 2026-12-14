@@ -14,6 +14,7 @@ import type { Invoice, PdfData } from '../journal.types';
 import { useOptionalLoyaltySettings } from '../../../context/SettingsContext';
 import { loyaltyForPrint } from '../../../lib/loyalty';
 import { fetchPosPreviousBalance } from '../../../lib/partyBalance';
+import { creditNoteUsedOf, creditNoteIssuedOf } from '../../../lib/creditNote';
 
 interface UseInvoiceCommunicationParams {
   currentUser: any;
@@ -271,6 +272,15 @@ export const useInvoiceCommunication = ({
       due: invoice.dueAmount || 0,
       previousBalance,
       creditNoteBalance,
+            creditNoteUsed: isPurchase ? 0 : creditNoteUsedOf(invoice.paymentMethods),
+      // Credit note ki apni row hai, isliye yahan sirf baaki methods
+      paymentBreakdown: Object.entries(invoice.paymentMethods || {})
+        .filter(([key, val]) => key !== 'due' && !/credit/i.test(key) && Number(val) > 0)
+        .map(([key, val]) => ({
+          label: key.toLowerCase() === 'upi' ? 'UPI' : key.charAt(0).toUpperCase() + key.slice(1),
+          amount: Number(val),
+        })),
+      creditNoteIssued: isPurchase ? 0 : creditNoteIssuedOf(invoice),
       // Sales only; purchases never carry loyalty
       loyalty: invoice.type === 'Credit'
         ? await loyaltyForPrint(db, currentUser.companyId, invoice, loyaltySettings)

@@ -141,7 +141,13 @@ export interface PdfData {
   advance?: number;
   due?: number;
   previousBalance?: number;
-  creditNoteBalance?: number;
+   creditNoteBalance?: number;
+    /** Is bill ke payment me credit note se kitna adjust hua */
+  creditNoteUsed?: number;
+  /** Baaki payment methods (Cash, Card, UPI...) jo is bill me use hue, credit note aur due ke bina */
+  paymentBreakdown?: { label: string; amount: number }[];
+  /** Return ke baad is bill par kitna credit note issue hua */
+  creditNoteIssued?: number;
   loyalty?: import('../../UseComponents/loyaltyBillLine').BillLoyalty | null;
   isEstimate?: boolean;
   bankDetails: {

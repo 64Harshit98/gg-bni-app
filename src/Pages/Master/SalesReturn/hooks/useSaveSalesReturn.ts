@@ -338,6 +338,7 @@ export const useSaveSalesReturn = ({
                 returnHistory: arrayUnion(returnHistoryRecord),
                 paymentMethods: updatedPaymentMethods,
                 isReturned: true,
+                ...(shouldAddCredit && refundable > 0 ? { creditNoteAmount: firebaseIncrement(refundable) } : {}),
                 lastUpdated: serverTimestamp()
             };
 

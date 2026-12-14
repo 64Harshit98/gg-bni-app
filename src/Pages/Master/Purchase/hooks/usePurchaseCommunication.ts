@@ -27,7 +27,7 @@ export const usePurchaseCommunication = ({ currentUser, setModal }: Params) => {
     const [printingPdf, setPrintingPdf] = useState(false);
     const [sharingPdf, setSharingPdf] = useState(false);
 
-        const preparePurchasePdfData = async (purchase: any): Promise<PurchasePdfData | null> => {
+    const preparePurchasePdfData = async (purchase: any): Promise<PurchasePdfData | null> => {
         if (!currentUser?.companyId) return null;
         const companyId = currentUser.companyId;
         const dbOps = getFirestoreOperations(companyId);
@@ -67,7 +67,7 @@ export const usePurchaseCommunication = ({ currentUser, setModal }: Params) => {
             .filter(([k]) => k !== 'due')
             .reduce((s, [, v]) => s + n(v), 0);
 
-                return {
+        return {
             documentTitle: purchase.voucherName || 'Purchase Bill',
             printFormat: (billSettings.posPrintFormat || 'A4') as PurchasePdfData['printFormat'],
             taxType: purchase.taxType || 'inclusive',
@@ -90,6 +90,7 @@ export const usePurchaseCommunication = ({ currentUser, setModal }: Params) => {
                 number: purchase.invoiceNumber,
                 date: toDateSafe(purchase.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
             },
+            transportDetails: purchase.transportDetails || undefined,
 
             items,
             totalQuantity: items.reduce((s: number, i: any) => s + i.quantity, 0),
@@ -100,10 +101,12 @@ export const usePurchaseCommunication = ({ currentUser, setModal }: Params) => {
                 gstInputCredit: n(purchase.taxAmount),
                 roundOff: n(purchase.roundingOff),
                 billDiscount: n(purchase.manualDiscount),
+                expenses: (purchase.expenses || []).reduce((s: number, e: any) => s + n(e.amount), 0),
+                narration: purchase.narration || '',
                 total: n(purchase.totalAmount),
                 savings: n(purchase.totalDiscount),  // MRP - cost
             },
-                        finalAmount: n(purchase.totalAmount),
+            finalAmount: n(purchase.totalAmount),
             paid,
             due: n(pm.due),
         };
@@ -114,7 +117,7 @@ export const usePurchaseCommunication = ({ currentUser, setModal }: Params) => {
         try {
             const data = await preparePurchasePdfData(purchase);
             if (!data) throw new Error('Could not prepare PDF data');
-                        await generatePurchasePdf(data, ACTION.PRINT);
+            await generatePurchasePdf(data, ACTION.PRINT);
         } catch (err) {
             console.error('Failed to print purchase PDF:', err);
             setModal({ message: 'Failed to print purchase bill. Please try again.', type: State.ERROR });
@@ -128,7 +131,7 @@ export const usePurchaseCommunication = ({ currentUser, setModal }: Params) => {
         try {
             const data = await preparePurchasePdfData(purchase);
             if (!data) throw new Error('Could not prepare PDF data');
-                        const blob = await generatePurchasePdfBlob(data);
+            const blob = await generatePurchasePdfBlob(data);
             const safeNum = String(purchase.invoiceNumber).replace(/[\/\\?%*:|"<>]/g, '-');
             const file = new File([blob], `${safeNum}.pdf`, { type: 'application/pdf' });
 

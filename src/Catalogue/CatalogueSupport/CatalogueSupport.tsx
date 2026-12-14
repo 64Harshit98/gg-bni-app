@@ -22,6 +22,14 @@ interface FaqEntry {
   answer: React.ReactNode;
 }
 
+// --- WHATSAPP SUPPORT ---
+const WHATSAPP_NUMBER = '919818815838';
+const WHATSAPP_PREFILLED_MESSAGE =
+  'Hello SELLAR Support Team, I need help with my account.';
+const WHATSAPP_URL = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+  WHATSAPP_PREFILLED_MESSAGE
+)}`;
+
 // --- SHARED CLASS STRINGS ---
 const CARD =
   'min-w-0 rounded-sm border border-[#f6e1d0] bg-white shadow-[0_1px_2px_rgba(124,45,18,0.05),0_2px_6px_rgba(124,45,18,0.06)]';
@@ -303,7 +311,9 @@ const CatalogueSupport: React.FC = () => {
                 <span className={`block ${OVERLINE}`}>WhatsApp Support</span>
                 <a
                   className="break-all font-medium text-[#008236] no-underline hover:underline"
-                  href="https://wa.me/919818815838"
+                  href={WHATSAPP_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
                 >
                   +91 9818815838
                 </a>

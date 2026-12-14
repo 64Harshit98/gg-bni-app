@@ -19,11 +19,17 @@ export const mapReturnHistory = (raw: any): ReturnEntry[] =>
       quantity: Number(r?.quantity) || Number(r?.qty) || 0,
       amount: Number(r?.amount) || 0,
     }));
+        const exchangedItems = (h?.exchangeItems || []).map((r: any) => ({
+      name: r?.name || 'Item',
+      quantity: Number(r?.quantity) || Number(r?.qty) || 0,
+      amount: Number(r?.amount) || 0,
+    }));
     return {
       modeOfReturn: h?.modeOfReturn || 'Return',
       returnedAt: toMillis(h?.returnedAt),
       amount: items.reduce((s: number, i: { amount: number }) => s + i.amount, 0),
       items,
+      exchangedItems,
     };
   });
 

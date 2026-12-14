@@ -1605,6 +1605,9 @@ const PurchasePage: React.FC = () => {
         totalTax={taxAmount} // Ensure totalTax is passed
         billTotal={finalAmount}
         initialDiscount={editModeData?.manualDiscount}
+        initialExpenses={editModeData?.expenses}
+        initialNarration={editModeData?.narration}
+        initialTransportDetails={editModeData?.transportDetails}
         onPaymentComplete={handleSavePurchase}
         isPartyNameEditable={!editModeData}
         initialPartyName={editModeData ? editModeData.partyName : supplierName}
@@ -1615,6 +1618,9 @@ const PurchasePage: React.FC = () => {
         initialPaymentMethods={editModeData ? editModeData.paymentMethods : undefined}
         totalQuantity={totalQuantity}
         enableCustomerDetails={true}
+        enableNarration={purchaseSettings?.enableNarration ?? false}
+        enableExtraExpense={purchaseSettings?.enableExtraExpense ?? false}
+        enableTransportDetails={purchaseSettings?.enableTransportDetails ?? false}
         requireCustomerName={purchaseSettings?.requireSupplierName}
         requireCustomerMobile={purchaseSettings?.requireSupplierMobile}
         taxMode={billTaxType}
@@ -2663,7 +2669,7 @@ const PurchasePage: React.FC = () => {
 
       {renderCommonOverlays()}
 
-      {showPrintQrModal && (
+      {/* {showPrintQrModal && (
         <div className={OVERLAY}>
           <div className={DIALOG}>
             <div className="mb-3 w-10 h-10 rounded-sm flex items-center justify-center bg-[#e9faef] text-[#008236]">
@@ -2678,7 +2684,7 @@ const PurchasePage: React.FC = () => {
           </div>
         </div>
       )}
-      {renderCommonOverlays()}
+      {renderCommonOverlays()} */}
     </div>
   );
 };

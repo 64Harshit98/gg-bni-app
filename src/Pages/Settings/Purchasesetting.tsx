@@ -24,7 +24,10 @@ import {
     FiLock,
     FiSearch,
     FiArrowUp,
-    FiTrendingUp,
+       FiTrendingUp,
+    FiFileText,
+    FiDollarSign,
+    FiTruck,
 } from 'react-icons/fi';
 import { Search } from 'lucide-react';
 import { ResetSettingsButton } from '../../Components/ResetSettingsButton';
@@ -52,10 +55,12 @@ export interface PurchaseSettings {
     // false (default) = items stay at their original position.
     cardSelectedOnTop?: boolean;
     enableGodownAssignment?: boolean;
-    enablePriceChangeAlert?: boolean;
+        enablePriceChangeAlert?: boolean;
     enableSupplierPricing?: boolean;
+    enableNarration?: boolean;
+    enableExtraExpense?: boolean;
+    enableTransportDetails?: boolean;
 }
-
 export const getDefaultPurchaseSettings = (companyId: string): PurchaseSettings => ({
     companyId: companyId,
     settingType: 'purchase',
@@ -76,8 +81,11 @@ export const getDefaultPurchaseSettings = (companyId: string): PurchaseSettings 
     cardViewWithPhoto: true,
     cardSelectedOnTop: false,
     enableGodownAssignment: false,
-    enablePriceChangeAlert: true,
+       enablePriceChangeAlert: true,
     enableSupplierPricing: false,
+        enableNarration: false,
+    enableExtraExpense: false,
+    enableTransportDetails: false,
 });
 
 /* ------------------------------------------------------------------ */
@@ -361,7 +369,13 @@ const PurchaseSettingsPage: React.FC = () => {
     const rowGodown = secBehaviour || m('godown assignment pay now stock shop warehouse');
     const rowPriceAlert = secBehaviour || m('price change alert last rate supplier rate changed');
     const rowSupplierPricing = secBehaviour || m('supplier wise fixed discount party pricing structure');
-    const showBehaviour = rowBarcode || rowDisc2 || rowGodown || rowPriceAlert || rowSupplierPricing;
+          const showBehaviour = rowBarcode || rowDisc2 || rowGodown || rowPriceAlert || rowSupplierPricing;
+
+    const secExtras = m('bill extras extra details in the pay supplier pop-up');
+    const rowNarration = secExtras || m('narration note remarks on bill');
+    const rowExpense = secExtras || m('extra expense shop expense freight loading charges');
+    const rowTransport = secExtras || m('transport details gr rr vehicle number');
+    const showExtras = rowNarration || rowExpense || rowTransport;
 
     const secRequired = m('required fields what must be filled before saving');
     const rowSupName = secRequired || m('require supplier name');
@@ -694,7 +708,7 @@ const PurchaseSettingsPage: React.FC = () => {
                             )}
 
                             {/* Defaults & Behavior + Required Fields */}
-                            {(showBehaviour || showRequired) && (
+                                                       {(showBehaviour || showRequired || showExtras) && (
                                 <div className="grid grid-cols-1 items-start gap-3 md:gap-4 xl:grid-cols-2">
                                     {showBehaviour && (
                                         <SettingsCard
@@ -751,41 +765,87 @@ const PurchaseSettingsPage: React.FC = () => {
                                                     label="Supplier-wise fixed discount"
                                                     description="When you pick a supplier, their fixed discount (set in Party pricing → Purchase) is applied automatically: % off MRP for items with MRP, their fixed rate for items without MRP. Undo puts the normal rates back."
                                                     checked={settings.enableSupplierPricing ?? false}
-                                                    onChange={(checked) => handleCheckboxChange('enableSupplierPricing', checked)}
+                                                                                                        onChange={(checked) => handleCheckboxChange('enableSupplierPricing', checked)}
                                                 />
                                             )}
+                                           
                                         </SettingsCard>
                                     )}
 
-                                    {showRequired && (
-                                        <SettingsCard
-                                            id="required"
-                                            title="Required fields"
-                                            subtitle="What must be filled before saving a purchase"
-                                            icon={<FiShield size={18} />}
-                                            tone="magenta"
-                                        >
-                                            {rowSupName && (
-                                                <ToggleRow
-                                                    id="req-supplier-name"
-                                                    icon={<FiUser size={16} />}
-                                                    label="Require supplier name"
-                                                    description="Block saving until a supplier name is entered."
-                                                    checked={settings.requireSupplierName}
-                                                    onChange={(checked) => handleCheckboxChange('requireSupplierName', checked)}
-                                                />
+                                                                       {(showRequired || showExtras) && (
+                                        <div className="grid gap-3 md:gap-4">
+                                            {showRequired && (
+                                                <SettingsCard
+                                                    id="required"
+                                                    title="Required fields"
+                                                    subtitle="What must be filled before saving a purchase"
+                                                    icon={<FiShield size={18} />}
+                                                    tone="magenta"
+                                                >
+                                                    {rowSupName && (
+                                                        <ToggleRow
+                                                            id="req-supplier-name"
+                                                            icon={<FiUser size={16} />}
+                                                            label="Require supplier name"
+                                                            description="Block saving until a supplier name is entered."
+                                                            checked={settings.requireSupplierName}
+                                                            onChange={(checked) => handleCheckboxChange('requireSupplierName', checked)}
+                                                        />
+                                                    )}
+                                                    {rowSupMobile && (
+                                                        <ToggleRow
+                                                            id="req-supplier-mobile"
+                                                            icon={<FiPhone size={16} />}
+                                                            label="Require supplier mobile"
+                                                            description="Block saving until a supplier mobile number is entered."
+                                                            checked={settings.requireSupplierMobile}
+                                                            onChange={(checked) => handleCheckboxChange('requireSupplierMobile', checked)}
+                                                        />
+                                                    )}
+                                                </SettingsCard>
                                             )}
-                                            {rowSupMobile && (
-                                                <ToggleRow
-                                                    id="req-supplier-mobile"
-                                                    icon={<FiPhone size={16} />}
-                                                    label="Require supplier mobile"
-                                                    description="Block saving until a supplier mobile number is entered."
-                                                    checked={settings.requireSupplierMobile}
-                                                    onChange={(checked) => handleCheckboxChange('requireSupplierMobile', checked)}
-                                                />
+
+                                            {showExtras && (
+                                                <SettingsCard
+                                                    id="extras"
+                                                    title="Bill extras"
+                                                    subtitle="Extra details in the Pay supplier pop-up"
+                                                    icon={<FiFileText size={18} />}
+                                                    tone="blue"
+                                                >
+                                                    {rowNarration && (
+                                                        <ToggleRow
+                                                            id="enable-narration"
+                                                            icon={<FiFileText size={16} />}
+                                                            label="Narration"
+                                                            description="Adds a Narration note in the Pay supplier pop-up. It prints on the purchase bill."
+                                                            checked={settings.enableNarration ?? false}
+                                                            onChange={(checked) => handleCheckboxChange('enableNarration', checked)}
+                                                        />
+                                                    )}
+                                                    {rowExpense && (
+                                                        <ToggleRow
+                                                            id="enable-extra-expense"
+                                                            icon={<FiDollarSign size={16} />}
+                                                            label="Extra expense"
+                                                            description="Adds freight, loading or other charges to the purchase total. They print on the bill."
+                                                            checked={settings.enableExtraExpense ?? false}
+                                                            onChange={(checked) => handleCheckboxChange('enableExtraExpense', checked)}
+                                                        />
+                                                    )}
+                                                    {rowTransport && (
+                                                        <ToggleRow
+                                                            id="enable-transport-details"
+                                                            icon={<FiTruck size={16} />}
+                                                            label="Transport details"
+                                                            description="Adds transport name, GR/RR no. and vehicle no. in the Pay supplier pop-up."
+                                                            checked={settings.enableTransportDetails ?? false}
+                                                            onChange={(checked) => handleCheckboxChange('enableTransportDetails', checked)}
+                                                        />
+                                                    )}
+                                                </SettingsCard>
                                             )}
-                                        </SettingsCard>
+                                        </div>
                                     )}
                                 </div>
                             )}

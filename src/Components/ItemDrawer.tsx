@@ -485,7 +485,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                         isListed: liveData.isListed ?? false,
                         imageUrl: liveData.imageUrl || '',
                         description: liveData.description || '',
-                        unit: liveData.unit || '',
+                        unit: liveData.unit || 'pcs',
                         packetSize: (liveData as any).packetSize ?? undefined,
                         moq: (liveData as any).moq ?? 1,
                         restockQuantity: (liveData as any).restockQuantity ?? undefined,

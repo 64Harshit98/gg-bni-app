@@ -47,6 +47,7 @@ const ItemSoldReport = lazy(() => import('../Pages/Reports/ItemSoldReport'));
 const ExpenseReport = lazy(() => import('../Pages/Reports/ExpenseReport'));
 import UserReport from '../Pages/Reports/UserReport';
 const BarcodeSettings = lazy(() => import('../Pages/Settings/BarcodeSetting'));
+const CompanySetup = lazy(() => import('../Pages/Settings/CompanySetup'));
 const StockTransferReport = lazy(() => import('../Pages/Reports/StockTransferReport'));
 
 // --- CATALOGUE MODULE IMPORTS ---
@@ -221,6 +222,7 @@ export const AppRegistry: AppModule[] = [
             { path: ROUTES.SUPPORT_PAGE, component: SupportPage, permission: null },
             { path: ROUTES.ADDITIONAL_FEATURES, component: AdditionalServices, permission: Permissions.ViewAddons },
             { path: ROUTES.BARCODE_SETTING, component: BarcodeSettings, permission: Permissions.ManageBarcodeSetting },
+            { path: ROUTES.COMPANY_SETUP, component: CompanySetup, permission: null },
 
             { path: ROUTES.ITEM_REPORTS, component: ItemReports, permission: Permissions.ViewItemReport },
             { path: ROUTES.RESTOCK_REPORT, component: RestockReportPage, permission: Permissions.ViewRestockReport },

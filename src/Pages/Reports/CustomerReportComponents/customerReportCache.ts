@@ -107,6 +107,12 @@ export const loadCustomerNames = async (companyId: string, phones: string[]) => 
   ) as Record<string, string>;
 };
 
+export const clearCustomerNameCache = (companyId: string) => {
+  [...nameCache.keys()]
+    .filter((k) => k.startsWith(`${companyId}:`))
+    .forEach((k) => nameCache.delete(k));
+};
+
 export const saveCustomerName = async (companyId: string, phone: string, name: string) => {
   await setDoc(doc(db, 'companies', companyId, 'customers', phone), { name, number: phone }, { merge: true });
   nameCache.set(`${companyId}:${phone}`, name);

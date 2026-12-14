@@ -58,6 +58,7 @@ const ICONS = {
   star: ['m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z'],
   chevron: ['m9 6 6 6-6 6'],
   search: ['M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z', 'm20 20-3.5-3.5'],
+  setup: ['M4 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16', 'M14 10h5a1 1 0 0 1 1 1v10M3 21h18M8 8h2M8 12h2M8 16h2'],
 };
 
 /* ---------- One settings entry (card on desktop, row on mobile) ---------- */
@@ -273,13 +274,15 @@ const Masters = () => {
     users: 'users salesman admin staff password',
     perm: 'permission setting role access',
     shop: 'shop timing opening hours weekly off day close',
+    setup: 'company setup import excel csv sales purchase expense data migrate reset',
   };
 
   const showBilling = match(K.sales) || match(K.purchase) || match(K.bill) || match(K.custPricing) || match(K.loyalty);
   const showItems = match(K.items) || match(K.barcode);
   const showTeam = isOwner && (match(K.users) || match(K.perm));
   const showShop = isOwner && match(K.shop);
-  const nothingFound = !!q && !showBilling && !showItems && !showTeam && !showShop;
+  const showSetup = isOwner && match(K.setup);
+  const nothingFound = !!q && !showBilling && !showItems && !showTeam && !showShop && !showSetup;
 
   return (
     <div className="flex flex-col h-full min-h-0 w-full bg-[#eef2ff] font-poppins">
@@ -468,6 +471,18 @@ const Masters = () => {
                   value={shopValue}
                   valueTone={shopHoursSet ? 'primary' : 'warn'}
                   desc="Opening hours, weekly off, day-close time"
+                />
+              </Group>
+            )}
+
+            {showSetup && (
+              <Group title="Company">
+                <SettingItem
+                  to={ROUTES.COMPANY_SETUP}
+                  tint="blue"
+                  icon={ICONS.setup}
+                  title="Company Setup"
+                                    desc="Import sales, purchases and expenses, or reset company data"
                 />
               </Group>
             )}

@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { ACTION } from '../enums';
+import { printPdf } from '../lib/print/pdfPreviewPrint';
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from './textToImage';
 
 // Purchase bill ka apna PDF generator. Sales wale A4/A5/Thermal generators se
@@ -71,8 +72,7 @@ const priceHeading = (items: PdfItem[]) => (items.some(i => !(i.mrp > 0)) ? 'Pri
 
 const output = (doc: jsPDF, action: PdfAction, fileName: string): Blob | void => {
   if (action === ACTION.PRINT) {
-    doc.autoPrint();
-    window.open(doc.output('bloburl'), '_blank');
+    printPdf(doc, { fileName, title: fileName.replace(/\.pdf$/i, '') });
   } else if (action === ACTION.DOWNLOAD) {
     doc.save(fileName);
   } else {

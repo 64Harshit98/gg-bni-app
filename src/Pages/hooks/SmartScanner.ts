@@ -1,7 +1,7 @@
 import { useState, useRef } from 'react';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import Papa from 'papaparse';
-import * as pdfjsLib from 'pdfjs-dist';
+import { pdfjsLib } from '../../lib/pdfjs';
 import { parseRawText, type ParsedData, type ParsedItem } from '../utils/DocumentParser';
 
 // Shape of one item as returned by the backend's coordinate-based band detection
@@ -67,8 +67,6 @@ const prepareImageForOcr = async (file: File): Promise<string> => {
         return fileToBase64(file);
     }
 };
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
 
 const MAX_PDF_PAGES = 5;
 // Mirrors the shape of a band in the backend's buildBands() (index.js) --

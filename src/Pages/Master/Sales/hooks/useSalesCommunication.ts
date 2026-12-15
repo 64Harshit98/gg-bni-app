@@ -15,6 +15,7 @@ import { useOptionalLoyaltySettings } from '../../../../context/SettingsContext'
 import { loyaltyForPrint } from '../../../../lib/loyalty';
 import { fetchPosPreviousBalance } from '../../../../lib/partyBalance';
 import { creditNoteUsedOf, creditNoteIssuedOf } from '../../../../lib/creditNote';
+import { warmUpMobilePrint } from '../../../../lib/print/pdfPreviewPrint';
 
 interface UseSalesCommunicationParams {
     currentUser: any;
@@ -83,14 +84,33 @@ export const useSalesCommunication = ({
         fetchBillSettings();
     }, [currentUser?.companyId]);
 
+    // Phones: load the print helper in the background so Print opens faster.
+    useEffect(() => warmUpMobilePrint(), []);
+
     const preparePdfData = async (invoice: any) => {
         if (!currentUser?.companyId) return null;
         const dbOps = getFirestoreOperations(currentUser.companyId);
+        const companyId = currentUser.companyId;
+        // PERF: previous balance, credit note and loyalty used to be awaited one
+        // after another inside the return object below, each starting only after
+        // everything before it had finished. None depends on the others, so all
+        // of them now start together with the bill data (same as Journal).
+        const previousBalancePromise = fetchPosPreviousBalance(companyId, invoice.partyNumber, { id: invoice.id, kind: 'sale' });
+        const creditNotePromise = (async (): Promise<number> => {
+            if (!invoice.partyNumber) return 0;
+            try {
+                const phone = String(invoice.partyNumber).replace(/\D/g, '').slice(-10);
+                if (!phone) return 0;
+                const snap = await getDoc(doc(db, 'companies', companyId, 'customers', phone));
+                return snap.exists() ? Number(snap.data().creditBalance || 0) : 0;
+            } catch { return 0; }
+        })();
+        const loyaltyPromise = loyaltyForPrint(db, companyId, invoice, loyaltySettings);
         const [businessInfo, fetchedItems, billSettingsSnap, companyLogoBase64] = await Promise.all([
             dbOps.getBusinessInfo(),
             dbOps.syncItems(),
-            getDoc(doc(db, 'companies', currentUser.companyId, 'settings', 'bill')),
-            resolveCompanyLogoBase64(currentUser.companyId)
+            getDoc(doc(db, 'companies', companyId, 'settings', 'bill')),
+            resolveCompanyLogoBase64(companyId)
         ]);
         const billSettings = billSettingsSnap.exists() ? billSettingsSnap.data() : {};
 
@@ -211,18 +231,10 @@ export const useSalesCommunication = ({
                     amount: Number(val),
                 })),
             // Same figure the Party Ledger shows (net of purchase dues, merged numbers)
-            previousBalance: await fetchPosPreviousBalance(currentUser?.companyId, invoice.partyNumber, { id: invoice.id, kind: 'sale' }),
+            previousBalance: await previousBalancePromise,
             // Credit note balance (informational row on A4 bill)
-            creditNoteBalance: await (async () => {
-                if (!currentUser?.companyId || !invoice.partyNumber) return 0;
-                try {
-                    const phone = String(invoice.partyNumber).replace(/\D/g, '').slice(-10);
-                    if (!phone) return 0;
-                    const snap = await getDoc(doc(db, 'companies', currentUser.companyId, 'customers', phone));
-                    return snap.exists() ? Number(snap.data().creditBalance || 0) : 0;
-                } catch { return 0; }
-            })(),
-            loyalty: await loyaltyForPrint(db, currentUser.companyId, invoice, loyaltySettings),
+            creditNoteBalance: await creditNotePromise,
+            loyalty: await loyaltyPromise,
             bankDetails: {
                 accountName: billSettings.accountName || businessInfo?.accountHolderName,
                 accountNumber: billSettings.accountNumber || businessInfo?.accountNumber,

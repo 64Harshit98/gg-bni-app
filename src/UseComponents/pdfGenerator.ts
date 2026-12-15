@@ -7,6 +7,7 @@ import { makeBillUpiQr, qrPayAmount, scanToPayLabel } from './upiQr';
 import { generateThermalReceipt } from './ThermalpdfGenerator';
 import { generateA5Invoice } from './A5PdfGenerator';
 import { drawWatermark } from '../Components/pdfWatermark';
+import { printPdf } from '../lib/print/pdfPreviewPrint';
 import { splitAddOns, nameWithBase, reserveAddOnSpace, drawAddOnText } from './addOnText';
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from './textToImage';
 import { loyaltyBillLine, type BillLoyalty } from './loyaltyBillLine';
@@ -952,8 +953,7 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
 
   // --- OUTPUT ---
   if (action === ACTION.PRINT) {
-    doc.autoPrint();
-    window.open(doc.output('bloburl'), '_blank');
+    printPdf(doc, { fileName: `Invoice_${data.invoice.number}.pdf`, title: `Bill ${data.invoice.number}` });
   } else if (action === ACTION.DOWNLOAD) {
     doc.save(`Invoice_${data.invoice.number}.pdf`);
   } else if (action === ACTION.BLOB) {

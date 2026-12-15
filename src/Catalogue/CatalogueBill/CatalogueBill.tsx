@@ -7,6 +7,7 @@ import { generateA5Invoice } from "../../UseComponents/A5PdfGenerator";
 import { ACTION } from "../../enums/index";
 import { makeBillUpiQr, qrPayAmount, scanToPayLabel } from '../../UseComponents/upiQr';
 import { drawWatermark } from "../../Components/pdfWatermark";
+import { printPdf } from "../../lib/print/pdfPreviewPrint";
 import { splitAddOns, nameWithBase, reserveAddOnSpace, drawAddOnText } from "../../UseComponents/addOnText";
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from "../../UseComponents/textToImage";
 import { loyaltyBillLine, type BillLoyalty } from "../../UseComponents/loyaltyBillLine";
@@ -1032,8 +1033,10 @@ export const CatalogueBill = async (
     }
   }
   if (action === "print") {
-    doc.autoPrint();
-    window.open(doc.output("bloburl"), "_blank");
+    printPdf(doc, {
+      fileName: `${isEstimate ? "Estimate" : "Invoice"}_${data.order.orderId}.pdf`,
+      title: `${isEstimate ? "Estimate" : "Bill"} ${data.order.orderId}`,
+    });
   } else if (action === "download") {
     doc.save(`${isEstimate ? "Estimate" : "Invoice"}_${data.order.orderId}.pdf`);
   } else {

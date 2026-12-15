@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import { ACTION } from '../enums';
 import type { InvoiceData } from './pdfGenerator';
 import { drawWatermark } from '../Components/pdfWatermark';
+import { printPdf } from '../lib/print/pdfPreviewPrint';
 import { splitAddOns, nameWithBase } from './addOnText';
 import { needsImageText, textToImage, installUnicodeText } from './textToImage';
 import { loyaltyBillLine } from './loyaltyBillLine';
@@ -432,8 +433,10 @@ export const generateThermalReceipt = async (
     }
     // --- OUTPUT ROUTING ---
     if (action === ACTION.PRINT) {
-        doc.autoPrint();
-        window.open(doc.output('bloburl'), '_blank');
+        printPdf(doc, {
+            fileName: `${isEstimate ? 'Estimate' : 'Receipt'}_${data.invoice.number}.pdf`,
+            title: `${isEstimate ? 'Estimate' : 'Receipt'} ${data.invoice.number}`,
+        });
     } else if (action === ACTION.DOWNLOAD) {
         doc.save(`${isEstimate ? 'Estimate' : 'Receipt'}_${data.invoice.number}.pdf`);
     } else if (action === ACTION.BLOB) {

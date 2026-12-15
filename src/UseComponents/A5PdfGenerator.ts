@@ -4,6 +4,7 @@ import { makeBillUpiQr, qrPayAmount, scanToPayLabel } from "./upiQr";
 import { ACTION } from "../enums";
 import type { InvoiceData } from "./pdfGenerator";
 import { drawWatermark } from "../Components/pdfWatermark";
+import { printPdf } from "../lib/print/pdfPreviewPrint";
 import { splitAddOns, reserveAddOnSpace, nameWithBase, drawAddOnText } from './addOnText';
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from './textToImage';
 import { loyaltyBillLine } from './loyaltyBillLine';
@@ -1019,8 +1020,7 @@ export const generateA5Invoice = async (
 
     // --- PRINT / DOWNLOAD / BLOB ---
     if (action === ACTION.PRINT) {
-        doc.autoPrint();
-        window.open(doc.output("bloburl"), "_blank");
+        printPdf(doc, { fileName: `Invoice_${data.invoice.number}.pdf`, title: `Bill ${data.invoice.number}` });
     } else if (action === ACTION.BLOB) {
         return doc.output("blob");
     } else {

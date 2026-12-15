@@ -356,7 +356,8 @@ const MainLayout = () => {
             onSkip={handleSwitcherSkip}
           >
             <div>
-              <PosCataSwitcher current="POS" showCompany forceOpen={!isMobileView && switcherStep === 1} />            </div>
+              <PosCataSwitcher current="POS" showCompany forceOpen={!isMobileView && switcherStep === 1} />
+            </div>
           </TutorialStep>
         }
       />

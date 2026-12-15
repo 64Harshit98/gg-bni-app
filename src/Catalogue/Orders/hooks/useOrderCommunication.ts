@@ -15,6 +15,7 @@ import { ACTION } from '../../../enums/action.enum';
 import type { Item } from '../../../constants/models';
 import type { Order } from '../orders.types';
 import { CatalogueBill, prepareCatalogueBillData } from '../../CatalogueBill/CatalogueBill';
+import { warmUpMobilePrint } from '../../../lib/print/pdfPreviewPrint';
 
 interface UseOrderCommunicationParams {
     currentUser: any;
@@ -333,6 +334,9 @@ export const useOrderCommunication = ({
         };
         fetchBillSettings();
     }, [currentUser?.companyId]);
+
+    // Phones: load the print helper in the background so Print opens faster.
+    useEffect(() => warmUpMobilePrint(), []);
 
     const blobToBase64 = (blob: Blob): Promise<string> => {
         return new Promise((resolve, reject) => {

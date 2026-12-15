@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../../../../lib/Firebase';
 import { ACTION, State } from '../../../../enums';
@@ -9,6 +9,7 @@ import {
 } from '../../../../UseComponents/purchasePdfGenerator';
 import { getFirestoreOperations } from '../../../../lib/ItemsFirebase';
 import { resolveCompanyLogoBase64 } from '../../../../Catalogue/hooks/useCompanyLogo';
+import { warmUpMobilePrint } from '../../../../lib/print/pdfPreviewPrint';
 
 interface Params {
     currentUser: any;
@@ -111,6 +112,9 @@ export const usePurchaseCommunication = ({ currentUser, setModal }: Params) => {
             due: n(pm.due),
         };
     };
+
+    // Phones: load the print helper in the background so Print opens faster.
+    useEffect(() => warmUpMobilePrint(), []);
 
     const handlePrintAction = async (purchase: any) => {
         setPrintingPdf(true);

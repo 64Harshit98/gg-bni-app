@@ -34,6 +34,7 @@ export enum Permissions {
     ViewPartyLedger = 'ViewPartyLedger',
     ViewTaxReport = 'ViewTaxReport',
     ViewStockTransferReport = 'ViewStockTransferReport',
+    ViewUserReport = 'ViewUserReport',
     ViewDownloadPDF = 'ViewDownloadPDF',
     // Settings
     ChangeViewtype = 'ChangeViewtype',

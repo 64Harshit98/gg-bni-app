@@ -193,7 +193,7 @@ export interface PreparedPrint {
     dispose: () => void;
 }
 
-/** Hidden sheet currently attached for printing; detached after printing or before the next one. */
+/** Hidden sheet currently attached for printing; detached on the next touch after printing, or before the next print. */
 let detachActiveSheet: (() => void) | null = null;
 
 /**
@@ -222,10 +222,13 @@ export const preparePrint = async (pdfBlob: Blob, isCancelled: () => boolean = (
         + printCss(SHEET_CLASS, rendered.first.w, rendered.first.h);
 
     let disposed = false;
+    let listenTimer: ReturnType<typeof setTimeout> | undefined;
     const detach = () => {
         root.remove();
         style.remove();
-        window.removeEventListener('afterprint', detach);
+        clearTimeout(listenTimer);
+        window.removeEventListener('pointerdown', detach, true);
+        window.removeEventListener('keydown', detach, true);
         if (detachActiveSheet === detach) detachActiveSheet = null;
     };
 
@@ -236,7 +239,16 @@ export const preparePrint = async (pdfBlob: Blob, isCancelled: () => boolean = (
             document.head.appendChild(style);
             document.body.appendChild(root);
             detachActiveSheet = detach;
-            window.addEventListener('afterprint', detach);
+            // Don't clean up on 'afterprint': phones fire it each time the pages
+            // are drawn, and draw them again when a printer or paper size is
+            // picked in the print dialog. The bill must still be here then, or
+            // the app's screen prints instead. The sheet is invisible on screen,
+            // so keep it until the user is back and touches the app. The delay
+            // ignores the rest of the tap that started this print.
+            listenTimer = setTimeout(() => {
+                window.addEventListener('pointerdown', detach, true);
+                window.addEventListener('keydown', detach, true);
+            }, 1000);
             window.print();
         },
         dispose: () => {

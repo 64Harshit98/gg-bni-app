@@ -229,6 +229,8 @@ const PartyLedger: React.FC = () => {
         enableTriplicate,
         billType, setBillType,
         handlePdfAction,
+        bluetoothPrintStatus,
+        handleBluetoothPrint,
         handleSendWhatsapp,
         handleSendWhatsappSnapto,
         handleShowQr,
@@ -2040,6 +2042,8 @@ const PartyLedger: React.FC = () => {
                     handleSendWhatsapp={handleSendWhatsapp}
                     handleSendWhatsappSnapto={handleSendWhatsappSnapto}
                     handlePdfAction={handlePdfAction}
+                    bluetoothPrintStatus={bluetoothPrintStatus}
+                    handleBluetoothPrint={handleBluetoothPrint}
                     handleShowQr={handleShowQr}
                 />
             )}

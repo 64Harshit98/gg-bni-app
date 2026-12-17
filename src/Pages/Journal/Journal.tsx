@@ -330,6 +330,8 @@ const Journal: React.FC = () => {
     enableTriplicate,
     billType, setBillType,
     handlePdfAction,
+    bluetoothPrintStatus,
+    handleBluetoothPrint,
     handleSendWhatsapp,
     handleSendWhatsappSnapto,
     handleSendReminder,
@@ -610,6 +612,8 @@ const Journal: React.FC = () => {
           handleSendWhatsapp={handleSendWhatsapp}
           handleSendWhatsappSnapto={handleSendWhatsappSnapto}
           handlePdfAction={handlePdfAction}
+          bluetoothPrintStatus={bluetoothPrintStatus}
+          handleBluetoothPrint={handleBluetoothPrint}
           handleShowQr={handleShowQr}
         />
       )}

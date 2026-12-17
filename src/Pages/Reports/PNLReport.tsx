@@ -199,6 +199,8 @@ const PnlReportPage: React.FC = () => {
     enableTriplicate,
     billType, setBillType,
     handlePdfAction,
+    bluetoothPrintStatus,
+    handleBluetoothPrint,
     handleSendWhatsapp,
     handleSendWhatsappSnapto,
     handleShowQr,
@@ -2007,6 +2009,8 @@ const PnlReportPage: React.FC = () => {
           handleSendWhatsapp={handleSendWhatsapp}
           handleSendWhatsappSnapto={handleSendWhatsappSnapto}
           handlePdfAction={handlePdfAction}
+          bluetoothPrintStatus={bluetoothPrintStatus}
+          handleBluetoothPrint={handleBluetoothPrint}
           handleShowQr={handleShowQr}
         />
       )}

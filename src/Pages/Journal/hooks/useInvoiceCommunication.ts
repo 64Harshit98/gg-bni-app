@@ -16,6 +16,7 @@ import { loyaltyForPrint } from '../../../lib/loyalty';
 import { fetchPosPreviousBalance } from '../../../lib/partyBalance';
 import { creditNoteUsedOf, creditNoteIssuedOf } from '../../../lib/creditNote';
 import { isMobilePrintDevice, preparePrint, warmUpMobilePrint, type PreparedPrint } from '../../../lib/print/pdfPreviewPrint';
+import { BluetoothPrintError, connectBluetoothPrinter, pdfToPrintJob, sendPrintJob } from '../../../lib/print/bluetoothPrinter';
 
 interface UseInvoiceCommunicationParams {
   currentUser: any;
@@ -406,6 +407,51 @@ export const useInvoiceCommunication = ({
     }
   };
 
+  // Text on the Bluetooth print button while it works; null when idle.
+  const [bluetoothPrintStatus, setBluetoothPrintStatus] = useState<string | null>(null);
+
+  // Prints straight to a 58mm Bluetooth receipt printer, skipping the phone's
+  // print dialog. Always the 58mm layout, whatever Bill Settings says.
+  const handleBluetoothPrint = async (invoice: Invoice) => {
+    if (bluetoothPrintStatus || !currentUser?.companyId) return;
+    setBluetoothPrintStatus('Connecting…');
+    try {
+      // Must start inside the tap, before any await: the browser only opens its printer picker then.
+      const connecting = connectBluetoothPrinter();
+      const building = (async () => {
+        const billOrEstimate: Invoice & { isEstimate: boolean } = { ...invoice, isEstimate: billType === 'estimate' };
+        const data = await preparePdfData(billOrEstimate, true);
+        if (!data) throw new Error('Could not prepare PDF data');
+        // The pale watermark can't print in black and white
+        const blob = await generatePdf({ ...data, printFormat: 'THERMAL58', enableWatermark: false }, ACTION.BLOB);
+        if (!(blob instanceof Blob)) throw new Error('Could not build the bill');
+        return pdfToPrintJob(blob);
+      })();
+      building.catch(() => undefined); // reported below; avoids an unhandled rejection if connecting fails first
+
+      await connecting;
+      setBluetoothPrintStatus('Preparing bill…');
+      const job = await building;
+      setBluetoothPrintStatus('Printing…');
+      let shown = 0;
+      await sendPrintJob(job, percent => {
+        if (percent < shown + 5) return;
+        shown = percent;
+        setBluetoothPrintStatus(`Printing ${percent}%`);
+      });
+      // Close the sheet, unless another bill was opened meanwhile
+      setInvoiceToPrint(open => (open?.id === invoice.id ? null : open));
+    } catch (err) {
+      console.error('Bluetooth print failed:', err);
+      setModal({
+        message: err instanceof BluetoothPrintError ? err.message : 'Failed to print the bill. Please try again.',
+        type: State.ERROR,
+      });
+    } finally {
+      setBluetoothPrintStatus(null);
+    }
+  };
+
   const handleSendWhatsapp = async (invoice: Invoice, extraMessage?: string) => {
     if (!invoice.partyNumber) {
       setModal({ message: "Customer phone number is missing.", type: State.ERROR });
@@ -772,6 +818,8 @@ export const useInvoiceCommunication = ({
     billType, setBillType,
     preparePdfData,
     handlePdfAction,
+    bluetoothPrintStatus,
+    handleBluetoothPrint,
     handleSendWhatsapp,
     handleSendWhatsappSnapto,
     handleSendReminder,

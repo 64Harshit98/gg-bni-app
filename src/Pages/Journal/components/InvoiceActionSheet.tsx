@@ -1,5 +1,5 @@
 import React from 'react';
-import { FiSend } from 'react-icons/fi';
+import { FiBluetooth, FiSend } from 'react-icons/fi';
 import { useNavigate } from 'react-router-dom';
 import { Spinner } from '../../../constants/Spinner';
 import { IconClose, IconDownload, IconPrint, IconScanCircle } from '../../../constants/Icons';
@@ -7,6 +7,7 @@ import { ACTION } from '../../../enums';
 import { Permissions } from '../../../enums/permissions.enum';
 import { ROUTES } from '../../../constants/routes.constants';
 import ShowWrapper from '../../../context/ShowWrapper';
+import { isBluetoothPrintSupported } from '../../../lib/print/bluetoothPrinter';
 import { useWhatsappProvider } from '../../Additional/Whatsapp/useWhatsappProvider';
 import type { Invoice } from '../journal.types';
 
@@ -23,6 +24,9 @@ interface InvoiceActionSheetProps {
   handleSendWhatsapp: (invoice: Invoice) => void;
   handleSendWhatsappSnapto: (invoice: Invoice) => void;
   handlePdfAction: (invoice: Invoice, action: ACTION.DOWNLOAD | ACTION.PRINT, withDuplicate?: boolean) => void;
+  /** Progress text while a Bluetooth print runs; null when idle. */
+  bluetoothPrintStatus: string | null;
+  handleBluetoothPrint: (invoice: Invoice) => void;
   handleShowQr: (invoice: Invoice) => void;
 }
 
@@ -41,6 +45,8 @@ export const InvoiceActionSheet: React.FC<InvoiceActionSheetProps> = ({
   handleSendWhatsapp,
   handleSendWhatsappSnapto,
   handlePdfAction,
+  bluetoothPrintStatus,
+  handleBluetoothPrint,
   handleShowQr,
 }) => {
   const { provider: whatsappProvider } = useWhatsappProvider(companyId);
@@ -143,6 +149,16 @@ export const InvoiceActionSheet: React.FC<InvoiceActionSheetProps> = ({
               className="w-full bg-white text-gray-700 border border-gray-300 py-2.5 px-4 rounded-sm font-medium hover:bg-gray-50 transition-colors flex items-center justify-center gap-2"
             >
               <IconPrint /> Print
+            </button>
+          )}
+          {/* Android only: small receipt printers the phone's print dialog doesn't list */}
+          {isBluetoothPrintSupported() && (
+            <button
+              onClick={() => handleBluetoothPrint(invoiceToPrint)}
+              disabled={!!bluetoothPrintStatus}
+              className="w-full bg-white text-gray-700 border border-gray-300 py-2.5 px-4 rounded-sm font-medium hover:bg-gray-50 transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
+            >
+              <FiBluetooth /> {bluetoothPrintStatus ?? 'Print to Bluetooth printer'}
             </button>
           )}
           <ShowWrapper requiredPermission={Permissions.HiddenProFeatures}>

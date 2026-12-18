@@ -55,60 +55,216 @@ describe('buildPrintJob', () => {
     });
 });
 
-describe('Bluetooth link', () => {
-    const named = (name: string) => Object.assign(new Error(name), { name });
-    const setup = async (over: { pick?: () => Promise<unknown>; write?: (d: Uint8Array) => Promise<void> } = {}) => {
+const named = (name: string) => Object.assign(new Error(name), { name });
+const uuid16 = (short: string) => `0000${short}-0000-1000-8000-00805f9b34fb`;
+const JOB = Uint8Array.from({ length: 2500 }, (_, i) => i % 251);
+
+const load = async (nav: object) => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+    });
+    vi.stubGlobal('navigator', { userAgent: 'Linux; Android 14', ...nav });
+    vi.resetModules();
+    return import('./bluetoothPrinter');
+};
+beforeEach(() => { vi.spyOn(console, 'warn').mockImplementation(() => undefined); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe('nearby printers (Bluetooth LE)', () => {
+    type Write = (d: Uint8Array, confirmed: boolean) => Promise<void>;
+    /** services: short name → characteristics [uuid, can confirm, can write unconfirmed] */
+    const printer = (services: Record<string, [string, boolean, boolean][]>, write?: Write) => {
         const sent: number[] = [];
+        const used: string[] = [];
         const gatt = {
             connected: false,
             connect: vi.fn(async () => { gatt.connected = true; return gatt; }),
-            getPrimaryService: async () => ({
-                getCharacteristic: async () => ({
-                    writeValueWithoutResponse: over.write ?? (async (d: Uint8Array) => { sent.push(...d); }),
-                }),
-            }),
+            getPrimaryService: async (uuid: string) => {
+                if (!services[uuid]) throw named('NotFoundError');
+                return {
+                    getCharacteristics: async () => services[uuid].map(([c, confirm, plain]) => {
+                        const run = async (d: Uint8Array, confirmed: boolean) => {
+                            await write?.(d, confirmed);
+                            used.push(c);
+                            sent.push(...d);
+                        };
+                        return {
+                            uuid: c,
+                            properties: { write: confirm, writeWithoutResponse: plain },
+                            writeValueWithResponse: (d: Uint8Array) => run(d, true),
+                            writeValueWithoutResponse: (d: Uint8Array) => run(d, false),
+                        };
+                    }),
+                };
+            },
         };
-        const requestDevice = vi.fn(over.pick ?? (async () => ({ name: 'PSF-20-1', gatt })));
-        vi.stubGlobal('navigator', { userAgent: 'Android', bluetooth: { requestDevice } });
-        vi.resetModules();
-        return { mod: await import('./bluetoothPrinter'), requestDevice, gatt, sent };
+        const requestDevice = vi.fn(async () => ({ name: 'Printer001', gatt }));
+        return { bluetooth: { requestDevice }, requestDevice, gatt, sent, used };
     };
-    beforeEach(() => { vi.spyOn(console, 'warn').mockImplementation(() => undefined); });
-    afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+    const GENERIC = { [uuid16('18f0')]: [[uuid16('2af0'), false, false], [uuid16('2af1'), true, true]] as [string, boolean, boolean][] };
+    const PSF20 = { '49535343-fe7d-4ae5-8fa9-9fafd205e455': [['49535343-8841-43f4-a8d4-ecbe34729bb3', true, true]] as [string, boolean, boolean][] };
 
-    it('asks for the printer once, then reuses it and reconnects without asking', async () => {
-        const { mod, requestDevice, gatt, sent } = await setup();
-        const job = Uint8Array.from({ length: 1234 }, (_, i) => i % 251);
-        await mod.connectBluetoothPrinter();
-        const percents: number[] = [];
-        await mod.sendPrintJob(job, p => percents.push(p));
-        expect(sent).toEqual([...job]);
-        expect(percents[percents.length - 1]).toBe(100);
+    it.each([['Printer001 (18F0/2AF1)', GENERIC, uuid16('2af1')], ['PSF-20', PSF20, '49535343-8841-43f4-a8d4-ecbe34729bb3']])(
+        'prints on %s', async (_, services, characteristic) => {
+            const p = printer(services);
+            const mod = await load(p);
+            await mod.connectBluetoothPrinter('nearby');
+            const percents: number[] = [];
+            await mod.sendPrintJob(JOB, n => percents.push(n));
+            expect(p.sent).toEqual([...JOB]);
+            expect(new Set(p.used)).toEqual(new Set([characteristic]));
+            expect(percents[percents.length - 1]).toBe(100);
+        });
 
-        await mod.connectBluetoothPrinter();
-        gatt.connected = false;
-        await mod.connectBluetoothPrinter();
-        expect(requestDevice).toHaveBeenCalledTimes(1);
-        expect(gatt.connect).toHaveBeenCalledTimes(2);
+    it('asks once, then reuses the printer and reconnects without asking', async () => {
+        const p = printer(GENERIC);
+        const mod = await load(p);
+        await mod.connectBluetoothPrinter('nearby');
+        await mod.connectBluetoothPrinter('nearby');
+        p.gatt.connected = false;
+        await mod.connectBluetoothPrinter('nearby');
+        expect(p.requestDevice).toHaveBeenCalledTimes(1);
+        expect(p.gatt.connect).toHaveBeenCalledTimes(2);
+        mod.forgetPrinter();
+        await mod.connectBluetoothPrinter('nearby');
+        expect(p.requestDevice).toHaveBeenCalledTimes(2);
     });
-    it('lists all devices after a cancelled pick', async () => {
-        const { mod, requestDevice } = await setup({ pick: async () => { throw named('NotFoundError'); } });
-        await expect(mod.connectBluetoothPrinter()).rejects.toThrow(/No printer was chosen/);
-        await expect(mod.connectBluetoothPrinter()).rejects.toThrow();
-        expect(requestDevice).toHaveBeenLastCalledWith(expect.objectContaining({ acceptAllDevices: true }));
+
+    it('uses 20-byte writes when the printer refuses big ones', async () => {
+        const p = printer(GENERIC, async d => { if (d.length > 20) throw named('NetworkError'); });
+        const mod = await load(p);
+        await mod.connectBluetoothPrinter('nearby');
+        await mod.sendPrintJob(JOB);
+        expect(p.sent).toEqual([...JOB]);
     });
-    it('falls back to small writes when the first big one is refused', async () => {
-        const got: number[] = [];
-        const { mod } = await setup({ write: async d => { if (d.length > 20) throw named('NetworkError'); got.push(...d); } });
-        await mod.connectBluetoothPrinter();
-        await mod.sendPrintJob(Uint8Array.from({ length: 210 }, (_, i) => i));
-        expect(got).toEqual(Array.from({ length: 210 }, (_, i) => i));
+
+    it('never sends more than 20 bytes at a time when the printer cannot confirm writes', async () => {
+        const sizes: number[] = [];
+        const p = printer({ [uuid16('ff00')]: [[uuid16('ff02'), false, true]] }, async d => { sizes.push(d.length); });
+        const mod = await load(p);
+        await mod.connectBluetoothPrinter('nearby');
+        await mod.sendPrintJob(JOB.slice(0, 310));
+        expect(Math.max(...sizes)).toBe(20);
+        expect(p.sent).toEqual([...JOB.slice(0, 310)]);
     });
+
     it('stops instead of resending when the link drops halfway', async () => {
         let writes = 0;
-        const { mod } = await setup({ write: async () => { if (++writes > 2) throw named('NetworkError'); } });
-        await mod.connectBluetoothPrinter();
-        await expect(mod.sendPrintJob(new Uint8Array(1000))).rejects.toThrow(/stopped responding/);
+        const p = printer(GENERIC, async () => { if (++writes > 2) throw named('NetworkError'); });
+        const mod = await load(p);
+        await mod.connectBluetoothPrinter('nearby');
+        await expect(mod.sendPrintJob(JOB)).rejects.toThrow(/stopped responding/);
         expect(writes).toBe(3);
+    });
+
+    it('gives up when the printer silently stops taking data', async () => {
+        const p = printer(GENERIC, () => new Promise(() => undefined));
+        const mod = await load(p);
+        await mod.connectBluetoothPrinter('nearby');
+        vi.useFakeTimers();
+        const result = expect(mod.sendPrintJob(JOB)).rejects.toThrow(/stopped responding/);
+        await vi.advanceTimersByTimeAsync(60_000);
+        await result;
+    });
+
+    it('explains a device that is not a printer, and asks again next time', async () => {
+        const p = printer({});
+        const mod = await load(p);
+        await expect(mod.connectBluetoothPrinter('nearby')).rejects.toThrow(/did not accept a bill/);
+        await expect(mod.connectBluetoothPrinter('nearby')).rejects.toThrow(mod.BluetoothPrintError);
+        expect(p.requestDevice).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('paired printers (Bluetooth Classic)', () => {
+    const makePort = (opts: { failWrites?: number; failOpen?: boolean } = {}) => {
+        const sent: number[] = [];
+        let fails = opts.failWrites ?? 0;
+        const port = {
+            sent,
+            writable: null as WritableStream<Uint8Array> | null,
+            open: vi.fn(async () => {
+                if (opts.failOpen) throw named('NetworkError');
+                port.writable = new WritableStream<Uint8Array>({
+                    write: d => { if (fails-- > 0) throw named('NetworkError'); sent.push(...d); },
+                });
+            }),
+            close: vi.fn(async () => { port.writable = null; }),
+            forget: vi.fn(async () => undefined),
+            failNextWrite: () => { fails = 1; },
+        };
+        return port;
+    };
+    const serialWith = (known: object[], picked?: object) => ({
+        getPorts: vi.fn(async () => known),
+        requestPort: vi.fn(async () => { if (!picked) throw named('NotFoundError'); return picked; }),
+    });
+
+    it('uses the printer remembered from an earlier visit without asking', async () => {
+        const port = makePort();
+        const serial = serialWith([port]);
+        const mod = await load({ serial });
+        await mod.connectBluetoothPrinter('paired');
+        await mod.sendPrintJob(JOB);
+        await mod.connectBluetoothPrinter('paired');
+        await mod.sendPrintJob(JOB);
+        expect(port.sent).toEqual([...JOB, ...JOB]);
+        expect(serial.requestPort).not.toHaveBeenCalled();
+        expect(port.open).toHaveBeenCalledTimes(1);
+    });
+
+    it('reconnects once when the printer was switched off between bills', async () => {
+        const port = makePort();
+        const mod = await load({ serial: serialWith([port]) });
+        await mod.connectBluetoothPrinter('paired');
+        await mod.sendPrintJob(JOB);
+        port.failNextWrite();
+        await mod.connectBluetoothPrinter('paired');
+        await mod.sendPrintJob(JOB);
+        expect(port.sent).toEqual([...JOB, ...JOB]);
+        expect(port.open).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows the picker again after a wrong device, and remembers only the new one', async () => {
+        const wrong = makePort({ failOpen: true });
+        const right = makePort();
+        const serial = serialWith([wrong], right);
+        const mod = await load({ serial });
+        await expect(mod.connectBluetoothPrinter('paired')).rejects.toThrow(/Could not connect/);
+        await mod.connectBluetoothPrinter('paired');
+        await mod.sendPrintJob(JOB);
+        expect(right.sent).toEqual([...JOB]);
+        expect(wrong.forget).toHaveBeenCalled();
+    });
+
+    it('tells the user to pair the printer when none was picked', async () => {
+        const mod = await load({ serial: serialWith([]) });
+        await expect(mod.connectBluetoothPrinter('paired')).rejects.toThrow(/Bluetooth settings first/);
+    });
+});
+
+describe('choosing a route', () => {
+    it('remembers the route that printed until the printer is changed', async () => {
+        const mod = await load({ serial: {}, bluetooth: {} });
+        expect(mod.getSavedRoute()).toBeNull();
+        mod.saveRoute('paired');
+        expect(mod.getSavedRoute()).toBe('paired');
+        mod.forgetPrinter();
+        expect(mod.getSavedRoute()).toBeNull();
+    });
+    it('offers only RawBT when the browser has no Bluetooth APIs, and nothing off Android', async () => {
+        const mod = await load({});
+        expect((['paired', 'nearby', 'rawbt'] as const).filter(mod.isRouteAvailable)).toEqual(['rawbt']);
+        expect(mod.isBluetoothPrintSupported()).toBe(true);
+        expect((await load({ userAgent: 'iPhone' })).isBluetoothPrintSupported()).toBe(false);
+    });
+    it('builds a RawBT link carrying the exact bytes', async () => {
+        const mod = await load({});
+        const job = Uint8Array.from({ length: 20_000 }, (_, i) => (i * 7) % 256);
+        const m = mod.rawbtLink(job).match(/^intent:base64,([^#]+)#Intent;scheme=rawbt;package=ru\.a402d\.rawbtprinter;end;$/);
+        expect(Uint8Array.from(atob(m![1]), c => c.charCodeAt(0))).toEqual(job);
     });
 });

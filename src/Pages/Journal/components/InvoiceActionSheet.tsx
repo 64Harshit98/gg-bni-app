@@ -1,5 +1,5 @@
 import React from 'react';
-import { FiBluetooth, FiSend } from 'react-icons/fi';
+import { FiSend } from 'react-icons/fi';
 import { useNavigate } from 'react-router-dom';
 import { Spinner } from '../../../constants/Spinner';
 import { IconClose, IconDownload, IconPrint, IconScanCircle } from '../../../constants/Icons';
@@ -7,9 +7,10 @@ import { ACTION } from '../../../enums';
 import { Permissions } from '../../../enums/permissions.enum';
 import { ROUTES } from '../../../constants/routes.constants';
 import ShowWrapper from '../../../context/ShowWrapper';
-import { isBluetoothPrintSupported } from '../../../lib/print/bluetoothPrinter';
+import type { PrinterRoute } from '../../../lib/print/bluetoothPrinter';
 import { useWhatsappProvider } from '../../Additional/Whatsapp/useWhatsappProvider';
 import type { Invoice } from '../journal.types';
+import { BluetoothPrintButton } from './BluetoothPrintButton';
 
 interface InvoiceActionSheetProps {
   invoiceToPrint: Invoice;
@@ -26,7 +27,7 @@ interface InvoiceActionSheetProps {
   handlePdfAction: (invoice: Invoice, action: ACTION.DOWNLOAD | ACTION.PRINT, withDuplicate?: boolean) => void;
   /** Progress text while a Bluetooth print runs; null when idle. */
   bluetoothPrintStatus: string | null;
-  handleBluetoothPrint: (invoice: Invoice) => void;
+  handleBluetoothPrint: (invoice: Invoice, route: PrinterRoute) => void;
   handleShowQr: (invoice: Invoice) => void;
 }
 
@@ -53,7 +54,7 @@ export const InvoiceActionSheet: React.FC<InvoiceActionSheetProps> = ({
   const navigate = useNavigate();
   return (
     <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/50" onClick={() => { setInvoiceToPrint(null); setShowPrintSubMenu(false); }}>
-      <div className="bg-white rounded-sm p-4 w-full max-w-sm mx-4 shadow-xl animate-in fade-in zoom-in duration-200" onClick={e => e.stopPropagation()}>
+      <div className="bg-white rounded-sm p-4 w-full max-w-sm mx-4 max-h-[90dvh] overflow-y-auto shadow-xl animate-in fade-in zoom-in duration-200" onClick={e => e.stopPropagation()}>
         <div className="flex justify-between items-center mb-4">
           <h3 className="text-lg font-semibold text-gray-800">Select Action</h3>
           <button onClick={() => { setInvoiceToPrint(null); setShowPrintSubMenu(false); }} className="text-gray-500 hover:text-gray-700">
@@ -151,16 +152,7 @@ export const InvoiceActionSheet: React.FC<InvoiceActionSheetProps> = ({
               <IconPrint /> Print
             </button>
           )}
-          {/* Android only: small receipt printers the phone's print dialog doesn't list */}
-          {isBluetoothPrintSupported() && (
-            <button
-              onClick={() => handleBluetoothPrint(invoiceToPrint)}
-              disabled={!!bluetoothPrintStatus}
-              className="w-full bg-white text-gray-700 border border-gray-300 py-2.5 px-4 rounded-sm font-medium hover:bg-gray-50 transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
-            >
-              <FiBluetooth /> {bluetoothPrintStatus ?? 'Print to Bluetooth printer'}
-            </button>
-          )}
+          <BluetoothPrintButton status={bluetoothPrintStatus} onPrint={route => handleBluetoothPrint(invoiceToPrint, route)} />
           <ShowWrapper requiredPermission={Permissions.HiddenProFeatures}>
             <button onClick={() => handleShowQr(invoiceToPrint)} className="w-full bg-gray-900 text-white py-2.5 px-4 rounded-sm font-medium hover:bg-gray-800 transition-colors flex items-center justify-center gap-2">
               <IconScanCircle width={20} height={20} /> Generate QR Code

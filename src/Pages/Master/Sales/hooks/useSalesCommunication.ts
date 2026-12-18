@@ -16,6 +16,8 @@ import { loyaltyForPrint } from '../../../../lib/loyalty';
 import { fetchPosPreviousBalance } from '../../../../lib/partyBalance';
 import { creditNoteUsedOf, creditNoteIssuedOf } from '../../../../lib/creditNote';
 import { warmUpMobilePrint } from '../../../../lib/print/pdfPreviewPrint';
+import type { PrinterRoute } from '../../../../lib/print/bluetoothPrinter';
+import { useBluetoothPrint } from '../../../../lib/print/useBluetoothPrint';
 
 interface UseSalesCommunicationParams {
     currentUser: any;
@@ -87,7 +89,8 @@ export const useSalesCommunication = ({
     // Phones: load the print helper in the background so Print opens faster.
     useEffect(() => warmUpMobilePrint(), []);
 
-    const preparePdfData = async (invoice: any) => {
+    // skipPhotos: receipt printers never print item photos, so don't download them
+    const preparePdfData = async (invoice: any, skipPhotos: boolean = false) => {
         if (!currentUser?.companyId) return null;
         const dbOps = getFirestoreOperations(currentUser.companyId);
         const companyId = currentUser.companyId;
@@ -119,7 +122,7 @@ export const useSalesCommunication = ({
             const finalTaxRate = item.taxRate || item.tax || fullItem?.tax || 0;
             // NEW: POS-Photos — sirf A4 format ke liye item image fetch + compress karo
             let imageBase64: string | undefined = undefined;
-            if (billSettings.enableItemImages && (billSettings.posPrintFormat || 'A4') === 'A4') {
+            if (!skipPhotos && billSettings.enableItemImages && (billSettings.posPrintFormat || 'A4') === 'A4') {
                 const imageUrl = (fullItem as any)?.image || (fullItem as any)?.imageUrl || (fullItem as any)?.thumbnail || (fullItem as any)?.imageURL;
                 if (imageUrl) {
                     try {
@@ -372,6 +375,14 @@ export const useSalesCommunication = ({
         }
     };
 
+    const { bluetoothPrintStatus, connectAhead, printOverBluetooth, forgetBuiltBill } = useBluetoothPrint(setModal);
+    useEffect(() => {
+        if (!savedBillData) forgetBuiltBill();
+    }, [savedBillData, forgetBuiltBill]);
+
+    const handleBluetoothPrint = (invoice: Parameters<typeof preparePdfData>[0], route: PrinterRoute, connecting?: Promise<void>) =>
+        printOverBluetooth(route, [invoice], () => preparePdfData(invoice, true), connecting);
+
     // Opens the OS share sheet with the bill PDF attached (same as Journal's handleSharePdf).
     const handleSharePdf = async (invoice: any) => {
         if (!currentUser?.companyId) return;
@@ -436,6 +447,9 @@ export const useSalesCommunication = ({
         handleSendWhatsapp,
         handleSendWhatsappSnapto,
         handlePrintAction,
+        bluetoothPrintStatus,
+        connectAhead,
+        handleBluetoothPrint,
         handleSharePdf,
         showSuccessModal,
         handleCloseQrModal,

@@ -10,7 +10,7 @@ import ShowWrapper from '../../../context/ShowWrapper';
 import type { PrinterRoute } from '../../../lib/print/bluetoothPrinter';
 import { useWhatsappProvider } from '../../Additional/Whatsapp/useWhatsappProvider';
 import type { Invoice } from '../journal.types';
-import { BluetoothPrintButton } from './BluetoothPrintButton';
+import { BluetoothPrintButton } from '../../../Components/BluetoothPrintButton';
 
 interface InvoiceActionSheetProps {
   invoiceToPrint: Invoice;

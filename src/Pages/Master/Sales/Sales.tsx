@@ -30,6 +30,8 @@ import { IconScanCircle, IconPrint } from '../../../constants/Icons';
 import QRCode from 'react-qr-code';
 import { buildUpiUri } from '../../../UseComponents/upiQr';
 import { FiSend, FiShare2 } from 'react-icons/fi';
+import { BluetoothPrintButton, PrintWithChoice } from '../../../Components/BluetoothPrintButton';
+import { getSavedRoute, type PrinterRoute } from '../../../lib/print/bluetoothPrinter';
 import CalcDisplay from '../../../Components/CalcDisplay';
 import { useWhatsappProvider } from '../../Additional/Whatsapp/useWhatsappProvider';
 import type { SalesItem, SaleTierVerification } from './sales.types';
@@ -717,6 +719,9 @@ const Sales: React.FC = () => {
         handleSendWhatsapp,
         handleSendWhatsappSnapto,
         handlePrintAction,
+        bluetoothPrintStatus,
+        connectAhead,
+        handleBluetoothPrint,
         handleSharePdf,
         showSuccessModal,
         handleCloseQrModal,
@@ -884,14 +889,25 @@ const Sales: React.FC = () => {
     };
 
     // Print / WhatsApp ticks from PaymentDrawer — fire once the bill is saved
-    const postSaveOptionsRef = useRef<{ printBill?: boolean; sendWhatsApp?: boolean } | null>(null);
+    const postSaveOptionsRef = useRef<{
+        printBill?: boolean;
+        sendWhatsApp?: boolean;
+        bluetooth?: { route: PrinterRoute; connecting?: Promise<void> } | null;
+    } | null>(null);
 
     // Item tile long-press (touch) → opens edit drawer
     const tileHoldTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const tileHoldFired = useRef(false);
 
-    const handleSavePaymentWithOptions = async (data: PaymentCompletionData) => {
-        postSaveOptionsRef.current = isEditMode ? null : { printBill: data.printBill, sendWhatsApp: data.sendWhatsApp };
+    // printRoute: the Bluetooth printer to use, null for the phone's print dialog. A phone that
+    // already prints over Bluetooth keeps doing so when the caller doesn't ask.
+    const handleSavePaymentWithOptions = async (data: PaymentCompletionData, printRoute: PrinterRoute | null = getSavedRoute()) => {
+        postSaveOptionsRef.current = isEditMode ? null : {
+            printBill: data.printBill,
+            sendWhatsApp: data.sendWhatsApp,
+            // Connect during this tap: after the save it is too late to open the printer picker
+            bluetooth: data.printBill && printRoute ? { route: printRoute, connecting: connectAhead(printRoute) } : null,
+        };
         try {
             await handleSavePayment(data);
         } catch (err) {
@@ -905,12 +921,15 @@ const Sales: React.FC = () => {
     // a customer on the bill (customer record, points, due) or settings that require
     // the customer's name / mobile — goes to the normal payment drawer instead.
     const [isQuickPayOpen, setIsQuickPayOpen] = useState(false);
+    const [quickPrintRoute, setQuickPrintRoute] = useState<PrinterRoute | null>(null);
     const needsFullDrawer = !!(customerName.trim() || customerPhone.trim()
         || salesSettings?.requireCustomerName || salesSettings?.requireCustomerMobile);
     const showQuickPrint = !isEditMode && !isCalculatorView;
     const startQuickPrint = () => {
         if (needsFullDrawer) { handleProceedToPayment(); return; }
-        if (validateBeforePayment('print')) setIsQuickPayOpen(true);
+        if (!validateBeforePayment('print')) return;
+        setQuickPrintRoute(getSavedRoute());
+        setIsQuickPayOpen(true);
     };
     const handleQuickPay = async (method: 'cash' | 'upi' | 'card') => {
         setIsQuickPayOpen(false);
@@ -929,7 +948,7 @@ const Sales: React.FC = () => {
                 narration: '',
                 printBill: true,
                 sendWhatsApp: false,
-            });
+            }, quickPrintRoute);
         } catch (err) {
             setModal({ message: err instanceof Error ? err.message : 'Could not save the bill. Please try again.', type: State.ERROR });
         }
@@ -944,7 +963,8 @@ const Sales: React.FC = () => {
             if (whatsappProvider === 'botmaster') handleSendWhatsapp(invoice);
             else if (whatsappProvider === 'snapto' || whatsappProvider === 'sellar') handleSendWhatsappSnapto(invoice);
         }
-        if (opts.printBill) handlePrintAction(invoice, false);
+        if (opts.bluetooth) handleBluetoothPrint(invoice, opts.bluetooth.route, opts.bluetooth.connecting);
+        else if (opts.printBill) handlePrintAction(invoice, false);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [savedBillData]);
 
@@ -2036,6 +2056,12 @@ const Sales: React.FC = () => {
                                 </p>
                             )}
 
+                            <BluetoothPrintButton
+                                status={bluetoothPrintStatus}
+                                onPrint={route => handleBluetoothPrint(savedBillData.invoiceData, route)}
+                                buttonClassName="w-full h-11 shrink-0 rounded-sm bg-white border border-[#7a8aa3] text-[#0f172b] font-medium hover:bg-[#f5f7ff] transition-colors flex items-center justify-center gap-2 disabled:opacity-[.45]"
+                            />
+
                             <div className="grid grid-cols-3 gap-2.5">
                                 <button
                                     onClick={() => {
@@ -2090,12 +2116,13 @@ const Sales: React.FC = () => {
             {isQuickPayOpen && (
                 <div className="fixed inset-0 z-[2010] flex items-end md:items-center justify-center bg-[#020618]/45" onClick={() => setIsQuickPayOpen(false)}>
                     <div role="dialog" aria-label="Paid by"
-                        className={`bg-white border border-[#dfe6fb] rounded-t-sm md:rounded-sm p-5 pb-[max(20px,env(safe-area-inset-bottom))] w-full md:max-w-sm md:mx-4 ${SHADOW_FLOAT}`}
+                        className={`bg-white border border-[#dfe6fb] rounded-t-sm md:rounded-sm max-h-[92dvh] overflow-y-auto p-5 pb-[max(20px,env(safe-area-inset-bottom))] w-full md:max-w-sm md:mx-4 ${SHADOW_FLOAT}`}
                         onClick={e => e.stopPropagation()}>
                         <div className="text-center">
                             <span className="block text-xs text-[#45556c]">Amount to pay · bill will be printed</span>
                             <b className="block text-[26px] leading-8 font-semibold tabular-nums text-[#0f172b]">₹{fmtINR(Math.round(Math.max(0, amountToPayNow)))}</b>
                         </div>
+                        <PrintWithChoice value={quickPrintRoute} onChange={setQuickPrintRoute} />
                         <p className="mt-3 mb-2 text-xs font-medium text-[#45556c]">Pay with</p>
                         <div className="grid grid-cols-3 gap-2">
                             {([['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card']] as const).map(([id, label]) => (

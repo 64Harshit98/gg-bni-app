@@ -26,7 +26,7 @@ const NAV_GROUPS: { title?: string; items: NavItem[] }[] = [
     title: 'Customers',
     items: [
       { label: 'Companies', to: ROUTES.SUPER_ADMIN, icon: Building2 },
-      { label: 'Billing Activity', to: ROUTES.SUPER_ADMIN_BILLING, icon: Receipt },
+      { label: 'Usage Activity', to: ROUTES.SUPER_ADMIN_BILLING, icon: Receipt },
       { label: 'Firestore Usage', to: ROUTES.SUPER_ADMIN_USAGE, icon: Database },
     ],
   },
@@ -138,7 +138,7 @@ const SuperAdminLayout: React.FC = () => {
           <p className="text-xl font-semibold text-blue-600 leading-none" aria-label="Sellar super admin">S</p>
         ) : (
           <div className="flex-1 min-w-0">
-            <p className="text-2xl font-semibold tracking-wide text-blue-600 leading-none">SELLAR</p>
+            <p className="text-2xl font-bold tracking-wide text-blue-600 leading-none">SELLAR</p>
             <p className="text-[11px] font-semibold tracking-[0.15em] text-gray-500 mt-1">SUPER ADMIN</p>
           </div>
         )}
@@ -160,7 +160,7 @@ const SuperAdminLayout: React.FC = () => {
         {groups.map((group, gi) => (
           <div key={group.title || gi} className={gi > 0 ? (mini ? 'mt-2 pt-2 border-t border-gray-100' : 'mt-4') : ''}>
             {group.title && !mini && (
-              <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-gray-400">{group.title}</p>
+              <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-gray-500">{group.title}</p>
             )}
             <div className="space-y-1">
               {group.items.map(({ label, to, icon: Icon, end }) => (
@@ -170,9 +170,9 @@ const SuperAdminLayout: React.FC = () => {
                   end={end}
                   title={mini ? (badges[to] ? `${label} (${badges[to]})` : label) : undefined}
                   className={({ isActive }) =>
-                    `relative flex items-center rounded-lg text-sm font-medium transition-colors ${mini ? 'justify-center h-10' : 'gap-3 px-3 py-2.5'} ${isActive
-                      ? 'bg-blue-50 text-blue-700'
-                      : 'text-gray-700 hover:bg-gray-100'}`
+                    `relative flex items-center rounded-lg text-sm transition-colors ${mini ? 'justify-center h-10' : 'gap-3 px-3 py-2.5'} ${isActive
+                      ? 'bg-blue-50 text-blue-700 font-semibold before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:rounded-full before:bg-blue-600'
+                      : 'font-medium text-gray-700 hover:bg-gray-100'}`
                   }
                 >
                   <Icon className="w-[18px] h-[18px] shrink-0" strokeWidth={1.8} aria-hidden />
@@ -185,6 +185,7 @@ const SuperAdminLayout: React.FC = () => {
                   ) : (
                     <span
                       title={BADGES[to]?.title}
+                      aria-label={BADGES[to] ? `${badges[to]}: ${BADGES[to].title}` : undefined}
                       className={`text-[11px] font-bold rounded-full min-w-[20px] h-5 px-1.5 flex items-center justify-center ${BADGES[to]?.cls ?? ''}`}
                     >
                       {badges[to]}
@@ -197,7 +198,7 @@ const SuperAdminLayout: React.FC = () => {
         ))}
       </nav>
 
-      <div className={mini ? 'm-2 py-2 flex flex-col items-center gap-2' : 'm-3 p-3 rounded-lg bg-gray-50 flex items-center gap-3'}
+      <div className={mini ? 'm-2 py-2 flex flex-col items-center gap-2' : 'm-3 p-3 rounded-lg bg-gray-50 border border-gray-100 flex items-center gap-3'}
         title={mini ? `${currentUser.name || 'Admin'}, ${roleLabel}` : undefined}>
         <div className="w-9 h-9 rounded-full bg-blue-600 text-white flex items-center justify-center font-semibold shrink-0">
           {initial}

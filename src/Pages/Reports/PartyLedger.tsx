@@ -178,6 +178,7 @@ const PartyLedger: React.FC = () => {
         deleteParty,
         deleteAllParties,
         updatePartyDetails,
+        changePartyNumber,
         aliases,
     } = usePartyLedger();
 
@@ -247,6 +248,10 @@ const PartyLedger: React.FC = () => {
     const [editForm, setEditForm] = useState({ name: '', gstNumber: '', address: '' });
     const [editFocus, setEditFocus] = useState<'name' | 'gstNumber' | 'address'>('name');
     const [isSavingParty, setIsSavingParty] = useState(false);
+    // Galat number correct karne ke liye (Edit party modal ke andar)
+    const [newNumber, setNewNumber] = useState('');
+    const [confirmNumberChange, setConfirmNumberChange] = useState(false);
+    const [isChangingNumber, setIsChangingNumber] = useState(false);
     // The opening-balance dialog doubles as "Add party" (editable name/number/type, amount optional).
     const [obMode, setObMode] = useState<'opening' | 'newParty'>('opening');
     const [searchQuery, setSearchQuery] = useState('');
@@ -1754,6 +1759,8 @@ const PartyLedger: React.FC = () => {
     const openEditParty = (party: PartySummary, focus: 'name' | 'gstNumber' | 'address' = 'name') => {
         setRowMenuKey(null);
         setPartyToEdit(party);
+        setNewNumber('');
+        setConfirmNumberChange(false);
         setEditFocus(focus);
         setEditForm({ name: hasRealName(party) ? party.partyName : '', gstNumber: party.gstNumber || '', address: party.address || '' });
     };
@@ -1771,6 +1778,28 @@ const PartyLedger: React.FC = () => {
             showToast(err instanceof Error ? err.message : 'Could not save. Try again.', 'error');
         } finally {
             setIsSavingParty(false);
+        }
+    };
+
+    const handleChangeNumber = async () => {
+        if (!partyToEdit) return;
+        const gst = editForm.gstNumber.trim();
+        if (gst && !/^[0-9]{2}[A-Z0-9]{13}$/i.test(gst)) {
+            setConfirmNumberChange(false);
+            return showToast('GSTIN should be 15 characters, e.g. 09ABCDE1234F1Z5.', 'error');
+        }
+        setIsChangingNumber(true);
+        try {
+            // Save name / GSTIN / address first (on the old number); the master doc then moves with them.
+            await updatePartyDetails(partyToEdit, editForm);
+            const { updated } = await changePartyNumber(partyToEdit, newNumber);
+            showToast(`Number corrected. ${updated} records updated.`, 'success');
+            setPartyToEdit(null);
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Could not change the number. Try again.', 'error');
+        } finally {
+            setConfirmNumberChange(false);
+            setIsChangingNumber(false);
         }
     };
 
@@ -1944,7 +1973,44 @@ const PartyLedger: React.FC = () => {
                                 Address <span className="font-normal text-slate-400">· optional</span>
                                 <textarea value={editForm.address} autoFocus={editFocus === 'address'} rows={2} onChange={(e) => setEditForm((f) => ({ ...f, address: e.target.value }))} placeholder="Shop no., street, city" className="mt-1 w-full resize-none rounded-sm border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
                             </label>
-                            <p className="text-xs text-slate-500">The phone number can't be changed here — every bill is filed under it.</p>
+                            <div className="rounded-sm border border-slate-200 bg-sunken p-3">
+                                <p className="text-xs font-medium text-slate-600">Wrong phone number?</p>
+                                <div className="mt-2 flex gap-2">
+                                    <input
+                                        value={newNumber}
+                                        inputMode="numeric"
+                                        maxLength={10}
+                                        disabled={isChangingNumber}
+                                        onChange={(e) => { setNewNumber(e.target.value.replace(/\D/g, '')); setConfirmNumberChange(false); }}
+                                        onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} // form submit na ho
+                                        placeholder="Correct 10-digit number"
+                                        className="w-full rounded-sm border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                                    />
+                                    <button
+                                        type="button"
+                                        disabled={newNumber.length !== 10 || isChangingNumber}
+                                        onClick={() => setConfirmNumberChange(true)}
+                                        className="shrink-0 rounded-sm border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:border-slate-400 disabled:opacity-40"
+                                    >
+                                        Change
+                                    </button>
+                                </div>
+                                {confirmNumberChange && (
+                                    <div className="mt-3 rounded-sm border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                                        <p>
+                                            All bills, purchases and opening balances (from any period) of{' '}
+                                            <strong>{formatPhone(partyToEdit.partyNumber)}</strong> will be moved to{' '}
+                                            <strong>{formatPhone(newNumber)}</strong>. The name, GSTIN and address entered above will be saved too.
+                                        </p>
+                                        <div className="mt-2 flex justify-end gap-2">
+                                            <button type="button" disabled={isChangingNumber} onClick={() => setConfirmNumberChange(false)} className="rounded-sm px-3 py-1.5 font-medium text-slate-600 hover:bg-amber-100">Cancel</button>
+                                            <button type="button" disabled={isChangingNumber} onClick={handleChangeNumber} className="rounded-sm bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700 disabled:opacity-50">
+                                                {isChangingNumber ? 'Updating…' : 'Yes, change number'}
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                         <div className="flex gap-2 border-t border-line px-5 py-4 md:justify-end">
                             <button type="button" onClick={() => setPartyToEdit(null)} className="hidden rounded-sm px-3.5 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 md:block">Cancel</button>

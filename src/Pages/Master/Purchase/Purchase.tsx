@@ -258,15 +258,6 @@ const PurchasePage: React.FC = () => {
     companyId: currentUser?.companyId, // 👈 ADD
   });
 
-  // Setting OFF: duplicate popup nahi, seedha quantity badhao (search / scan dono par)
-  const showDuplicatePrompt = purchaseSettings?.showDuplicateItemPrompt ?? true;
-  useEffect(() => {
-    if (!showDuplicatePrompt && duplicateItemPrompt) {
-      handleIncreaseExistingQuantity();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showDuplicatePrompt, duplicateItemPrompt]);
-
   // --- QUICK-ADD (item not in the catalogue yet; created when the purchase is saved) ---
   // List view: typed in the search box, details filled in the cart row.
   // Card view / summary panel: details filled in QuickItemSheet (bottom sheet on phone).
@@ -2527,7 +2518,7 @@ const PurchasePage: React.FC = () => {
       {renderModal()}
       {renderClearCartConfirm()}
       {/* Duplicate item popup */}
-      {duplicateItemPrompt && showDuplicatePrompt && (
+      {duplicateItemPrompt && (
         <div className="fixed inset-0 z-[2000] flex items-end sm:items-center justify-center bg-[rgba(2,6,24,0.45)] sm:p-4">
           <div className={`${DIALOG} text-center`}>
             <div className="mx-auto mb-4 w-12 h-12 rounded-sm flex items-center justify-center bg-[#e6eeff] text-[#155dfc]">

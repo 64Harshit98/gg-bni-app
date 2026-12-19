@@ -10,6 +10,7 @@ import { normalizePlan } from '../../context/Plan';
 import { Modal } from '../../constants/Modal';
 import { useNavigate } from 'react-router';
 import BackButton from '../../Components/BackButton';
+import { A5_COLUMNS, COLUMN_DEFS, COLUMN_PRESETS, EXTRA_DEFS, MAX_A4_COLUMNS, THERMAL_COLUMNS, THERMAL_OPTIONAL, normalizeColumns, normalizeExtras, normalizeThermalColumns, thermalLimit, thermalPicks, type ColDef, type ColKey, type PdfColumns, type PdfExtras } from '../../Pages/utils/invcoiceColumns';
 import {
     BillPaper,
     DEFAULT_TERMS_AND_CONDITIONS,
@@ -36,6 +37,9 @@ export interface RawBillSettings {
     discountDisplayFormat: 'amount' | 'percentage';
     enableItemImages: boolean;
     enableWatermark: boolean;
+    pdfColumns: PdfColumns;
+    thermalPdfColumns: PdfColumns;
+    pdfExtras: PdfExtras;
     posTermsAndConditions: string;
     posPrintFormat: 'A4' | 'A5' | 'THERMAL58' | 'THERMAL80';
     posWhatsappExtraMessage: string;
@@ -60,6 +64,9 @@ export const getDefaultBillSettings = (companyId: string): RawBillSettings => ({
     discountDisplayFormat: 'amount',
     enableItemImages: false,
     enableWatermark: true,
+    pdfColumns: normalizeColumns(),
+    thermalPdfColumns: normalizeThermalColumns(),
+    pdfExtras: normalizeExtras(),
     posTermsAndConditions: DEFAULT_TERMS_AND_CONDITIONS,
     posPrintFormat: 'A4',
     posWhatsappExtraMessage: '',
@@ -117,6 +124,7 @@ const SECTIONS: { id: string; label: string; icon: string }[] = [
     { id: 'bs-business', label: 'Business details', icon: 'store' },
     { id: 'bs-payment', label: 'UPI payment', icon: 'qr' },
     { id: 'bs-print', label: 'Print', icon: 'print' },
+    { id: 'bs-columns', label: 'Bill layout', icon: 'list' },
     { id: 'bs-signature', label: 'Signature', icon: 'pen' },
     { id: 'bs-whatsapp', label: 'WhatsApp message', icon: 'whatsapp' },
     { id: 'bs-terms', label: 'Terms & conditions', icon: 'list' },
@@ -205,6 +213,27 @@ const Toggle: React.FC<{ checked: boolean; onChange: (v: boolean) => void }> = (
         <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} className="sr-only peer" />
         <span className="relative inline-block w-10 h-[22px] rounded-full bg-slate-400 shrink-0 transition-colors peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:w-4 after:h-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-[18px] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-600" />
     </label>
+);
+
+// Small tap-to-toggle chip used by the column and extra-row pickers
+const Chip: React.FC<{ on: boolean; changed?: boolean; disabled?: boolean; label: string; title?: string; badge?: string; onClick: () => void }> = ({
+    on, changed, disabled, label, title, badge, onClick,
+}) => (
+    <button
+        type="button"
+        aria-pressed={on}
+        disabled={disabled}
+        title={title}
+        onClick={onClick}
+        className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-sm border text-[13px] font-medium ${on
+            ? 'bg-blue-50 border-blue-600 text-blue-700'
+            : 'bg-white border-slate-400 text-slate-600 hover:bg-indigo-50'
+            } ${changed ? 'ring-2 ring-blue-200' : ''} ${disabled ? 'opacity-45 cursor-not-allowed' : ''}`}
+    >
+        {on && <Icon name="check" size={13} strokeWidth={2.5} />}
+        {label}
+        {badge && <span className="text-[9px] font-semibold tracking-wide px-1 rounded-sm bg-slate-200 text-slate-600">{badge}</span>}
+    </button>
 );
 
 // Live bill preview. Reads the same state the page already holds — it does
@@ -298,6 +327,9 @@ const BillSettings: React.FC = () => {
         discountDisplayFormat: 'amount',
         enableItemImages: false,
         enableWatermark: true,
+        pdfColumns: normalizeColumns(),
+        thermalColumns: normalizeThermalColumns(),
+        pdfExtras: normalizeExtras(),
     });
 
     const formatAddress = (addr: any): string => {
@@ -363,6 +395,9 @@ const BillSettings: React.FC = () => {
                     discountDisplayFormat: sData.discountDisplayFormat || 'amount',
                     enableItemImages: sData.enableItemImages || false,
                     enableWatermark: sData.enableWatermark ?? true,
+                    pdfColumns: normalizeColumns(sData.pdfColumns),
+                    thermalColumns: normalizeThermalColumns(sData.thermalPdfColumns),
+                    pdfExtras: normalizeExtras(sData.pdfExtras),
                 };
 
                 setSettings(loadedSettings);
@@ -413,7 +448,7 @@ const BillSettings: React.FC = () => {
             obs.disconnect();
             scroller.removeEventListener('scroll', onScroll);
         };
-    }, [isLoading]);
+    }, [isLoading, settings.printFormat]);
 
     const handleNavClick = (id: string) => {
         setActiveSection(id);
@@ -468,6 +503,9 @@ const BillSettings: React.FC = () => {
                 discountDisplayFormat: settings.discountDisplayFormat || 'amount',
                 enableItemImages: settings.enableItemImages || false,
                 enableWatermark: settings.enableWatermark ?? true,
+                pdfColumns: normalizeColumns(settings.pdfColumns),
+                thermalPdfColumns: normalizeThermalColumns(settings.thermalColumns),
+                pdfExtras: normalizeExtras(settings.pdfExtras),
 
                 // Always sync from businessInfo so these stay fresh
                 companyGstin: businessInfo.gstin,
@@ -542,6 +580,8 @@ const BillSettings: React.FC = () => {
                         enableWatermark: true,
                         discountDisplayFormat: 'amount',
                     };
+                case 'bs-columns':
+                    return { ...prev, pdfColumns: normalizeColumns(), thermalColumns: normalizeThermalColumns(), pdfExtras: normalizeExtras() };
                 case 'bs-whatsapp':
                     return { ...prev, whatsappExtraMessage: '' };
                 case 'bs-terms':
@@ -639,6 +679,11 @@ const BillSettings: React.FC = () => {
         photos: !!base && !!settings.enableItemImages !== !!base.enableItemImages,
         watermark: !!base && (settings.enableWatermark ?? true) !== (base.enableWatermark ?? true),
         discount: !!base && (settings.discountDisplayFormat ?? 'amount') !== (base.discountDisplayFormat ?? 'amount'),
+        columns: !!base && (
+            JSON.stringify(normalizeColumns(settings.pdfColumns)) !== JSON.stringify(normalizeColumns(base.pdfColumns)) ||
+            JSON.stringify(normalizeThermalColumns(settings.thermalColumns)) !== JSON.stringify(normalizeThermalColumns(base.thermalColumns))
+        ),
+        extras: !!base && JSON.stringify(normalizeExtras(settings.pdfExtras)) !== JSON.stringify(normalizeExtras(base.pdfExtras)),
         signature: !!base && sigDirty,
         whatsapp: !!base && (settings.whatsappExtraMessage || '') !== (base.whatsappExtraMessage || ''),
         terms: !!base && settings.termsAndConditions !== base.termsAndConditions,
@@ -651,6 +696,7 @@ const BillSettings: React.FC = () => {
     if (chg.photos) changeLabels.push('Item photos');
     if (chg.watermark) changeLabels.push('Watermark');
     if (chg.discount) changeLabels.push('Discount display');
+    if (chg.columns || chg.extras) changeLabels.push('Bill layout');
     if (chg.signature) changeLabels.push('Signature');
     if (chg.whatsapp) changeLabels.push('WhatsApp message');
     if (chg.terms) changeLabels.push('Terms & conditions');
@@ -1042,6 +1088,214 @@ const BillSettings: React.FC = () => {
                                 </div>
                             </div>
                         </div>
+                    </section>
+
+                    {/* SECTION 3b: Bill columns */}
+                    <section className={CARD} id="bs-columns">
+                        <CardHeader
+                            icon="list"
+                            title="Bill layout"
+                            sub="Choose the columns and extra rows that print on your bills"
+                            onReset={() => resetSection('bs-columns')}
+                        />
+                        <div className={SUBH}>Item columns</div>
+                        {(() => {
+                            const cols = normalizeColumns(settings.pdfColumns);
+                            const baseCols = normalizeColumns(base?.pdfColumns);
+                            const defs: ColDef[] = COLUMN_DEFS.filter((c: ColDef) => c.key !== 'image');
+                            const required = defs.filter((c: ColDef) => c.mandatory);
+                            const optional = defs.filter((c: ColDef) => !c.mandatory);
+                            const a4Count = defs.filter((c: ColDef) => cols[c.key]).length;
+                            const a5Count = defs.filter((c: ColDef) => cols[c.key] && A5_COLUMNS.includes(c.key)).length;
+                            const activePreset = COLUMN_PRESETS.find(
+                                p => JSON.stringify(normalizeColumns(p.cols)) === JSON.stringify(cols)
+                            )?.id;
+                            // Thermal receipts: 2-inch fits 1 extra column, 3-inch fits 2
+                            if (isThermalFmt) {
+                                const limit = thermalLimit(settings.printFormat === 'THERMAL80' ? 80 : 58);
+                                const picks = thermalPicks(settings.thermalColumns, limit);
+                                const basePicks = thermalPicks(base?.thermalColumns, limit);
+                                const tRequired = COLUMN_DEFS.filter((c: ColDef) => THERMAL_COLUMNS.includes(c.key) && c.mandatory);
+                                const tLabels: Record<string, string> = { price: 'MRP', salePrice: 'Sale Price', discount: 'Discount' };
+                                const setPicks = (next: ColKey[]) =>
+                                    setSettings(prev => ({
+                                        ...prev,
+                                        thermalColumns: { price: next.includes('price'), salePrice: next.includes('salePrice'), discount: next.includes('discount') },
+                                    }));
+                                const toggle = (k: ColKey) => {
+                                    if (picks.includes(k)) setPicks(picks.filter(x => x !== k));
+                                    else if (limit === 1) setPicks([k]);          // 2-inch: choosing another replaces the current one
+                                    else setPicks([...picks, k]);                  // 3-inch: add (chips are disabled once the limit is reached)
+                                };
+                                return (
+                                    <div className={`${OPT} ${optBg(chg.columns)}`}>
+                                        <div className={OPT_X}>
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className="text-[11px] font-semibold tracking-wider uppercase text-slate-500 mr-1">Always printed</span>
+                                                {tRequired.map((c: ColDef) => (
+                                                    <span key={c.key} className="inline-flex items-center gap-1 h-7 px-2.5 rounded-sm bg-slate-100 text-slate-500 text-xs font-medium">
+                                                        <Icon name="lock" size={12} />
+                                                        {c.label}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                            <div>
+                                                <div className="flex items-center gap-2 mb-1.5">
+                                                    <span className="text-[11px] font-semibold tracking-wider uppercase text-slate-500">
+                                                        {limit === 1 ? 'Choose 1 more column' : `Choose up to ${limit} more columns`}
+                                                    </span>
+                                                    <span className="text-[11px] text-slate-500">{picks.length} of {limit} selected</span>
+                                                </div>
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {THERMAL_OPTIONAL.map(k => {
+                                                        const on = picks.includes(k);
+                                                        const full = !on && limit > 1 && picks.length >= limit;
+                                                        return (
+                                                            <Chip
+                                                                key={k}
+                                                                on={on}
+                                                                changed={!!base && on !== basePicks.includes(k)}
+                                                                disabled={full}
+                                                                label={tLabels[k]}
+                                                                title={full ? 'Turn off another column first' : undefined}
+                                                                onClick={() => toggle(k)}
+                                                            />
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                            <div className="text-xs text-slate-500">
+                                                {limit === 1
+                                                    ? 'The 2-inch roll fits Items, Qty and Amount plus one more column. Picking another one replaces the current one.'
+                                                    : 'The 3-inch roll fits Items, Qty and Amount plus two more columns.'}
+                                                {' '}Sale Price prints under the heading "Rate". Show the total discount from Rows below the items.
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            }
+                            return (
+                                <div className={`${OPT} ${optBg(chg.columns)}`}>
+                                    <div className={OPT_X}>
+                                        {/* Presets */}
+                                        <div className="grid grid-cols-3 gap-2">
+                                            {COLUMN_PRESETS.map(p => {
+                                                const on = activePreset === p.id;
+                                                return (
+                                                    <button
+                                                        key={p.id}
+                                                        type="button"
+                                                        aria-pressed={on}
+                                                        onClick={() => setSettings(prev => ({ ...prev, pdfColumns: normalizeColumns(p.cols) }))}
+                                                        className={`text-left p-2.5 rounded-sm border ${on
+                                                            ? 'border-2 border-blue-600 p-[9px] bg-blue-50'
+                                                            : 'border-slate-400 bg-white hover:bg-indigo-50/60'}`}
+                                                    >
+                                                        <b className="block text-[13px] font-semibold leading-4">{p.label}</b>
+                                                        <small className="hidden sm:block text-[11px] leading-4 text-slate-500 mt-0.5">{p.desc}</small>
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+
+                                        {/* Always printed */}
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[11px] font-semibold tracking-wider uppercase text-slate-500 mr-1">Always printed</span>
+                                            {required.map((c: ColDef) => (
+                                                <span key={c.key} className="inline-flex items-center gap-1 h-7 px-2.5 rounded-sm bg-slate-100 text-slate-500 text-xs font-medium">
+                                                    <Icon name="lock" size={12} />
+                                                    {c.label}
+                                                </span>
+                                            ))}
+                                        </div>
+
+                                        {/* Optional columns: tap to toggle */}
+                                        <div>
+                                            <div className="text-[11px] font-semibold tracking-wider uppercase text-slate-500 mb-1.5">Tap to show or hide</div>
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {optional.map((c: ColDef) => {
+                                                    const on = cols[c.key];
+                                                    const changed = !!base && on !== baseCols[c.key];
+                                                    // Limit poori ho gayi: sirf band karne ki ijazat, naya on karne ki nahi
+                                                    const full = !on && a4Count >= MAX_A4_COLUMNS;
+                                                    return (
+                                                        <button
+                                                            key={c.key}
+                                                            type="button"
+                                                            aria-pressed={on}
+                                                            disabled={full}
+                                                            title={full
+                                                                ? `Max ${MAX_A4_COLUMNS} columns on A4. Turn off another column first.`
+                                                                : `${c.description}${c.taxOnly ? ' · GST bills only' : ''}${c.a4Only ? ' · A4 only' : ''}`}
+                                                            onClick={() =>
+                                                                setSettings(prev => ({
+                                                                    ...prev,
+                                                                    pdfColumns: { ...normalizeColumns(prev.pdfColumns), [c.key]: !on },
+                                                                }))
+                                                            }
+                                                            className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-sm border text-[13px] font-medium ${on
+                                                                ? 'bg-blue-50 border-blue-600 text-blue-700'
+                                                                : 'bg-white border-slate-400 text-slate-600 hover:bg-indigo-50'
+                                                                } ${changed ? 'ring-2 ring-blue-200' : ''} ${full ? 'opacity-45 cursor-not-allowed' : ''}`}
+                                                        >
+                                                            {on && <Icon name="check" size={13} strokeWidth={2.5} />}
+                                                            {c.label}
+                                                            {c.a4Only && <span className="text-[9px] font-semibold tracking-wide px-1 rounded-sm bg-slate-200 text-slate-600">A4</span>}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+
+                                        {/* Summary */}
+                                        <div className="text-xs text-slate-500">
+                                            <b className="text-slate-700">{a4Count}</b> of {MAX_A4_COLUMNS} columns on A4 · <b className="text-slate-700">{a5Count}</b> on A5.
+                                            {' '}Chips marked <b>A4</b> don't print on A5. Subtotal, GST % and GST Amt print on GST bills only.
+                                        </div>
+                                        {a4Count >= MAX_A4_COLUMNS && (
+                                            <div className={NOTE}>
+                                                <Icon name="info" />
+                                                <span>A4 fits {MAX_A4_COLUMNS} columns at most. To add another one, turn off a column first.</span>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })()}
+
+                        <div className={SUBH}>Rows below the items</div>
+                        {(() => {
+                            const ex = normalizeExtras(settings.pdfExtras);
+                            const exBase = normalizeExtras(base?.pdfExtras);
+                            const fmtKey = isThermalFmt ? 'THERMAL' : settings.printFormat === 'A5' ? 'A5' : 'A4';
+                            const defs = EXTRA_DEFS.filter(d => d.formats.includes(fmtKey));
+                            return (
+                                <div className={`${OPT} ${optBg(chg.extras)}`}>
+                                    <div className={OPT_X}>
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {defs.map(d => (
+                                                <Chip
+                                                    key={d.key}
+                                                    on={ex[d.key]}
+                                                    changed={!!base && ex[d.key] !== exBase[d.key]}
+                                                    label={d.label}
+                                                    title={d.description}
+                                                    onClick={() =>
+                                                        setSettings(prev => ({
+                                                            ...prev,
+                                                            pdfExtras: { ...normalizeExtras(prev.pdfExtras), [d.key]: !ex[d.key] },
+                                                        }))
+                                                    }
+                                                />
+                                            ))}
+                                        </div>
+                                        <div className="text-xs text-slate-500">
+                                            Tap a chip to show or hide it. Only rows that apply to <b>{fmtKey === 'THERMAL' ? 'thermal' : fmtKey}</b> bills are listed, and a row prints only when the bill has data for it (no due means no due row).
+                                        </div>
+                                    </div>
+                                </div>
+                            );
+                        })()}
                     </section>
 
                     {/* SECTION 4: Digital signature */}

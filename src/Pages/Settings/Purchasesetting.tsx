@@ -24,10 +24,11 @@ import {
     FiLock,
     FiSearch,
     FiArrowUp,
-       FiTrendingUp,
+    FiTrendingUp,
     FiFileText,
     FiDollarSign,
     FiTruck,
+    FiCopy,
 } from 'react-icons/fi';
 import { Search } from 'lucide-react';
 import { ResetSettingsButton } from '../../Components/ResetSettingsButton';
@@ -55,8 +56,9 @@ export interface PurchaseSettings {
     // false (default) = items stay at their original position.
     cardSelectedOnTop?: boolean;
     enableGodownAssignment?: boolean;
-        enablePriceChangeAlert?: boolean;
+    enablePriceChangeAlert?: boolean;
     enableSupplierPricing?: boolean;
+    showDuplicateItemPrompt?: boolean;
     enableNarration?: boolean;
     enableExtraExpense?: boolean;
     enableTransportDetails?: boolean;
@@ -81,9 +83,10 @@ export const getDefaultPurchaseSettings = (companyId: string): PurchaseSettings 
     cardViewWithPhoto: true,
     cardSelectedOnTop: false,
     enableGodownAssignment: false,
-       enablePriceChangeAlert: true,
+    enablePriceChangeAlert: true,
     enableSupplierPricing: false,
-        enableNarration: false,
+    showDuplicateItemPrompt: true,
+    enableNarration: false,
     enableExtraExpense: false,
     enableTransportDetails: false,
 });
@@ -369,7 +372,8 @@ const PurchaseSettingsPage: React.FC = () => {
     const rowGodown = secBehaviour || m('godown assignment pay now stock shop warehouse');
     const rowPriceAlert = secBehaviour || m('price change alert last rate supplier rate changed');
     const rowSupplierPricing = secBehaviour || m('supplier wise fixed discount party pricing structure');
-          const showBehaviour = rowBarcode || rowDisc2 || rowGodown || rowPriceAlert || rowSupplierPricing;
+    const rowDupPrompt = secBehaviour || m('duplicate item already in cart popup ask quantity');
+    const showBehaviour = rowBarcode || rowDisc2 || rowGodown || rowPriceAlert || rowSupplierPricing || rowDupPrompt;
 
     const secExtras = m('bill extras extra details in the pay supplier pop-up');
     const rowNarration = secExtras || m('narration note remarks on bill');
@@ -709,7 +713,7 @@ const PurchaseSettingsPage: React.FC = () => {
                             )}
 
                             {/* Defaults & Behavior + Required Fields */}
-                                                       {(showBehaviour || showRequired || showExtras) && (
+                            {(showBehaviour || showRequired || showExtras) && (
                                 <div className="grid grid-cols-1 items-start gap-3 md:gap-4 xl:grid-cols-2">
                                     {showBehaviour && (
                                         <SettingsCard
@@ -766,14 +770,23 @@ const PurchaseSettingsPage: React.FC = () => {
                                                     label="Supplier-wise fixed discount"
                                                     description="When you pick a supplier, their fixed discount (set in Party pricing → Purchase) is applied automatically: % off MRP for items with MRP, their fixed rate for items without MRP. Undo puts the normal rates back."
                                                     checked={settings.enableSupplierPricing ?? false}
-                                                                                                        onChange={(checked) => handleCheckboxChange('enableSupplierPricing', checked)}
+                                                    onChange={(checked) => handleCheckboxChange('enableSupplierPricing', checked)}
                                                 />
                                             )}
-                                           
+                                            {rowDupPrompt && (
+                                                <ToggleRow
+                                                    id="duplicate-item-prompt"
+                                                    icon={<FiCopy size={16} />}
+                                                    label="Ask when item is already in cart"
+                                                    description="On: adding the same item again shows a popup to increase the quantity or add a new line. Off: no popup, the quantity increases by 1 automatically."
+                                                    checked={settings.showDuplicateItemPrompt ?? true}
+                                                    onChange={(checked) => handleCheckboxChange('showDuplicateItemPrompt', checked)}
+                                                />
+                                            )}
                                         </SettingsCard>
                                     )}
 
-                                                                       {(showRequired || showExtras) && (
+                                    {(showRequired || showExtras) && (
                                         <div className="grid gap-3 md:gap-4">
                                             {showRequired && (
                                                 <SettingsCard

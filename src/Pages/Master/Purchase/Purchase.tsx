@@ -26,7 +26,7 @@ import { GenericCartList } from '../../../Components/CartItem';
 import { GenericBillFooter } from '../../../Components/Footer';
 import { CartLinesCompact } from '../../../Components/CartLinesCompact';
 import { QuickItemSheet } from '../../../Components/QuickItemSheet';
-import { looksLikeBarcode, normalizeItemName, type QuickItemDetails, type NewItemField } from '../../../lib/quickAddItems';
+import { looksLikeBarcode, normalizeItemName, NEW_ITEM_UNITS, type QuickItemDetails, type NewItemField } from '../../../lib/quickAddItems';
 import { IconScanCircle, IconPrint } from '../../../constants/Icons';
 import { PurchaseGodownAssignModal } from '../../../Components/PurchaseGodownAssign';
 import { ImageCropModal } from '../../../Components/ImageCropModal';
@@ -49,7 +49,7 @@ import { rememberScanAliases } from '../../../lib/scanAliases';
 import useTutorial from '../../../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../../../Catalogue/hooks/useCompleteTutorial';
 import { TutorialStep } from '../../../Components/TutorialStep';
-import { useHorizontalWheelScroll } from '../../../lib/useHorizontalWheelScroll';
+import { ScrollChipRow } from '../../../Components/ScrollChipRow';
 export type { PurchaseItem, PurchaseDocumentData, Purchase };
 
 const TOTAL_STEPS = 4;
@@ -258,6 +258,15 @@ const PurchasePage: React.FC = () => {
     companyId: currentUser?.companyId, // 👈 ADD
   });
 
+  // Setting OFF: duplicate popup nahi, seedha quantity badhao (search / scan dono par)
+  const showDuplicatePrompt = purchaseSettings?.showDuplicateItemPrompt ?? true;
+  useEffect(() => {
+    if (!showDuplicatePrompt && duplicateItemPrompt) {
+      handleIncreaseExistingQuantity();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showDuplicatePrompt, duplicateItemPrompt]);
+
   // --- QUICK-ADD (item not in the catalogue yet; created when the purchase is saved) ---
   // List view: typed in the search box, details filled in the cart row.
   // Card view / summary panel: details filled in QuickItemSheet (bottom sheet on phone).
@@ -274,12 +283,13 @@ const PurchasePage: React.FC = () => {
   };
   // Barcode ko hook nahi jaanta, isliye yahin line me set karte hain; baaki fields hook ko
   const handleNewItemFieldChangeWithBarcode = (id: string, field: NewItemField, value: string) => {
-    if (field === 'barcode') {
-      setItems(prev => prev.map(l => (l.id === id ? { ...l, barcode: value } : l)));
+    if (field === 'barcode' || field === 'unit' || field === 'itemGroupId') {
+      setItems(prev => prev.map(l => (l.id === id ? { ...l, [field]: value } : l)));
       return;
     }
     handleNewItemFieldChange(id, field, value);
   };
+  const newItemGroupOptions = Object.entries(itemGroupMap || {}).map(([id, name]) => ({ id, name: String(name) }));
   const openGridQuickAdd = () => {
     if (canGridQuickAdd) setQuickSheet({ mode: 'create', name: gridQuickAddName });
   };
@@ -293,15 +303,16 @@ const PurchasePage: React.FC = () => {
   const quickSheetLine: PurchaseItem | null | undefined = quickSheet?.mode === 'edit' ? items.find(i => i.id === quickSheet.lineId) : null;
   const handleQuickSheetSubmit = (d: QuickItemDetails) => {
     const code = (d.barcode || '').trim();
+    const extra = { unit: d.unit || 'pcs', itemGroupId: d.itemGroupId || '' };
     if (quickSheet?.mode === 'edit') {
       applyNewItemDetails(quickSheet.lineId, d);
       const lineId = quickSheet.lineId;
-      setItems(prev => prev.map(l => (l.id === lineId ? { ...l, barcode: code } : l)));
+      setItems(prev => prev.map(l => (l.id === lineId ? { ...l, barcode: code, ...extra } : l)));
       setModal({ message: `"${d.name}" details saved. It will be added to inventory when you record this purchase.`, type: State.SUCCESS });
       setTimeout(() => setModal(null), 2500);
     } else {
       const lineId = handleQuickAddItem(d.name, d);
-      if (lineId && code) setItems(prev => prev.map(l => (l.id === lineId ? { ...l, barcode: code } : l)));
+      if (lineId) setItems(prev => prev.map(l => (l.id === lineId ? { ...l, ...(code ? { barcode: code } : {}), ...extra } : l)));
     }
     setQuickSheet(null);
   };
@@ -318,8 +329,11 @@ const PurchasePage: React.FC = () => {
           extraPrice: Number(quickSheetLine.salesPrice) || 0,
           quantity: Number(quickSheetLine.quantity) || 1,
           barcode: quickSheetLine.barcode || '',
+          unit: (quickSheetLine as any).unit || 'pcs',
+          itemGroupId: (quickSheetLine as any).itemGroupId || '',
         }
-        : { name: quickSheet?.mode === 'create' ? quickSheet.name : '', tax: 0, quantity: 1, barcode: '' }}
+        : { name: quickSheet?.mode === 'create' ? quickSheet.name : '', tax: 0, quantity: 1, barcode: '', unit: 'pcs', itemGroupId: '' }}
+      groups={newItemGroupOptions}
       priceLabel="Purchase rate"
       extraLabel="Sale price"
       isNameTaken={isCatalogueName}
@@ -731,7 +745,6 @@ const PurchasePage: React.FC = () => {
 
   // Card view: a new category should always start from the top of the grid
   const gridScrollRef = useRef<HTMLDivElement>(null);
-  const chipRowRef = useHorizontalWheelScroll<HTMLDivElement>();
   useEffect(() => {
     gridScrollRef.current?.scrollTo({ top: 0 });
   }, [selectedCategory]);
@@ -1622,6 +1635,7 @@ const PurchasePage: React.FC = () => {
         initialDiscount={editModeData?.manualDiscount}
         initialExpenses={editModeData?.expenses}
         initialNarration={editModeData?.narration}
+        initialDueDate={editModeData?.dueDate}
         initialTransportDetails={editModeData?.transportDetails}
         onPaymentComplete={handleSavePurchase}
         isPartyNameEditable={!editModeData}
@@ -2132,13 +2146,13 @@ const PurchasePage: React.FC = () => {
                 <div className="hidden md:block px-5 pt-4">{renderGridSearch()}</div>
               </TutorialStep>
               <div className="hidden md:flex items-center gap-2 px-5 py-3 min-h-[58px] flex-shrink-0">
-                <div ref={chipRowRef} className="flex items-center gap-1.5 overflow-x-auto overflow-y-hidden flex-1 min-w-0 py-0.5 cursor-grab active:cursor-grabbing select-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+                <ScrollChipRow>
                   {categories.map((cat) => (
                     <button key={cat} type="button" onClick={() => setSelectedCategory(cat)} className={chipCls(selectedCategory === cat)}>
                       {cat === 'All' ? 'All' : itemGroupMap[cat] || 'uncategorized'}
                     </button>
                   ))}
-                </div>
+                </ScrollChipRow>
               </div>
 
               {/* (phone toolbar removed: search/filter/clear/more are in the header, categories are in the rail) */}
@@ -2513,7 +2527,7 @@ const PurchasePage: React.FC = () => {
       {renderModal()}
       {renderClearCartConfirm()}
       {/* Duplicate item popup */}
-      {duplicateItemPrompt && (
+      {duplicateItemPrompt && showDuplicatePrompt && (
         <div className="fixed inset-0 z-[2000] flex items-end sm:items-center justify-center bg-[rgba(2,6,24,0.45)] sm:p-4">
           <div className={`${DIALOG} text-center`}>
             <div className="mx-auto mb-4 w-12 h-12 rounded-sm flex items-center justify-center bg-[#e6eeff] text-[#155dfc]">
@@ -2645,6 +2659,8 @@ const PurchasePage: React.FC = () => {
                   onQtyUnitChange={handleQtyUnitChange}
                   onNewItemFieldChange={handleNewItemFieldChangeWithBarcode}
                   newItemExtraPrice={{ key: 'salesPrice', label: 'Sale' }}
+                  newItemUnits={NEW_ITEM_UNITS}
+                  newItemGroups={newItemGroupOptions}
                   focusLineId={focusLineId}
                   onAttachNewItem={isTutorialActive ? undefined : handleAttachNewItem}
                 />

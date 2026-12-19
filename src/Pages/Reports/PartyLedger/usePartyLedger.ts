@@ -6,9 +6,15 @@ import { clearSalesReportCache, mapReturnHistory } from '../SalesReportComponent
 import type { ReturnEntry } from '../SalesReportComponents/salesReport.utils';
 import { clearPurchaseReportCache } from '../PurchaseReportComponents/purchaseReportCache';
 import { clearOpeningBalanceCache, saveCustomerName } from '../CustomerReportComponents/customerReportCache';
-import { CUSTOMER_REMARKS_COLLECTION } from '../../../constants/customerSource';
+import {
+    CUSTOMER_REMARKS_COLLECTION,
+    CUSTOMER_PRICING_COLLECTION,
+    SUPPLIER_PRICING_COLLECTION,
+    SUPPLIER_PRICE_BOOK_COLLECTION,
+} from '../../../constants/customerSource';
 import { loadAliases, resolvePhone, groupPhones, type AliasMap } from '../CustomerReportComponents/customerAliases';
 import { formatDateForInput } from '../SalesReportComponents/salesReport.utils';
+import { loyaltyAccountRef, loyaltyLedgerCol } from '../../../lib/loyalty';
 
 export const normalizePartyNumber = (num?: string): string => {
     if (!num) return '';
@@ -928,8 +934,160 @@ export default function usePartyLedger() {
         setSuppliersMaster(prev => apply(prev, targets.includes('suppliers')));
     };
 
+    // Wrong phone number correct karta hai: bills + opening balances + master doc.
+    // Reads sirf matching docs ke. Resumable: bills pehle, master last.
+    const changePartyNumber = async (
+        party: Pick<PartySummary, 'partyNumber' | 'partyName'>,
+        newNumberRaw: string,
+    ): Promise<{ updated: number }> => {
+        const companyId = currentUser?.companyId;
+        if (!companyId) throw new Error('Company ID not found.');
+        const oldNum = normalizePartyNumber(party.partyNumber);
+        const newNum = normalizePartyNumber(newNumberRaw);
+        if (oldNum.length !== 10) throw new Error('This party has no valid number to correct.');
+        if (newNum.length !== 10) throw new Error('Enter a valid 10-digit number.');
+        if (oldNum === newNum) throw new Error('New number is the same as the old one.');
+        if ([...Object.keys(aliases), ...Object.values(aliases)].some(p => p === oldNum || p === newNum)) {
+            throw new Error('A merged number is involved. Unmerge it in the Customer report first.');
+        }
+
+        const { writeBatch, getDoc, increment, serverTimestamp } = await import('firebase/firestore');
+
+        // Naya number kisi aur party ka to nahi?
+        const nameLower = party.partyName.trim().toLowerCase();
+        for (const c of ['customers', 'suppliers']) {
+            const s = await getDoc(doc(db, 'companies', companyId, c, newNum));
+            const existing = String(s.data()?.name || '').trim().toLowerCase();
+            if (s.exists() && existing && existing !== nameLower) {
+                throw new Error(`${newNum} already belongs to "${s.data()?.name}".`);
+            }
+        }
+
+        let updated = 0;
+        for (const name of ['sales', 'purchases', 'openingBalances']) {
+            // Stored numbers can have spaces, dashes or +91, so match on the normalized number.
+            const all = await getDocs(collection(db, 'companies', companyId, name));
+            const matches = all.docs.filter(d => normalizePartyNumber(d.data().partyNumber) === oldNum);
+            for (let i = 0; i < matches.length; i += 450) {
+                const batch = writeBatch(db);
+                matches.slice(i, i + 450).forEach(d => {
+                    const data = d.data();
+                    batch.update(d.ref, {
+                        partyNumber: newNum,
+                        previousPartyNumber: data.partyNumber || oldNum,
+                        numberCorrectedAt: serverTimestamp(),
+                        // Sale docs remember which loyalty account they touched; keep it in step.
+                        ...(data.loyalty ? { 'loyalty.phone': newNum } : {}),
+                        // Shipping number follows only when it was the same as the old billing number.
+                        ...(normalizePartyNumber(data.shippingNumber) === oldNum ? { shippingNumber: newNum } : {}),
+                    });
+                });
+                await batch.commit();
+            }
+            updated += matches.length;
+        }
+        clearSalesReportCache(companyId);
+        clearPurchaseReportCache(companyId);
+        clearOpeningBalanceCache(companyId);
+
+        // Loyalty: ledger rows first, then the account (atomic merge + delete of the old one).
+        // Re-running after a failure is safe: moved rows no longer match the old phone.
+        const ledgerSnap = await getDocs(query(loyaltyLedgerCol(db, companyId), where('phone', '==', oldNum)));
+        for (let i = 0; i < ledgerSnap.docs.length; i += 450) {
+            const batch = writeBatch(db);
+            ledgerSnap.docs.slice(i, i + 450).forEach(d => batch.update(d.ref, { phone: newNum }));
+            await batch.commit();
+        }
+        const { runTransaction } = await import('firebase/firestore');
+        const oldAccRef = loyaltyAccountRef(db, companyId, oldNum);
+        const newAccRef = loyaltyAccountRef(db, companyId, newNum);
+        await runTransaction(db, async (tx) => {
+            const [oldAcc, newAcc] = await Promise.all([tx.get(oldAccRef), tx.get(newAccRef)]);
+            if (!oldAcc.exists()) return;
+            const o = oldAcc.data();
+            const n = newAcc.exists() ? newAcc.data() : {};
+            tx.set(newAccRef, {
+                phone: newNum,
+                name: n.name || o.name || '',
+                balance: (Number(n.balance) || 0) + (Number(o.balance) || 0),
+                lifetimeEarned: (Number(n.lifetimeEarned) || 0) + (Number(o.lifetimeEarned) || 0),
+                lifetimeRedeemed: (Number(n.lifetimeRedeemed) || 0) + (Number(o.lifetimeRedeemed) || 0),
+                updatedAt: serverTimestamp(),
+                ...(newAcc.exists() ? {} : { createdAt: o.createdAt ?? serverTimestamp() }),
+            }, { merge: true });
+            tx.delete(oldAccRef);
+        });
+
+        // Master docs: doc ID = phone, isliye naya doc banao, balances jodo, purana hatao.
+        for (const c of ['customers', 'suppliers']) {
+            const oldRef = doc(db, 'companies', companyId, c, oldNum);
+            const newRef = doc(db, 'companies', companyId, c, newNum);
+            const [oldSnap, newSnap] = await Promise.all([getDoc(oldRef), getDoc(newRef)]);
+            if (!oldSnap.exists()) continue;
+            const { creditBalance, debitBalance, dueBalance, createdAt, ...rest } = oldSnap.data();
+            const payload: Record<string, any> = {
+                ...rest,
+                number: newNum,
+                ...(normalizePartyNumber(rest.shippingNumber) === oldNum ? { shippingNumber: newNum } : {}),
+            };
+            if (creditBalance) payload.creditBalance = increment(Number(creditBalance));
+            if (debitBalance) payload.debitBalance = increment(Number(debitBalance));
+            if (dueBalance) payload.dueBalance = increment(Number(dueBalance));
+            if (!newSnap.exists() && createdAt) payload.createdAt = createdAt;
+            const batch = writeBatch(db);
+            batch.set(newRef, payload, { merge: true });
+            batch.delete(oldRef);
+            await batch.commit();
+        }
+
+        // Personal remark (doc id = phone). If the new number already has one, keep both texts.
+        const oldRemarkRef = doc(db, 'companies', companyId, CUSTOMER_REMARKS_COLLECTION, oldNum);
+        const oldRemark = await getDoc(oldRemarkRef);
+        if (oldRemark.exists()) {
+            const newRemarkRef = doc(db, 'companies', companyId, CUSTOMER_REMARKS_COLLECTION, newNum);
+            const newRemark = await getDoc(newRemarkRef);
+            const o = oldRemark.data();
+            const n = newRemark.exists() ? newRemark.data() : {};
+            const oldText = String(o.remark || '').trim();
+            const newText = String(n.remark || '').trim();
+            const merged = !newText ? oldText : (!oldText || newText.includes(oldText)) ? newText : `${newText} · ${oldText}`;
+            const batch = writeBatch(db);
+            batch.set(newRemarkRef, { ...o, ...n, number: newNum, remark: merged }, { merge: true });
+            batch.delete(oldRemarkRef);
+            await batch.commit();
+        }
+
+        // Pricing docs (customer discounts / tier, supplier discounts / price book). Doc id = phone.
+        // Moved only when the new number has none yet, so existing pricing on the target is never overwritten.
+        for (const coll of [CUSTOMER_PRICING_COLLECTION, SUPPLIER_PRICING_COLLECTION, SUPPLIER_PRICE_BOOK_COLLECTION]) {
+            const oldRef = doc(db, 'companies', companyId, coll, oldNum);
+            const oldSnap = await getDoc(oldRef);
+            if (!oldSnap.exists()) continue;
+            const newRef = doc(db, 'companies', companyId, coll, newNum);
+            if ((await getDoc(newRef)).exists()) continue;
+            const batch = writeBatch(db);
+            batch.set(newRef, oldSnap.data());
+            batch.delete(oldRef);
+            await batch.commit();
+        }
+
+        // Local state turant update
+        const remap = <T extends { partyNumber: string }>(arr: T[]) =>
+            arr.map(x => (normalizePartyNumber(x.partyNumber) === oldNum ? { ...x, partyNumber: newNum } : x));
+        setTransactions(remap);
+        setOpeningBalances(remap);
+        const remapMaster = (prev: MasterRecord[]) =>
+            prev.map(m => (normalizePartyNumber(m.number) === oldNum ? { ...m, number: newNum } : m));
+        setCustomersMaster(remapMaster);
+        setSuppliersMaster(remapMaster);
+        setSelectedPartyName(prev => (prev && normalizePartyNumber(prev) === oldNum ? newNum : prev));
+
+        return { updated };
+    };
+
     return {
         updatePartyDetails,
+        changePartyNumber,
         isLoading, authLoading, error,
         companyId: currentUser?.companyId,
         updateTransactionLocally,

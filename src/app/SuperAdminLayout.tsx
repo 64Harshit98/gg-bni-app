@@ -12,6 +12,11 @@ import { companyStatus, loadCompanies, loadTicketSummary } from '../Pages/Accoun
 
 type NavItem = { label: string; to: string; icon: React.ElementType; end?: boolean };
 
+const BADGE_META: Record<string, { title: string; cls: string }> = {
+  [ROUTES.SUPER_ADMIN]: { title: 'Plans expiring within 7 days', cls: 'bg-amber-100 text-amber-800' },
+  [ROUTES.SUPPORT_TICKET]: { title: 'Open tickets', cls: 'bg-red-100 text-red-700' },
+};
+
 const NAV_GROUPS: { title?: string; items: NavItem[] }[] = [
   {
     items: [{ label: 'Dashboard', to: ROUTES.SUPER_ADMINHUB, icon: LayoutGrid, end: true }],
@@ -20,7 +25,7 @@ const NAV_GROUPS: { title?: string; items: NavItem[] }[] = [
     title: 'Customers',
     items: [
       { label: 'Companies', to: ROUTES.SUPER_ADMIN, icon: Building2 },
-      { label: 'Billing Activity', to: ROUTES.SUPER_ADMIN_BILLING, icon: Receipt },
+      { label: 'Usage Activity', to: ROUTES.SUPER_ADMIN_BILLING, icon: Receipt },
     ],
   },
   {
@@ -84,15 +89,15 @@ const SuperAdminLayout: React.FC = () => {
   const sidebar = (
     <div className="flex flex-col h-full">
       <div className="px-5 pt-6 pb-5">
-        <p className="text-2xl font-semibold tracking-wide text-blue-600 leading-none">SELLAR</p>
+        <p className="text-2xl font-bold tracking-wide text-blue-600 leading-none">SELLAR</p>
         <p className="text-[11px] font-semibold tracking-[0.15em] text-gray-500 mt-1">SUPER ADMIN</p>
       </div>
 
-            <nav className="flex-1 px-3 overflow-y-auto">
+      <nav className="flex-1 px-3 overflow-y-auto">
         {NAV_GROUPS.map((group, gi) => (
           <div key={group.title || gi} className={gi > 0 ? 'mt-4' : ''}>
             {group.title && (
-              <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-gray-400">{group.title}</p>
+              <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-gray-500">{group.title}</p>
             )}
             <div className="space-y-1">
               {group.items.map(({ label, to, icon: Icon, end }) => (
@@ -101,17 +106,18 @@ const SuperAdminLayout: React.FC = () => {
                   to={to}
                   end={end}
                   className={({ isActive }) =>
-                    `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${isActive
-                      ? 'bg-blue-50 text-blue-700'
-                      : 'text-gray-700 hover:bg-gray-100'}`
+                    `relative flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${isActive
+                      ? 'bg-blue-50 text-blue-700 font-semibold before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:rounded-full before:bg-blue-600'
+                      : 'font-medium text-gray-700 hover:bg-gray-100'}`
                   }
                 >
                   <Icon className="w-[18px] h-[18px] shrink-0" strokeWidth={1.8} />
                   <span className="truncate flex-1">{label}</span>
-                  {!!badges[to] && (
+                  {!!badges[to] && BADGE_META[to] && (
                     <span
-                      title={to === ROUTES.SUPPORT_TICKET ? 'Open tickets' : 'Plans expiring within 7 days'}
-                      className={`text-[11px] font-bold rounded-full min-w-[20px] h-5 px-1.5 flex items-center justify-center ${to === ROUTES.SUPPORT_TICKET ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}
+                      title={BADGE_META[to].title}
+                      aria-label={`${badges[to]}: ${BADGE_META[to].title}`}
+                      className={`text-[11px] font-bold rounded-full min-w-[20px] h-5 px-1.5 flex items-center justify-center ${BADGE_META[to].cls}`}
                     >
                       {badges[to]}
                     </span>
@@ -123,7 +129,7 @@ const SuperAdminLayout: React.FC = () => {
         ))}
       </nav>
 
-      <div className="m-3 p-3 rounded-lg bg-gray-50 flex items-center gap-3">
+      <div className="m-3 p-3 rounded-lg bg-gray-50 border border-gray-100 flex items-center gap-3">
         <div className="w-9 h-9 rounded-full bg-blue-600 text-white flex items-center justify-center font-semibold shrink-0">
           {initial}
         </div>

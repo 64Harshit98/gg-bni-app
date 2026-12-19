@@ -110,6 +110,8 @@ export interface SalesInvoice {
     tierVerification?: SaleTierVerification | null;
     expenses?: { id?: string | number; name: string; amount: number }[];
     narration?: string;
+    /** YYYY-MM-DD by which the due is expected (optional). */
+    dueDate?: string;
     transportDetails?: any;
     userId?: string;
     companyId?: string;

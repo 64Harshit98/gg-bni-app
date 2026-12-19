@@ -11,6 +11,7 @@ import { printPdf } from '../lib/print/pdfPreviewPrint';
 import { splitAddOns, nameWithBase, reserveAddOnSpace, drawAddOnText } from './addOnText';
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from './textToImage';
 import { loyaltyBillLine, type BillLoyalty } from './loyaltyBillLine';
+import { resolveVisibleColumns, normalizeExtras, type ColKey, type PdfColumns, type PdfExtras } from '../Pages/utils/invcoiceColumns';
 
 export interface InvoiceData {
   printFormat?: 'A4' | 'THERMAL58' | 'THERMAL80' | 'A5';
@@ -35,6 +36,9 @@ export interface InvoiceData {
   enableDiscount2?: boolean;
   upiId?: string;
   ifscCode?: number;
+    pdfColumns?: PdfColumns;
+  thermalColumns?: PdfColumns;
+  pdfExtras?: PdfExtras;
 
   billTo: {
     name: string;
@@ -244,6 +248,10 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
   const hasZeroMrp = data.items.some(item => !item.listPrice || item.listPrice === 0);
   const priceHeader = hasZeroMrp ? 'Sale Price' : 'MRP';
 
+  const visibleCols: ColKey[] = resolveVisibleColumns(data.pdfColumns, { showTaxColumns, showImages, hasZeroMrp });
+  const nameCol = visibleCols.indexOf('name');
+  const imageCol = visibleCols.indexOf('image');
+
   const taxBreakdown: Record<string, { taxable: number, cgst: number, sgst: number, igst: number }> = {};
 
   // 1. Calculate proportional scales for Bill Discount
@@ -350,23 +358,24 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
     // // Item points of this line ('-' when it earns none)
     // const pointsCell = Number(item.itemPoints) > 0 ? String(Math.round(Number(item.itemPoints))) : '-';
 
-    // Unified Columns
-    if (!showTaxColumns) {
-      const row: any[] = [
-        item.sno, nameCell, item.hsn || (item as any).hsnSac || '', qty, item.unit || 'PCS',
-        mrp.toFixed(2), itemDiscDisplay, billDisc.toFixed(2), finalAmount.toFixed(2)
-      ];
-      if (showImages) row.splice(1, 0, '');
-      return row;
-    }
-
-    const row: any[] = [
-      item.sno, nameCell, item.hsn || (item as any).hsnSac || '', qty, item.unit || 'PCS',
-      mrp.toFixed(2), itemDiscDisplay, billDisc.toFixed(2), taxableAmt.toFixed(2),
-      isComposition ? '-' : `${taxRate}%`, isComposition ? '-' : taxAmt.toFixed(2), finalAmount.toFixed(2)
-    ];
-    if (showImages) row.splice(1, 0, ''); // NEW
-    return row;
+    // One value per possible column; only the visible ones are printed
+    const cells: Record<ColKey, any> = {
+      sno: item.sno,
+      image: '',
+      name: nameCell,
+      hsn: item.hsn || (item as any).hsnSac || '',
+      qty,
+      unit: item.unit || 'PCS',
+      price: mrp.toFixed(2),
+      salePrice: effectiveUnitRate.toFixed(2),
+      discount: itemDiscDisplay,
+      billDisc: billDisc.toFixed(2),
+      taxable: taxableAmt.toFixed(2),
+      taxRate: isComposition ? '-' : `${taxRate}%`,
+      taxAmt: isComposition ? '-' : taxAmt.toFixed(2),
+      amount: finalAmount.toFixed(2),
+    };
+    return visibleCols.map(k => cells[k]);
   });
 
   // Emoji / non-Latin text -> pre-rendered once as an image (jsPDF fonts can't draw it)
@@ -432,15 +441,21 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
 
   // Calculate currentDue based on the PDF's internal invoiceTotal minus payments.
   const currentDue = settledAmount;
+    const extras = normalizeExtras(data.pdfExtras);
   const creditNoteBal = Number(data.creditNoteBalance) || 0;
-  const hasCreditNote = creditNoteBal > 0;
+  const hasCreditNote = extras.creditBalance && creditNoteBal > 0;
   const totalDue = prevBal + currentDue;
   // prevBal can be negative for a "Both" party (you owe them on purchases) — still show it
-  const hasPrevOrDue = prevBal !== 0 || currentDue > 0;
+  const hasPrevOrDue = extras.balance && (prevBal !== 0 || currentDue > 0);
   const showBalanceBox = hasPrevOrDue || hasCreditNote;
-  const creditNoteUsed = Number(data.creditNoteUsed) || 0;
-  const creditNoteIssued = Number(data.creditNoteIssued) || 0;
-  const wordsH = showBalanceBox ? (hasCreditNote ? 18 : 12) : 8;
+  const creditNoteUsed = extras.creditNote ? (Number(data.creditNoteUsed) || 0) : 0;
+  const creditNoteIssued = extras.creditNote ? (Number(data.creditNoteIssued) || 0) : 0;
+  // Rows of the box on the right of "Amount in words" — only the ones switched on
+  const balanceRows: { label: string; value: number; bold?: boolean }[] = [];
+  if (hasPrevOrDue) balanceRows.push({ label: 'Previous Balance :', value: prevBal });
+  if (hasCreditNote) balanceRows.push({ label: 'Credit Note Bal. :', value: creditNoteBal });
+  if (hasPrevOrDue) balanceRows.push({ label: 'Total Balance Due :', value: totalDue, bold: true });
+  const wordsH = showBalanceBox ? Math.max(8, balanceRows.length * 6) : 8;
   const leftColW = contentWidth - (showBalanceBox ? 70 : 0);
 
   // ==========================================
@@ -604,30 +619,26 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
     if (isDuplicate) doc.addPage();
     let cursorY = drawHeaderAndParties(isDuplicate);
 
-    const fullTaxHeaders = showImages
-      ? (isIgst
-        ? ['S.N.', 'Image', 'Items', 'HSN', 'Qty', 'Unit', priceHeader, 'Discount', 'Bill Disc.', 'Subtotal', 'IGST', 'IGST Amt', 'Amount']
-        : ['S.N.', 'Image', 'Items', 'HSN', 'Qty', 'Unit', priceHeader, 'Discount', 'Bill Disc.', 'Subtotal', 'GST', 'GST Amt', 'Amount'])
-      : (isIgst
-        ? ['S.N.', 'Items', 'HSN', 'Qty', 'Unit', priceHeader, 'Discount', 'Bill Disc.', 'Subtotal', 'IGST', 'IGST Amt', 'Amount']
-        : ['S.N.', 'Items', 'HSN', 'Qty', 'Unit', priceHeader, 'Discount', 'Bill Disc.', 'Subtotal', 'GST', 'GST Amt', 'Amount']);
+    const headerLabel: Record<ColKey, string> = {
+      sno: 'S.N.', image: 'Image', name: 'Items', hsn: 'HSN', qty: 'Qty', unit: 'Unit',
+      price: priceHeader, salePrice: 'Sale Price', discount: 'Discount', billDisc: 'Bill Disc.',
+      taxable: 'Subtotal', taxRate: isIgst ? 'IGST' : 'GST', taxAmt: isIgst ? 'IGST Amt' : 'GST Amt',
+      amount: 'Amount',
+    };
 
-    const noTaxHeaders = showImages
-      ? ['S.N.', 'Image', 'Items', 'HSN', 'Qty', 'Unit', priceHeader, 'Discount', 'Bill Disc.', 'Amount']
-      : ['S.N.', 'Items', 'HSN', 'Qty', 'Unit', priceHeader, 'Discount', 'Bill Disc.', 'Amount'];
-
-    // NEW: image column ke wajah se baaki columns ka index +1 shift hota hai
-    const activeColumnStyles = showImages
-      ? (showTaxColumns
-        ? { 0: { cellWidth: 8 }, 1: { cellWidth: 15 }, 2: { cellWidth: 'auto', minCellWidth: 38, halign: 'left' }, 3: { cellWidth: 15, fontSize: 7, cellPadding: 0.5 }, 12: { cellWidth: 18, halign: 'right' } }
-        : { 0: { cellWidth: 8 }, 1: { cellWidth: 15 }, 2: { cellWidth: 'auto', minCellWidth: 38, halign: 'left' }, 3: { cellWidth: 15, fontSize: 7, cellPadding: 0.5 }, 9: { cellWidth: 20, halign: 'right' } })
-      : (showTaxColumns
-        ? { 0: { cellWidth: 8 }, 1: { cellWidth: 'auto', minCellWidth: 38, halign: 'left' }, 2: { cellWidth: 15, fontSize: 7, cellPadding: 0.5 }, 11: { cellWidth: 18, halign: 'right' } }
-        : { 0: { cellWidth: 8 }, 1: { cellWidth: 'auto', minCellWidth: 38, halign: 'left' }, 2: { cellWidth: 15, fontSize: 7, cellPadding: 0.5 }, 8: { cellWidth: 20, halign: 'right' } });
+    // Styles follow the column key, not a fixed position
+    const activeColumnStyles: Record<number, any> = {};
+    visibleCols.forEach((k, i) => {
+      if (k === 'sno') activeColumnStyles[i] = { cellWidth: 8 };
+      if (k === 'image') activeColumnStyles[i] = { cellWidth: 15 };
+      if (k === 'name') activeColumnStyles[i] = { cellWidth: 'auto', minCellWidth: 38, halign: 'left' };
+      if (k === 'hsn') activeColumnStyles[i] = { cellWidth: 15, fontSize: 7, cellPadding: 0.5 };
+      if (k === 'amount') activeColumnStyles[i] = { cellWidth: showTaxColumns ? 18 : 20, halign: 'right' };
+    });
 
     autoTable(doc, {
       startY: cursorY,
-      head: [showTaxColumns ? fullTaxHeaders : noTaxHeaders],
+      head: [visibleCols.map(k => headerLabel[k])],
       body: tableBody,
       theme: 'grid',
       styles: {
@@ -646,7 +657,6 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
       },
       // NEW: har item ki photo "Image" column (index 1) me draw karo
       didParseCell: (h: any) => {
-        const nameCol = showImages ? 2 : 1;
         if (h.section === 'body' && h.column.index === nameCol && nameImgs[h.row.index]) {
           const img = nameImgs[h.row.index]!;
           h.cell.styles.minCellWidth = img.widthMm + 2;
@@ -655,7 +665,6 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
         reserveAddOnSpace(h, nameCol, addOnTexts);
       },
       didDrawCell: (hookData: any) => {
-        const nameCol = showImages ? 2 : 1;
         if (hookData.section === 'body' && hookData.column.index === nameCol) {
           const img = nameImgs[hookData.row.index];
           if (img) {
@@ -668,7 +677,7 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
           }
         }
         drawAddOnText(doc, hookData, nameCol, addOnTexts);
-        if (showImages && hookData.column.index === 1 && hookData.section === 'body') {
+        if (imageCol >= 0 && hookData.column.index === imageCol && hookData.section === 'body') {
           const item = data.items[hookData.row.index];
           const imgSize = 12;
           const x = hookData.cell.x + (hookData.cell.width - imgSize) / 2;
@@ -746,7 +755,7 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
     // --- ADVANCE & SETTLED AMOUNT ---
     if (paidAmount > 0) {
       const paidBlockTop = finalY;
-      const methods = (data.paymentBreakdown || []).filter(m => Number(m.amount) > 0);
+            const methods = extras.paymentMethods ? (data.paymentBreakdown || []).filter(m => Number(m.amount) > 0) : [];
       // Amount Paid + (Credit Note) + Balance Due
       const rowsInBlock = 2 + (creditNoteUsed > 0 ? 1 : 0);
 
@@ -846,19 +855,15 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
     doc.rect(startX, finalY, contentWidth, wordsH);
     doc.setFontSize(9); doc.setFont('helvetica', 'bold');
     doc.text(`Rs. ${convertNumberToWords(invoiceTotal)}`, startX + 2, finalY + (showBalanceBox ? 7 : 5.5));
-    if (showBalanceBox) {
+        if (showBalanceBox) {
       const divX = startX + leftColW;
-      const totalRowY = hasCreditNote ? 16.5 : 10;
-      doc.line(divX, finalY, divX, finalY + wordsH); doc.line(divX, finalY + 6, endX, finalY + 6);
-      if (hasCreditNote) doc.line(divX, finalY + 12, endX, finalY + 12);
-      doc.setFont('helvetica', 'normal'); doc.text('Previous Balance :', divX + 2, finalY + 4.5);
-      doc.text(prevBal.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 4.5, { align: 'right' });
-      if (hasCreditNote) {
-        doc.text('Credit Note Bal. :', divX + 2, finalY + 10.5);
-        doc.text(creditNoteBal.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 10.5, { align: 'right' });
-      }
-      doc.setFont('helvetica', 'bold'); doc.text('Total Balance Due :', divX + 2, finalY + totalRowY);
-      doc.text(totalDue.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + totalRowY, { align: 'right' });
+      doc.line(divX, finalY, divX, finalY + wordsH);
+      balanceRows.forEach((r, i) => {
+        if (i > 0) doc.line(divX, finalY + i * 6, endX, finalY + i * 6);
+        doc.setFont('helvetica', r.bold ? 'bold' : 'normal');
+        doc.text(r.label, divX + 2, finalY + i * 6 + 4.5);
+        doc.text(r.value.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + i * 6 + 4.5, { align: 'right' });
+      });
     }
     finalY += wordsH;
 
@@ -874,7 +879,7 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
     // }
 
     const loyaltyLine = loyaltyBillLine(data.loyalty);
-    if (loyaltyLine && !isEstimate) {
+        if (loyaltyLine && !isEstimate && extras.loyalty) {
       doc.rect(startX, finalY, contentWidth, 6);
       doc.setFontSize(8); doc.setFont('helvetica', 'normal');
       doc.text(loyaltyLine, startX + 2, finalY + 4.2);

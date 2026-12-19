@@ -24,10 +24,11 @@ import {
     FiLock,
     FiSearch,
     FiArrowUp,
-       FiTrendingUp,
+    FiTrendingUp,
     FiFileText,
     FiDollarSign,
     FiTruck,
+    FiCopy,
 } from 'react-icons/fi';
 import { Search } from 'lucide-react';
 import { ResetSettingsButton } from '../../Components/ResetSettingsButton';
@@ -55,8 +56,10 @@ export interface PurchaseSettings {
     // false (default) = items stay at their original position.
     cardSelectedOnTop?: boolean;
     enableGodownAssignment?: boolean;
-        enablePriceChangeAlert?: boolean;
+    enablePriceChangeAlert?: boolean;
     enableSupplierPricing?: boolean;
+       showDuplicateItemPrompt?: boolean;
+    duplicateItemAction?: 'increase' | 'new_line';
     enableNarration?: boolean;
     enableExtraExpense?: boolean;
     enableTransportDetails?: boolean;
@@ -81,9 +84,11 @@ export const getDefaultPurchaseSettings = (companyId: string): PurchaseSettings 
     cardViewWithPhoto: true,
     cardSelectedOnTop: false,
     enableGodownAssignment: false,
-       enablePriceChangeAlert: true,
+    enablePriceChangeAlert: true,
     enableSupplierPricing: false,
-        enableNarration: false,
+       showDuplicateItemPrompt: true,
+    duplicateItemAction: 'increase',
+    enableNarration: false,
     enableExtraExpense: false,
     enableTransportDetails: false,
 });
@@ -369,7 +374,8 @@ const PurchaseSettingsPage: React.FC = () => {
     const rowGodown = secBehaviour || m('godown assignment pay now stock shop warehouse');
     const rowPriceAlert = secBehaviour || m('price change alert last rate supplier rate changed');
     const rowSupplierPricing = secBehaviour || m('supplier wise fixed discount party pricing structure');
-          const showBehaviour = rowBarcode || rowDisc2 || rowGodown || rowPriceAlert || rowSupplierPricing;
+    const rowDupPrompt = secBehaviour || m('duplicate item already in cart popup ask quantity');
+    const showBehaviour = rowBarcode || rowDisc2 || rowGodown || rowPriceAlert || rowSupplierPricing || rowDupPrompt;
 
     const secExtras = m('bill extras extra details in the pay supplier pop-up');
     const rowNarration = secExtras || m('narration note remarks on bill');
@@ -709,7 +715,7 @@ const PurchaseSettingsPage: React.FC = () => {
                             )}
 
                             {/* Defaults & Behavior + Required Fields */}
-                                                       {(showBehaviour || showRequired || showExtras) && (
+                            {(showBehaviour || showRequired || showExtras) && (
                                 <div className="grid grid-cols-1 items-start gap-3 md:gap-4 xl:grid-cols-2">
                                     {showBehaviour && (
                                         <SettingsCard
@@ -766,14 +772,49 @@ const PurchaseSettingsPage: React.FC = () => {
                                                     label="Supplier-wise fixed discount"
                                                     description="When you pick a supplier, their fixed discount (set in Party pricing → Purchase) is applied automatically: % off MRP for items with MRP, their fixed rate for items without MRP. Undo puts the normal rates back."
                                                     checked={settings.enableSupplierPricing ?? false}
-                                                                                                        onChange={(checked) => handleCheckboxChange('enableSupplierPricing', checked)}
+                                                    onChange={(checked) => handleCheckboxChange('enableSupplierPricing', checked)}
                                                 />
                                             )}
-                                           
+                                                                                       {rowDupPrompt && (
+                                                <ToggleRow
+                                                    id="duplicate-item-prompt"
+                                                    icon={<FiCopy size={16} />}
+                                                    label="Ask when item is already in cart"
+                                                    description="On: adding the same item again shows a popup to increase the quantity or add a new line. Off: no popup, and the option below is used automatically."
+                                                    checked={settings.showDuplicateItemPrompt ?? true}
+                                                    onChange={(checked) => handleCheckboxChange('showDuplicateItemPrompt', checked)}
+                                                />
+                                            )}
+                                            {rowDupPrompt && !(settings.showDuplicateItemPrompt ?? true) && (
+                                                <div className="grid gap-3 px-4 py-3.5 md:px-[18px]">
+                                                    <div>
+                                                        <OptionTitle icon={<FiCopy size={16} />}>When item is already in cart</OptionTitle>
+                                                        <p className="mt-0.5 text-xs leading-[18px] text-[#5b6b86]">
+                                                            Choose what happens when the same item is added again by search or scan.
+                                                        </p>
+                                                    </div>
+                                                    <div className="flex gap-0.5 rounded-[11px] border border-[#dfe6fb] bg-[#f5f7ff] p-[3px]" role="group" aria-label="When item is already in cart">
+                                                        {([['increase', 'Increase quantity'], ['new_line', 'Add as new line']] as const).map(([val, label]) => {
+                                                            const active = (settings.duplicateItemAction ?? 'increase') === val;
+                                                            return (
+                                                                <button
+                                                                    key={val}
+                                                                    type="button"
+                                                                    aria-pressed={active}
+                                                                    onClick={() => handleChange('duplicateItemAction', val)}
+                                                                    className={`h-9 flex-1 rounded-sm text-sm font-medium transition-colors ${FOCUS_RING} ${active ? 'bg-[#0f172b] text-white' : 'text-[#45556c] hover:text-[#0f172b]'}`}
+                                                                >
+                                                                    {label}
+                                                                </button>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                </div>
+                                            )}
                                         </SettingsCard>
                                     )}
 
-                                                                       {(showRequired || showExtras) && (
+                                    {(showRequired || showExtras) && (
                                         <div className="grid gap-3 md:gap-4">
                                             {showRequired && (
                                                 <SettingsCard

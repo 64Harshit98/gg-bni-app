@@ -515,8 +515,22 @@ export const usePurchaseCart = ({
         const tierId = tier?.id;
         const existingMatches = items.filter(i => i.productId === item.id && (i.tierId || undefined) === tierId);
 
-        if (existingMatches.length > 0) {
-            setDuplicateItemPrompt({ item, existingCount: existingMatches.length, tier });
+                if (existingMatches.length > 0) {
+            // Purchase Settings: "Ask when item is already in cart" (default ON)
+            if (purchaseSettings?.showDuplicateItemPrompt ?? true) {
+                setDuplicateItemPrompt({ item, existingCount: existingMatches.length, tier });
+            } else if (purchaseSettings?.duplicateItemAction === 'new_line') {
+                // Setting OFF + "Add as new line"
+                addItemToCart(item, tier);
+            } else {
+                // Setting OFF + "Increase quantity"
+                const lastAdded = existingMatches.reduce((latest, current) =>
+                    (current.addedAt || 0) > (latest.addedAt || 0) ? current : latest
+                );
+                setItems(prev => prev.map(i =>
+                    i.id === lastAdded.id ? { ...i, quantity: (Number(i.quantity) || 1) + 1 } : i
+                ));
+            }
             return;
         }
 

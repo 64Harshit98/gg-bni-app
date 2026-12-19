@@ -69,6 +69,10 @@ export const useSalesCart = ({
     const draftKey = companyId ? `sales_cart_draft_${companyId}` : null; // 👈 NEW
     // Sales Settings: take the item's discount off the sale price instead of MRP (see sales.discountBase.ts)
     const discountOnSalePrice = !!salesSettings?.discountOnSalePrice;
+    // Sales Settings: ask before adding an item that is already in the cart (default ON)
+    const askOnDuplicate = salesSettings?.showDuplicateItemPrompt ?? true;
+    // Used only when the prompt is OFF: add a separate line instead of increasing quantity
+    const duplicateAsNewLine = !askOnDuplicate && salesSettings?.duplicateItemAction === 'new_line';
 
     const [items, setItems] = useState<SalesItem[]>(() => {
         if (isEditMode || !draftKey) return []; // 👈 companyId aane tak draft mat uthao
@@ -424,13 +428,15 @@ export const useSalesCart = ({
         const matches = items.filter(i => i.productId === item.id && !i.tierId && (i.addOnKey || '') === key);
 
         // List view: same item with the same add-ons asks "increase quantity or add as new line"
-        if (matches.length > 0 && askIfDuplicate) {
+        // (only when the "Ask when item is already in cart" setting is ON)
+        if (matches.length > 0 && askIfDuplicate && askOnDuplicate) {
             setDuplicateItemPrompt({ item, existingCount: matches.length, addOns });
             setGridSearchQuery('');
             return;
         }
 
-        if (matches.length > 0) {
+        // Increase quantity (skipped when the setting says "Add as new line")
+        if (matches.length > 0 && !duplicateAsNewLine) {
             const lastAdded = matches.reduce((latest, current) =>
                 (current.addedAt || 0) > (latest.addedAt || 0) ? current : latest
             );
@@ -466,7 +472,21 @@ export const useSalesCart = ({
         const existingMatches = items.filter(i => i.productId === selectedItem.id && (i.tierId || undefined) === tierId && !i.addOnKey);
 
         if (existingMatches.length > 0) {
-            setDuplicateItemPrompt({ item: selectedItem, existingCount: existingMatches.length, tier });
+            if (askOnDuplicate) {
+                // Setting ON: ask the user
+                setDuplicateItemPrompt({ item: selectedItem, existingCount: existingMatches.length, tier });
+            } else if (duplicateAsNewLine) {
+                // Setting OFF + "Add as new line"
+                addItemToCart(selectedItem, tier);
+            } else {
+                // Setting OFF + "Increase quantity"
+                const lastAdded = existingMatches.reduce((latest, current) =>
+                    (current.addedAt || 0) > (latest.addedAt || 0) ? current : latest
+                );
+                setItems(prev => prev.map(i =>
+                    i.id === lastAdded.id ? applyQuantity(i, (Number(i.quantity) || 0) + 1) : i
+                ));
+            }
             setGridSearchQuery('');
             return;
         }
@@ -538,7 +558,8 @@ export const useSalesCart = ({
     const addScannedItem = (item: Item, tier?: PriceTier) => {
         const tierId = tier?.id;
         const matches = items.filter(i => i.productId === item.id && (i.tierId || undefined) === tierId && !i.addOnKey);
-        if (matches.length === 0) {
+        // No match, or setting says "Add as new line" -> separate line
+        if (matches.length === 0 || duplicateAsNewLine) {
             addItemToCart(item, tier);
             return;
         }

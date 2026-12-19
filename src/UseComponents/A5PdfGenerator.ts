@@ -9,6 +9,7 @@ import { splitAddOns, reserveAddOnSpace, nameWithBase, drawAddOnText } from './a
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from './textToImage';
 import { loyaltyBillLine } from './loyaltyBillLine';
 import { settleBillTotal, sumExpenses } from './billTotals';
+import { resolveVisibleColumns, normalizeExtras, A5_COLUMNS, type ColKey } from '../Pages/utils/invcoiceColumns';
 
 const compressBase64Image = (
     base64: string,
@@ -523,6 +524,29 @@ export const generateA5Invoice = async (
             return needsImageText(t) ? textToImage(t, NAME_IMG_W, 8, true) : null;
         });
 
+        // --- Column manager: which columns this customer wants ---
+        const cols: ColKey[] = resolveVisibleColumns(data.pdfColumns, {
+            showTaxColumns: !resolvedIsEstimate,
+            showImages: hasImages,
+            hasZeroMrp: data.items.some((i: any) => !Number(i.listPrice)),
+            allowed: A5_COLUMNS,
+        });
+        const nameCol = cols.indexOf('name');
+        const imageCol = cols.indexOf('image');
+        const fmt2 = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const headLabel: Record<string, string> = {
+            sno: 'S. No.', image: 'Image', name: 'Product', qty: 'Qty.', price: 'Price',
+            salePrice: 'Sale Price', discount: 'Discount',
+            taxRate: isIgst ? 'IGST (%)' : 'GST (%)', taxAmt: isIgst ? 'IGST Amt' : 'GST Amt',
+            amount: 'Amount',
+        };
+        const columnStyles: Record<number, any> = {};
+        cols.forEach((k, i) => {
+            if (k === 'sno') columnStyles[i] = { cellWidth: 11 };
+            if (k === 'image') columnStyles[i] = { cellWidth: 14, halign: 'center' };
+            if (k === 'name') columnStyles[i] = { halign: 'left', cellWidth: 'auto', minCellWidth: hasImages ? 36 : 42 };
+        });
+
         // GRAND TOTAL is the bill's saved total — not reduced by the advance (that's the
         // balance due, shown by the QR). Recomputed only for estimates or when no total was saved.
         const { total: finalTotalAmountToPrint } = settleBillTotal({
@@ -539,9 +563,11 @@ export const generateA5Invoice = async (
         // const billPointsTotal = isExplicitEstimate
         //     ? 0
         //     : processedItems.reduce((s, p) => s + (Math.round(Number(p.itemPoints)) || 0), 0);
-        const footSpan = resolvedIsEstimate ? (hasImages ? 6 : 5) : (hasImages ? 8 : 7);
+        const footSpan = cols.length - 1;   // everything except the Amount column
         // Loyalty line (same text as before) now sits in the table as a thin row too
-        const loyaltyFootText = isExplicitEstimate ? '' : loyaltyBillLine(data.loyalty);
+                const loyaltyFootText = (isExplicitEstimate || !normalizeExtras(data.pdfExtras).loyalty)
+            ? ''
+            : loyaltyBillLine(data.loyalty);
         const thinRowStyles = {
             halign: "left",
             textColor: [0, 0, 0],
@@ -593,55 +619,28 @@ export const generateA5Invoice = async (
                 valign: 'middle',
                 minCellHeight: hasImages ? 18 : 10
             },
-            columnStyles: hasImages
-                ? {
-                    0: { cellWidth: 11 },
-                    1: { cellWidth: 14, halign: "center" },
-                    2: { cellWidth: 36, halign: "left" }
-                }
-                : {
-                    0: { cellWidth: 11 },
-                    1: { cellWidth: 42, halign: "left" }
-                },
-            head: [[
-                "S. No.",
-                ...(hasImages ? ["Image"] : []),
-                "Product",
-                "Qty.",
-                "Price",
-                "Discount",
-                ...(resolvedIsEstimate ? [] : [isIgst ? "IGST (%)" : "GST (%)", isIgst ? "IGST Amt" : "GST Amt"]),
-                "Amount"
-            ]],
-            body: processedItems.map((item, i) => [
-                item.sno,
-                ...(hasImages ? [""] : []),
-                nameImgs[i] ? "" : `${item.name} (${item.totalPcs} ${item.unit})`,
-                item.qty,
-                item.rawPrice.toFixed(2),
-                isPctDiscount
-                    ? `${Number(item.discountPct.toFixed(2))}%`
-                    : item.discountAmt.toLocaleString("en-IN", {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2
-                    }),
-                ...(resolvedIsEstimate ? [] : [
-                    `${item.effectiveTaxRate}%`,
-                    item.taxAmt.toLocaleString("en-IN", {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2
-                    })
-                ]),
-                item.finalRowTotal.toLocaleString("en-IN", {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2
-                })
-            ]),
+            columnStyles,
+            head: [cols.map(k => headLabel[k])],
+            body: processedItems.map((item, i) => {
+                const cells: Record<string, any> = {
+                    sno: item.sno,
+                    image: "",
+                    name: nameImgs[i] ? "" : `${item.name} (${item.totalPcs} ${item.unit})`,
+                    qty: item.qty,
+                    price: item.rawPrice.toFixed(2),
+                    salePrice: (item.qty > 0 ? item.taxableValue / item.qty : 0).toFixed(2),
+                    discount: isPctDiscount ? `${Number(item.discountPct.toFixed(2))}%` : fmt2(item.discountAmt),
+                    taxRate: `${item.effectiveTaxRate}%`,
+                    taxAmt: fmt2(item.taxAmt),
+                    amount: fmt2(item.finalRowTotal),
+                };
+                return cols.map(k => cells[k]);
+            }),
 
             foot: [[
                 {
                     content: "GRAND TOTAL",
-                    colSpan: resolvedIsEstimate ? (hasImages ? 6 : 5) : (hasImages ? 8 : 7),
+                    colSpan: footSpan,
                     styles: {
                         halign: "right",
                         fontStyle: "bold",
@@ -677,7 +676,6 @@ export const generateA5Invoice = async (
             },
 
             didParseCell: (h: any) => {
-                const nameCol = hasImages ? 2 : 1;
                 if (h.section === "body" && h.column.index === nameCol && nameImgs[h.row.index]) {
                     const img = nameImgs[h.row.index]!;
                     h.cell.styles.minCellWidth = img.widthMm + 2;
@@ -687,7 +685,6 @@ export const generateA5Invoice = async (
             },
 
             didDrawCell: (hookData) => {
-                const nameCol = hasImages ? 2 : 1;
                 if (hookData.section === "body" && hookData.column.index === nameCol) {
                     const img = nameImgs[hookData.row.index];
                     if (img) {
@@ -699,10 +696,9 @@ export const generateA5Invoice = async (
                     }
                 }
                 drawAddOnText(doc, hookData, nameCol, processedItems.map(p => p.addOnText));
-                if (!hasImages) return;
-                const imageColumnIndex = 1;
+                if (imageCol < 0) return;
 
-                if (hookData.section === "body" && hookData.column.index === imageColumnIndex) {
+                if (hookData.section === "body" && hookData.column.index === imageCol) {
                     const item = processedItems[hookData.row.index];
 
                     if (item?.imageBase64 && item.imageBase64.startsWith("data:image")) {
@@ -724,8 +720,6 @@ export const generateA5Invoice = async (
                                 undefined,
                                 "FAST"
                             );
-
-                            doc.addImage(imageToUse, "JPEG", x, y, imgSize, imgSize, undefined, "FAST");
                         } catch (e) {
                             console.error("A5 image render error", e);
                         }

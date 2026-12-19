@@ -221,6 +221,9 @@ export const useInvoiceCommunication = ({
       enableTriplicate: billSettings.enableTriplicate || false,
       enableItemImages: billSettings.enableItemImages || false, // NEW
       enableWatermark: billSettings.enableWatermark ?? true,
+      pdfColumns: billSettings.pdfColumns,
+      thermalColumns: billSettings.thermalPdfColumns,
+      pdfExtras: billSettings.pdfExtras,
       // The bill's own saved scheme; live settings only for bills saved without one
       gstScheme: invoice.gstScheme || salesSettings?.gstScheme || '',
       taxType: invoice.taxType || salesSettings?.taxType || '',
@@ -275,7 +278,7 @@ export const useInvoiceCommunication = ({
       due: invoice.dueAmount || 0,
       previousBalance,
       creditNoteBalance,
-            creditNoteUsed: isPurchase ? 0 : creditNoteUsedOf(invoice.paymentMethods),
+      creditNoteUsed: isPurchase ? 0 : creditNoteUsedOf(invoice.paymentMethods),
       // Credit note ki apni row hai, isliye yahan sirf baaki methods
       paymentBreakdown: Object.entries(invoice.paymentMethods || {})
         .filter(([key, val]) => key !== 'due' && !/credit/i.test(key) && Number(val) > 0)

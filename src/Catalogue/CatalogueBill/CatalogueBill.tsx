@@ -12,6 +12,7 @@ import { splitAddOns, nameWithBase, reserveAddOnSpace, drawAddOnText } from "../
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from "../../UseComponents/textToImage";
 import { loyaltyBillLine, type BillLoyalty } from "../../UseComponents/loyaltyBillLine";
 import { LOYALTY_SETTINGS_DOC, getDefaultLoyaltySettings, loyaltyForPrint, type LoyaltySettings } from "../../lib/loyalty";
+import { normalizeExtras, type PdfColumns, type PdfExtras } from "../../Pages/utils/invcoiceColumns";
 
 export interface CatalogueInvoiceData {
   companyId?: string;
@@ -38,6 +39,8 @@ export interface CatalogueInvoiceData {
   upiId?: string;
   enableTriplicate?: boolean;
   enableWatermark?: boolean;
+    pdfColumns?: PdfColumns;
+  pdfExtras?: PdfExtras;
 
   customer: {
     billing: {
@@ -126,6 +129,8 @@ export const CatalogueBill = async (
       taxType: data.taxType,
       enableTriplicate: (data as any).enableTriplicate === true,
       enableWatermark: data.enableWatermark,
+            pdfColumns: data.pdfColumns,
+      pdfExtras: data.pdfExtras,
       isCatalogue: true,
       msmeNumber: data.msmeNumber || "",
       discountDisplayFormat: data.discountDisplayMode || 'amount',
@@ -512,14 +517,19 @@ export const CatalogueBill = async (
     amount: qrPayAmount(currentDue),
     billNumber: data.order?.orderId,
   });
+    const extras = normalizeExtras(data.pdfExtras);
   const creditNoteBal = Number(data.creditNoteBalance) || 0;
-  const hasCreditNote = creditNoteBal > 0;
+  const hasCreditNote = extras.creditBalance && creditNoteBal > 0;
   const totalDue = prevBal + currentDue;
-  const hasPrevOrDue = prevBal > 0 || currentDue > 0;
+  const hasPrevOrDue = extras.balance && (prevBal > 0 || currentDue > 0);
   const showBalanceBox = hasPrevOrDue || hasCreditNote;
-  const creditNoteUsed = Number(data.creditNoteUsed) || 0;
-  const creditNoteIssued = Number(data.creditNoteIssued) || 0;
-  const wordsH = showBalanceBox ? (hasCreditNote ? 18 : 12) : 8;
+  const creditNoteUsed = extras.creditNote ? (Number(data.creditNoteUsed) || 0) : 0;
+  const creditNoteIssued = extras.creditNote ? (Number(data.creditNoteIssued) || 0) : 0;
+  const balanceRows: { label: string; value: number; bold?: boolean }[] = [];
+  if (hasPrevOrDue) balanceRows.push({ label: 'Previous Balance :', value: prevBal });
+  if (hasCreditNote) balanceRows.push({ label: 'Credit Note Bal. :', value: creditNoteBal });
+  if (hasPrevOrDue) balanceRows.push({ label: 'Total Balance Due :', value: totalDue, bold: true });
+  const wordsH = showBalanceBox ? Math.max(8, balanceRows.length * 6) : 8;
   const leftColW = contentWidth - (showBalanceBox ? 70 : 0);
 
   // Emoji / non-Latin special instruction -> pre-rendered once as an image
@@ -825,7 +835,7 @@ export const CatalogueBill = async (
     // would make Total Balance Due not add up on the printed estimate.
     if (advance > 0) {
       const paidBlockTop = finalY;
-      const methods = (data.paymentBreakdown || []).filter(m => Number(m.amount) > 0);
+            const methods = extras.paymentMethods ? (data.paymentBreakdown || []).filter(m => Number(m.amount) > 0) : [];
       // Advance Paid + (Credit Note) + Balance Due
       const rowsInBlock = 2 + (creditNoteUsed > 0 ? 1 : 0);
 
@@ -942,23 +952,19 @@ export const CatalogueBill = async (
     doc.rect(startX, finalY, contentWidth, wordsH);
     doc.setFontSize(8); doc.setFont('helvetica', 'bold');
     doc.text(`Rs. ${convertNumberToWords(invoiceTotal)}`, startX + 2, finalY + (showBalanceBox ? 7 : 5.5));
-    if (showBalanceBox) {
+        if (showBalanceBox) {
       const divX = startX + leftColW;
-      const totalRowY = hasCreditNote ? 16.5 : 10;
-      doc.line(divX, finalY, divX, finalY + wordsH); doc.line(divX, finalY + 6, endX, finalY + 6);
-      if (hasCreditNote) doc.line(divX, finalY + 12, endX, finalY + 12);
-      doc.setFont('helvetica', 'normal'); doc.text('Previous Balance :', divX + 2, finalY + 4.5);
-      doc.text(prevBal.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 4.5, { align: 'right' });
-      if (hasCreditNote) {
-        doc.text('Credit Note Bal. :', divX + 2, finalY + 10.5);
-        doc.text(creditNoteBal.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 10.5, { align: 'right' });
-      }
-      doc.setFont('helvetica', 'bold'); doc.text('Total Balance Due :', divX + 2, finalY + totalRowY);
-      doc.text(totalDue.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + totalRowY, { align: 'right' });
+      doc.line(divX, finalY, divX, finalY + wordsH);
+      balanceRows.forEach((r, i) => {
+        if (i > 0) doc.line(divX, finalY + i * 6, endX, finalY + i * 6);
+        doc.setFont('helvetica', r.bold ? 'bold' : 'normal');
+        doc.text(r.label, divX + 2, finalY + i * 6 + 4.5);
+        doc.text(r.value.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + i * 6 + 4.5, { align: 'right' });
+      });
     }
     finalY += wordsH;
 
-    const loyaltyLine = isEstimate ? '' : loyaltyBillLine(data.printLoyalty);
+        const loyaltyLine = (isEstimate || !extras.loyalty) ? '' : loyaltyBillLine(data.printLoyalty);
     if (loyaltyLine) {
       doc.rect(startX, finalY, contentWidth, 6);
       doc.setFontSize(8); doc.setFont('helvetica', 'normal');
@@ -1264,6 +1270,8 @@ export const prepareCatalogueBillData = async (invoiceData: any) => {
     signatureBase64: billSettings.signatureBase64 || "",
     enableTriplicate: billSettings.enableTriplicate || false,
     enableWatermark: billSettings.enableWatermark ?? true,
+        pdfColumns: billSettings.cataloguePdfColumns,
+    pdfExtras: billSettings.cataloguePdfExtras,
     discountDisplayMode: billSettings.discountDisplayFormat || invoiceData.discountDisplayFormat || 'amount',
     enableDiscount2: salesSettings?.enableDiscount2 || false,
   };

@@ -77,6 +77,8 @@ export interface PurchaseDocumentData {
   extraExpenseAmount?: number;
   expenses?: { name: string; amount: number }[];
   narration?: string;
+  /** YYYY-MM-DD by which the payment is due (optional). */
+  dueDate?: string;
   transportDetails?: {
     transportName: string;
     grRrNo: string;

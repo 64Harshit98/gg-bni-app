@@ -23,6 +23,7 @@ import {
   writeLoyaltyInTxn,
 } from '../../../lib/loyalty';
 import type { Invoice } from '../journal.types';
+import { notify, inr } from '../../../lib/notify';
 
 interface UseInvoicePaymentParams {
   currentUser: any;
@@ -184,6 +185,16 @@ export const useInvoicePayment = ({ currentUser }: UseInvoicePaymentParams) => {
             },
           })
         );
+     } else if (isSales && !isNowPaid) {
+        // Partial settlement: tell the owner how much is still pending
+        notify({
+          type: 'SALE_PARTIAL_PAYMENT',
+          category: 'due',
+          severity: 'warning',
+          title: 'Partial payment received',
+          message: `${invoice.partyName || 'Customer'} paid ${inr(amount)} on ${invoice.invoiceNumber}. ${inr(newDue)} still due.`,
+          dedupeKey: `${docRef.id}_${paymentRecord.timestamp}`,
+        });
       }
     });
     if (collectionName === 'sales') clearSalesReportCache(companyId);

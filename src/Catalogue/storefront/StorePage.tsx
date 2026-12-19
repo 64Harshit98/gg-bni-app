@@ -13,9 +13,10 @@ import { useCustomerActions } from './useCustomerActions';
 import { canSeePrices, productState } from './productState';
 import { AskSheet, CartBar, Note, ProductCard, StoreFooter, StoreHeader, StoreLoading, StoreMessage, WhatsAppFab } from './StoreUI';
 import { StoreSectionView, storeAddress, type SectionContext } from './StoreSections';
-import { starterStorePage } from './storePage.types';
-import { type CartLineItem, findItemGroup, formatPhone, getItemGroupIds, getItemImages, itemSlug, slugify, whatsappUrl } from './storefront.utils';
+import { emptySection, starterStorePage, type StorePageDoc } from './storePage.types';
+import { type CartLineItem, categorySlug, findItemGroup, formatPhone, getItemGroupIds, getItemImages, itemSlug, whatsappUrl } from './storefront.utils';
 
+const SIMPLE_PAGE: StorePageDoc = { sections: [emptySection('categoryGroups')] };
 /** The shop's home: the owner's Store page (banners, every category as tiles, pinned products, their sections). */
 const StorePage: React.FC = () => {
     const { companyId: pathId } = useParams<{ companyId: string }>();
@@ -38,7 +39,7 @@ const StorePage: React.FC = () => {
         const withTier: Item = tier ? { ...item, mrp: tier.mrp, salesPrice: tier.salesPrice, discount: tier.discount ?? 0, tierLabel: tier.label, unitMultiplier: tier.quantity } as CartLineItem : item;
         cart.addToCart(withTier, tier?.id, findItemGroup(item, data?.groups || [])?.id, qty, addOns);
     };
-        const listed = useMemo(() => (data?.items || []).filter((i) => i.isListed === true), [data]);
+    const listed = useMemo(() => (data?.items || []).filter((i) => i.isListed === true), [data]);
 
     // Add to cart ne lead popup khola ho toh details submit hote hi wahi item add hoga
     const pendingAfterLead = useRef<(() => void) | null>(null);
@@ -78,20 +79,24 @@ const StorePage: React.FC = () => {
 
     const productHref = (item: Item) => {
         const g = findItemGroup(item, data?.groups || []);
-        return g ? links.product(slugify(g.name), itemSlug(item)) : null;
+        return g ? links.product(categorySlug(g), itemSlug(item)) : null;
     };
     const openProduct = (item: Item) => { const href = productHref(item); if (href) navigate(href); };
 
     const pinnedItems = useMemo(() => liveItems.filter((i) =>
         data?.pinnedItemIds.has(i.id!) && !(settings?.hideOutOfStock && (i.stock || 0) <= 0)), [liveItems, data, settings]);
 
-    const page = data?.storePage?.sections?.length ? data.storePage : starterStorePage(name, business.brandingText);
+    const simple = settings?.catalogueLayout === 'simple';
+    const page = simple
+        ? SIMPLE_PAGE
+        : data?.storePage?.sections?.length ? data.storePage : starterStorePage(name, business.brandingText);
 
     const ctx: SectionContext = {
         groups: data?.groups || [],
         liveItems,
         pinnedCategoryIds: data?.pinnedCategoryIds || new Set(),
         business,
+        simple,
         categoryHref: links.category,
         renderPinnedCards: () => pinnedItems.map((item, i) => {
             const qty = cart.quantityOf(item.id);

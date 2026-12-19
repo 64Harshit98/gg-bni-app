@@ -174,6 +174,7 @@ export const useJournalData = (companyId?: string, dateRange?: JournalDateRange 
           salesmanName: data.salesmanName || '',
           createdAt,
           dueAmount: dueAmount,
+          dueDate: typeof data.dueDate === 'string' ? data.dueDate : undefined,
           returnHistory: returnHistory,
           items: items,
           returnedItemsSnapshot: data.returnedItemsSnapshot || [],
@@ -198,7 +199,7 @@ export const useJournalData = (companyId?: string, dateRange?: JournalDateRange 
           transportDetails: data.transportDetails || undefined,
           // Needed by edit / return / delete to know what this bill did to loyalty points
           // undefined (not null) for bills saved before loyalty existed — editing those must not earn
-                   loyalty: data.loyalty,
+          loyalty: data.loyalty,
           // Import flags: Journal hides Edit / Return / Delete on imported bills
           readOnly: data.readOnly === true,
           isImported: data.isImported === true,

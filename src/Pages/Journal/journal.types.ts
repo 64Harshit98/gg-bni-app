@@ -1,5 +1,5 @@
 import type { DocumentData } from 'firebase/firestore';
-
+import type { PdfColumns, PdfExtras } from  '../../Pages/utils/invcoiceColumns';
 // ─── Sample data shown ONLY while the tutorial is running, so the screen
 //     never looks empty behind the walkthrough tooltips ──────────────────
 export interface InvoiceItem {
@@ -40,7 +40,9 @@ export interface Invoice {
   partyAddress?: string;
   partyGstin?: string;
   createdAt: Date;
-  dueAmount?: number;
+   dueAmount?: number;
+  /** YYYY-MM-DD by which the due is expected (optional). */
+  dueDate?: string;
   items?: InvoiceItem[];
   paymentMethods?: DocumentData;
   paymentHistory?: any[];
@@ -85,6 +87,9 @@ export interface Invoice {
 
 export interface PdfData {
   printFormat?: 'A4' | 'THERMAL58' | 'THERMAL80';
+    pdfColumns?: PdfColumns;
+  thermalColumns?: PdfColumns;
+  pdfExtras?: PdfExtras;
   enableTriplicate?: boolean;
   enableItemImages?: boolean;
   enableWatermark?: boolean;

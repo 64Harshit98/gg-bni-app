@@ -13,6 +13,7 @@ import { ROUTES } from '../../../constants/routes.constants';
 import type { PaymentCompletionData } from '../../../Components/PaymentDrawer';
 import { addOnStockToRestore } from '../../../constants/models';
 import { calcReturnReversal, readSaleLoyalty, writeLoyaltyInBatch } from '../../../lib/loyalty';
+import { notify, inr } from '../../../lib/notify';
 import type { Order, OrderItem } from '../../Orders';
 import type { TransactionItem, ExchangeItem } from '../ordersReturn.types';
 import {
@@ -350,7 +351,22 @@ export const useReturnTransaction = ({
 
         updatedAt: serverTimestamp()
       });
-      await batch.commit();
+           await batch.commit();
+      {
+        const ordNo = selectedSale.orderId || '-';
+        const who = finalPartyName || 'Customer';
+        const key = `${selectedSale.id}_${safeReturnHistoryRecord.id}`;
+        if (creditAmountToAdd > 0) {
+          notify({ type: 'CREDIT_NOTE_ISSUED', category: 'order', severity: 'info', title: 'Credit note issued',
+            message: `${who} received a credit note of ${inr(creditAmountToAdd)} for order ${ordNo}.`, dedupeKey: key });
+        } else if (refundAmountToAdd > 0) {
+          notify({ type: 'CASH_REFUND_GIVEN', category: 'order', severity: 'info', title: 'Cash refund given',
+            message: `${who} was refunded ${inr(refundAmountToAdd)} for order ${ordNo}.`, dedupeKey: key });
+        } else {
+          notify({ type: 'RETURN_PROCESSED', category: 'order', severity: 'info', title: 'Order return / exchange processed',
+            message: `${who} · order ${ordNo}.${result.dueReduction > 0 ? ` Due reduced by ${inr(result.dueReduction)}.` : ''}`, dedupeKey: key });
+        }
+      }
       await refreshSelectedOrder(selectedSale.id);
       setOriginalSaleItems(
         newItemsList

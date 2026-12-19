@@ -21,7 +21,7 @@ import { searchParties } from '../lib/partySearch';
 import { useAuth } from '../context/auth-context';
 import { CUSTOMER_REMARKS_COLLECTION, getPartyDocId } from '../constants/customerSource';
 import { useOptionalLoyaltySettings } from '../context/SettingsContext';
-// NOTE: path meri guess hai. PaymentDrawer se Reports/CustomerReportComponents/customerAliases ka sahi relative path daalna.
+import { todayDateInputValue } from '../lib/format';
 import { loadAliases, groupPhones, loadGroupCredit, deductGroupCredit } from '../Pages/Reports/CustomerReportComponents/customerAliases';
 import {
     LOYALTY_PAYMENT_KEY,
@@ -96,6 +96,8 @@ export interface PaymentCompletionData {
     sendWhatsApp?: boolean;
     /** Present only when loyalty is on for this drawer and the customer has a 10-digit phone. */
     loyalty?: LoyaltySelection;
+    /** YYYY-MM-DD by which the due is expected. '' = not set (or nothing is left as due). */
+    dueDate?: string;
 }
 
 interface PaymentDrawerProps {
@@ -173,6 +175,8 @@ interface PaymentDrawerProps {
     loyaltyNoEarn?: boolean;
     /** Edit mode: id of the bill being edited, so its own due isn't counted as "past due". */
     excludeBillId?: string;
+    /** Edit mode: the due date already saved on the bill (YYYY-MM-DD). */
+    initialDueDate?: string;
 }
 
 // --- SESSION STORAGE KEYS ---
@@ -267,6 +271,13 @@ const REMARK_MAX_LENGTH = 500;
 // --- UI-ONLY HELPERS (SELLAR design) ---
 const fmt = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtShort = (n: number) => (Math.abs(n % 1) < 0.005 ? n.toFixed(0) : n.toFixed(2));
+
+// YYYY-MM-DD for "today + N days" (local time), used by the due date quick chips
+const ymdAfter = (days: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 const FIELD_CLS = 'w-full h-10 px-3 text-sm text-[#0f172b] placeholder:text-[#5b6b86] rounded-sm border border-[#7a8aa3] bg-white outline-none focus:border-[#155dfc] focus:ring-2 focus:ring-[#155dfc]/20';
 const LABEL_CLS = 'block text-xs font-medium text-[#45556c] mb-1';
@@ -486,6 +497,7 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
     initialLoyalty = null,
     loyaltyNoEarn = false,
     excludeBillId,
+    initialDueDate,
 }) => {
     const { currentUser, hasPermission } = useAuth();
     const loyaltySettings = useOptionalLoyaltySettings();
@@ -567,8 +579,23 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
     const [pinCode, setPinCode] = useState('');
     const [printBill, setPrintBill] = useState(false);
     const [sendWhatsApp, setSendWhatsApp] = useState(false);
+    const [dueDate, setDueDate] = useState('');
 
     const hasTransportDetails = !!(transportName.trim() || grRrNo.trim() || grRrDate.trim() || vehicleNo.trim() || stationFrom.trim() || pinCode.trim());
+
+    // When a Due amount is entered, bring the due date field into view
+    const dueDateRef = useRef<HTMLDivElement>(null);
+    const hasDueEntered = Object.entries(selectedPayments).some(
+        ([k, v]) => k.toLowerCase().includes('due') && (v || 0) > 0
+    );
+    useEffect(() => {
+        if (!isOpen || !hasDueEntered) return;
+        const t = setTimeout(
+            () => dueDateRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }),
+            100
+        );
+        return () => clearTimeout(t);
+    }, [isOpen, hasDueEntered]);
     // --- CALCULATIONS ---
     const liveTax = useMemo(() => {
         if (!billTotal || billTotal <= 0) return totalTax || 0;
@@ -721,6 +748,7 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
         setDiscount(scaledDiscount);
         setDiscountPercent(parseFloat(originalPercent.toFixed(2)));
         setIsDiscountLocked(lockBillDiscountByDefault);
+        setDueDate(initialDueDate || '');
         setPartyCredit(0);
         setUseCredit(false);
         setPartyDebit(0);
@@ -1237,6 +1265,9 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
                 printBill: mode === 'sale' && showBillOptions ? printBill : undefined,
                 sendWhatsApp: mode === 'sale' && showBillOptions ? sendWhatsApp : undefined,
                 loyalty: loyaltySelection,
+                dueDate: Object.entries(selectedPayments).some(([k, v]) => k.toLowerCase().includes('due') && (v || 0) > 0)
+                    ? dueDate
+                    : '',
             });
 
             const identifier = getPartyDocId(safePartyName, safePartyNumber);
@@ -1650,8 +1681,8 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
 
     // --- EXTRAS (each opens a pop-up) ---
     const showPartyExtras = enableCustomerDetails && !isCalculator;
-   const showNoteExtra = showPartyExtras && enableNarration;
-const showExpenseExtra = showPartyExtras && enableExtraExpense;
+    const showNoteExtra = showPartyExtras && enableNarration;
+    const showExpenseExtra = showPartyExtras && enableExtraExpense;
     const showTransportExtra = showPartyExtras && enableTransportDetails;
 
     const curGST = addressType === 'billing' ? partyGST : shippingGST;
@@ -1756,8 +1787,8 @@ const showExpenseExtra = showPartyExtras && enableExtraExpense;
             onClick={handleDiscountClick}
         >
             {/* Phones: one row — "Bill discount" then the % and ₹ boxes beside it. md+: label above. */}
-            <div className="flex items-center gap-2 md:block">
-                <div className="flex shrink-0 items-center gap-1.5 md:mb-1">
+            <div className="block">
+                <div className="mb-1 flex shrink-0 items-center gap-1.5">
                     <span className={`text-xs font-medium ${isDiscountLocked ? 'text-[#d5000c]' : 'text-[#155dfc]'}`}>Bill discount</span>
                     {isDiscountLocked && lockIcon}
                     {discountBlocked && (
@@ -1789,13 +1820,13 @@ const showExpenseExtra = showPartyExtras && enableExtraExpense;
                             readOnly={isDiscountLocked}
                             className={`w-full min-w-0 text-sm text-[#0f172b] bg-transparent outline-none tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none ${isDiscountLocked ? 'cursor-not-allowed' : 'font-semibold'}`}
                         />
-                        <span className="self-stretch w-px bg-[#7a8aa3] flex-none" aria-hidden="true" />
+                        <span className={`self-stretch w-px flex-none ${isDiscountLocked ? 'bg-[#d5000c]' : 'bg-[#7a8aa3]'}`} aria-hidden="true" />
                         <i className="not-italic text-[#5b6b86] text-sm pl-1">₹</i>
                     </div>
                 </div>
             </div>
             <div className={`text-xs mt-1 ${isDiscountLocked ? 'text-[#d5000c] font-medium' : 'hidden md:block text-[#5b6b86]'}`}>
-                {isDiscountLocked ? 'Locked.' : 'Type either — the other fills in.'}
+                {isDiscountLocked ? 'Locked. Press and hold to unlock.' : 'Type either — the other fills in.'}
             </div>
         </div>
     );
@@ -2118,6 +2149,59 @@ const showExpenseExtra = showPartyExtras && enableExtraExpense;
                 </div>
             )}
         </>
+    ) : null;
+
+    // --- DUE DATE (shown right under the payment cards when something is left as Due) ---
+    const dueDateBlock = dueEntered > 0 && !isCalculator ? (
+        <div ref={dueDateRef} className="grid gap-2 p-3 rounded-sm border border-[#f5d5a0] bg-[#fff8eb]">
+            <div className="flex items-center justify-between gap-2">
+                <label htmlFor="due-date" className="text-sm font-semibold text-[#bb4d00]">
+                    {payingOut ? 'Pay' : 'Collect'} ₹{fmt(dueEntered)} by{' '}
+                    <span className="font-normal">(optional)</span>
+                </label>
+                {dueDate && (
+                    <button
+                        type="button"
+                        onClick={() => setDueDate('')}
+                        className="text-xs font-medium text-[#bb4d00] underline underline-offset-2"
+                    >
+                        Clear
+                    </button>
+                )}
+            </div>
+            <input
+                id="due-date"
+                type="date"
+                min={todayDateInputValue()}
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className={FIELD_CLS}
+            />
+            <div className="flex flex-wrap gap-1.5">
+                {[7, 15, 30].map((n) => {
+                    const v = ymdAfter(n);
+                    const on = dueDate === v;
+                    return (
+                        <button
+                            key={n}
+                            type="button"
+                            onClick={() => setDueDate(v)}
+                            aria-pressed={on}
+                            className={`h-8 px-3 rounded-full border text-xs font-medium transition-colors ${on
+                                ? 'bg-[#bb4d00] border-[#bb4d00] text-white'
+                                : 'bg-white border-[#f5d5a0] text-[#bb4d00] hover:bg-[#fff3dd]'}`}
+                        >
+                            {n} days
+                        </button>
+                    );
+                })}
+            </div>
+            <div className="text-xs text-[#5b6b86]">
+                {dueDate
+                    ? 'You will get reminders 1 day before, on the due date, and every day until it is paid.'
+                    : 'Set a date to get payment reminders.'}
+            </div>
+        </div>
     ) : null;
 
     // --- AVAILABLE BALANCES ---
@@ -2451,9 +2535,11 @@ const showExpenseExtra = showPartyExtras && enableExtraExpense;
                             })}
                         </div>
 
+                        {dueDateBlock}
+                        {dueNotices}
+
                         {discountInlineBlock}
 
-                        {dueNotices}
                         {loyaltyBlock}
                         {balancesBlock}
                         {extrasBlock}

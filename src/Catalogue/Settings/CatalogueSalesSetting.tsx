@@ -31,8 +31,9 @@ import {
   ArrowDownUp,
   BadgePercent,
   Ticket,
-  Plus,
+   Plus,
   Trash2,
+  LayoutGrid,
 } from 'lucide-react';
 import { type StoreOffer, offerTitle } from '../../Catalogue/Orders/hooks/offers';
 import { getItemsByCompany } from '../../lib/ItemsFirebase'; // path/signature check kar lena
@@ -69,7 +70,8 @@ export interface CatalogueSalesSettings {
   maxOrderQtyAll?: number;                         // sab items par limit
   maxOrderQtyByCategory?: Record<string, number>;  // groupId -> max qty
   maxOrderQtyByItem?: Record<string, number>;      // itemId  -> max qty
-  offers?: StoreOffer[];                           // product page offers (display only for now)
+   offers?: StoreOffer[];                           // product page offers (display only for now)
+  catalogueLayout?: 'simple' | 'detailed';         // storefront home/category look. Missing = 'detailed'
 }
 
 export const getDefaultCatalogueSalesSettings = (companyId: string): CatalogueSalesSettings => ({
@@ -99,8 +101,9 @@ export const getDefaultCatalogueSalesSettings = (companyId: string): CatalogueSa
   enableDiscount2: false,
   hideOutOfStock: false,
   enableTransportDetails: false,
-  enableCustomerPricing: false,
+   enableCustomerPricing: false,
   offers: [],
+  catalogueLayout: 'detailed',
 });
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -1025,7 +1028,7 @@ const CatalogueSalesSettings: React.FC = () => {
                     checked={settings.hidePrice ?? false}
                     onChange={(checked) => handleCheckboxChange('hidePrice', checked)}
                   />
-                  <Opt
+                                    <Opt
                     id="require-approval"
                     label="Require Customer Approval"
                     description="Customers fill a lead form and you manually approve or decline them before they can view prices or add items to cart."
@@ -1033,6 +1036,28 @@ const CatalogueSalesSettings: React.FC = () => {
                     checked={settings.requireApproval ?? false}
                     onChange={(checked) => handleCheckboxChange('requireApproval', checked)}
                   />
+                  <Opt
+                    label="Catalogue view"
+                    description="Simple shows your categories in one plain grid. Detailed shows banners, highlights, pinned products and your own sections. Product pages, cart and checkout work the same in both."
+                    icon={ico(LayoutGrid)}
+                  >
+                    <SegGroup large>
+                      <SegBtn
+                        large
+                        active={(settings.catalogueLayout ?? 'detailed') === 'detailed'}
+                        onClick={() => handleChange('catalogueLayout', 'detailed')}
+                      >
+                        Detailed
+                      </SegBtn>
+                      <SegBtn
+                        large
+                        active={settings.catalogueLayout === 'simple'}
+                        onClick={() => handleChange('catalogueLayout', 'simple')}
+                      >
+                        Simple
+                      </SegBtn>
+                    </SegGroup>
+                  </Opt>
                 </Section>
 
                 <Section

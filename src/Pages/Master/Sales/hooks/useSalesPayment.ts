@@ -11,6 +11,7 @@ import { db } from '../../../../lib/Firebase';
 import { clearSalesReportCache } from '../../../Reports/SalesReportComponents/salesReportCache';
 import type { Item } from '../../../../constants/models';
 import { addOnStockOf, roundQty } from '../../../../constants/models';
+import { notify, inr, notifyStockAfterSale } from '../../../../lib/notify';
 import type { User } from '../../../../Role/permission';
 import { State } from '../../../../enums';
 import { ROUTES } from '../../../../constants/routes.constants';
@@ -150,8 +151,8 @@ export const useSalesPayment = ({
     const belowCostWarnedRef = useRef<string>('');
 
     /** The checks that run before any payment (drawer or quick Print). Shows the error and returns false. */
-        const validateBeforePayment = (source: 'pay' | 'print' = 'pay'): boolean => {
-                if (items.length === 0) {
+    const validateBeforePayment = (source: 'pay' | 'print' = 'pay'): boolean => {
+        if (items.length === 0) {
             setModal({ message: 'Please add at least one item.', type: State.INFO });
             return false;
         }
@@ -223,7 +224,7 @@ export const useSalesPayment = ({
         if (belowCostItems.length === 0) {
             belowCostWarnedRef.current = '';
         } else {
-                        // source is part of the key: Print and Pay each get their own warning
+            // source is part of the key: Print and Pay each get their own warning
             const signature = `${source}::${belowCostItems.join('|')}`;
             if (belowCostWarnedRef.current !== signature) {
                 belowCostWarnedRef.current = signature;
@@ -276,7 +277,7 @@ export const useSalesPayment = ({
                 // Add back the original committed quantity — those units are already deducted
                 const alreadyCommitted = originalQuantities.get(pid) || 0;
                 const effectiveAvailable = currentStock + alreadyCommitted;
-                                if (roundQty(effectiveAvailable) < roundQty(needed)) {
+                if (roundQty(effectiveAvailable) < roundQty(needed)) {
                     invalidItems.push(`${avail?.name} (Avail:${roundQty(effectiveAvailable)}, Need:${roundQty(needed)})`);
                 }
             });
@@ -424,7 +425,7 @@ export const useSalesPayment = ({
                 const lines = src.addOns?.length
                     ? src.addOns.map((a: any) => ({ name: a.name, price: Number(a.price) || 0 }))
                     : src.addOnLines;
-                                return {
+                return {
                     ...fi,
                     ...(src.unitConversion ? { unitConversion: src.unitConversion, ...(src.qtyUnit ? { qtyUnit: src.qtyUnit } : {}) } : {}),
                     ...(linked.length > 0 && !(fi as any).addOnStock ? { addOnStock: linked } : {}),
@@ -442,7 +443,7 @@ export const useSalesPayment = ({
             const reservation = await reserveNewItemIdsInTxn(transaction, db, resolvedCompanyId, tempNewItemIds);
             itemsForDb = remapNewItemIds(finalizedItems, reservation.idMap);
             const docs = newItemDocs(items, reservation.idMap, itemDocFromSalesLine);
-                        createdItems = docs.map(d => ({ ...d.data, id: d.barcode, barcode: d.data.barcode || d.barcode, stock: 0, unit: 'pcs', unitMultiplier: 1, moq: 1, restockQuantity: 0, amount: 0, itemGroupId: '', isDeleted: false } as unknown as Item));
+            createdItems = docs.map(d => ({ ...d.data, id: d.barcode, barcode: d.data.barcode || d.barcode, stock: 0, unit: 'pcs', unitMultiplier: 1, moq: 1, restockQuantity: 0, amount: 0, itemGroupId: '', isDeleted: false } as unknown as Item));
             return {
                 stockItems: remapNewItemIds(items, reservation.idMap),
                 // Call after every transaction read: creates the items (stock 0) before the stock update runs
@@ -524,6 +525,8 @@ export const useSalesPayment = ({
                 transportDetails: completionData.transportDetails || null,
                 // Which customer's fixed pricing was applied on this bill (null when none)
                 customerPricingId: items.find(i => i.customerPricingFor)?.customerPricingFor ?? null,
+                // Only written when the user picked a date, so an edit never wipes an old one
+                ...(completionData.dueDate ? { dueDate: completionData.dueDate } : {}),
             };
             if (loyaltyField !== undefined) saleData.loyalty = loyaltyField;
             if (!isEditMode) {
@@ -686,7 +689,7 @@ export const useSalesPayment = ({
                     allProductIds.forEach(pid => {
                         const oldTotal = oldQuantities.get(pid) || 0;
                         const newTotal = newQuantities.get(pid) || 0;
-                                                const difference = roundQty(newTotal - oldTotal);
+                        const difference = roundQty(newTotal - oldTotal);
 
                         if (difference !== 0) {
                             const itemRef = doc(db, "companies", resolvedCompanyId, "items", pid);
@@ -707,10 +710,18 @@ export const useSalesPayment = ({
                         .reduce((sum, i) => sum + (i.quantity || 1), 0);
                     const delta = newQty - oldQty;
                     if (delta === 0) return item;
-                                        return { ...item, stock: roundQty(Math.max(0, (item.stock || 0) - delta)) };
+                    return { ...item, stock: roundQty(Math.max(0, (item.stock || 0) - delta)) };
                 }));
                 addCreatedItemsLocally();
                 clearSalesReportCache(currentUser?.companyId);
+                notify({
+                    type: 'SALE_EDITED',
+                    category: 'sale',
+                    severity: 'info',
+                    title: 'Bill edited',
+                    message: `${invoiceNumber.trim()} was edited by ${currentUser.name || 'a user'}. New total ${inr(finalInvoiceTotal)}.`,
+                    dedupeKey: `${invoiceToEdit.id}_${Date.now()}`,
+                });
                 showSuccessModal("Invoice Updated", ROUTES.JOURNAL);
 
             } else {
@@ -746,7 +757,7 @@ export const useSalesPayment = ({
                                 deductions.set(a.itemId, (deductions.get(a.itemId) || 0) + a.qty * (i.quantity || 1)));
                         }
                     });
-                                       deductions.forEach((qty, pid) => {
+                    deductions.forEach((qty, pid) => {
                         const itemRef = doc(db, "companies", resolvedCompanyId, "items", pid);
                         transaction.update(itemRef, { stock: firebaseIncrement(-roundQty(qty)), updatedAt: serverTimestamp() });
                     });
@@ -788,12 +799,23 @@ export const useSalesPayment = ({
                             : null,
                     };
 
+                    // Notifications (no extra reads: uses the in-memory item list from before this sale)
+                    const soldQty = new Map<string, number>();
+                    items.forEach(i => {
+                        const pid = i.productId || i.id;
+                        if (!pid || i.isCustomAmount) return;
+                        soldQty.set(pid, (soldQty.get(pid) || 0) + (i.quantity || 1) * (i.tierQuantity || 1));
+                        addOnStockOf(i).forEach(a =>
+                            soldQty.set(a.itemId, (soldQty.get(a.itemId) || 0) + a.qty * (i.quantity || 1)));
+                    });
+                    notifyStockAfterSale(soldQty, availableItems);
+
                     setAvailableItems(prev => prev.map(item => {
                         const stockDelta = items
                             .filter(i => (i.productId || i.id) === item.id && !i.isCustomAmount)
                             .reduce((sum, i) => sum + (i.quantity || 1), 0);
                         if (stockDelta === 0) return item;
-                                               return { ...item, stock: roundQty(Math.max(0, (item.stock || 0) - stockDelta)) };
+                        return { ...item, stock: roundQty(Math.max(0, (item.stock || 0) - stockDelta)) };
                     }));
                     addCreatedItemsLocally();
 

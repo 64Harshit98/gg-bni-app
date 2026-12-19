@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, Bell, BellRing, ChevronRight, Facebook, ImageIcon, Instagram, Lock, Mail, MapPin, MessageCircle, MessageSquare, Minus, Package, Phone, Plus, ShoppingCart, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, Bell, BellRing, ChevronRight, Facebook, ImageIcon, Instagram, Lock, Mail, MapPin, MessageCircle, MessageSquare, Minus, Package, Phone, Pin, Plus, ShoppingCart, Trash2, X } from 'lucide-react';
 import { formatINR, initialsOf } from './storefront.utils';
+import { formatCompact } from '../../lib/formatNumber'
 import sellarLogo from '../../assets/sellar-logo.png';
 import BackButton from '../../Components/BackButton';
 
@@ -31,9 +32,9 @@ export const Photo: React.FC<{
         <div className={cx('relative overflow-hidden rounded-sm', show ? (fit === 'contain' ? 'bg-white' : 'bg-sf-sunken') : toneClass(tone), className)}>
             {show ? (
                 <img key={current} src={current} alt={alt} loading="lazy"
-    onLoad={(e) => { if (e.currentTarget.naturalWidth <= 1) setBroken((b) => new Set(b).add(current)); }}
-    onError={() => setBroken((b) => new Set(b).add(current))}
-    className={cx('absolute inset-0 h-full w-full', fit === 'contain' ? 'object-contain' : 'object-cover')} />
+                    onLoad={(e) => { if (e.currentTarget.naturalWidth <= 1) setBroken((b) => new Set(b).add(current)); }}
+                    onError={() => setBroken((b) => new Set(b).add(current))}
+                    className={cx('absolute inset-0 h-full w-full', fit === 'contain' ? 'object-contain' : 'object-cover')} />
             ) : (
                 <div className="absolute inset-0 grid place-items-center text-slate-500/70"><ImageIcon className="size-8" strokeWidth={1.25} aria-hidden /></div>
             )}
@@ -58,9 +59,9 @@ export const ProductPhoto: React.FC<{ images: string[]; alt: string; tone?: numb
         <div className={cx('relative overflow-hidden bg-white', className)}>
             {valid.map((url, i) => (
                 <img key={url + i} src={url} alt={alt} loading="lazy"
-    onLoad={(e) => { if (e.currentTarget.naturalWidth <= 1) setBroken((p) => new Set(p).add(url)); }}
-    onError={() => setBroken((p) => new Set(p).add(url))}
-    className={cx('absolute inset-0 h-full w-full object-contain transition-opacity duration-700', i === current ? 'opacity-100' : 'opacity-0')} />
+                    onLoad={(e) => { if (e.currentTarget.naturalWidth <= 1) setBroken((p) => new Set(p).add(url)); }}
+                    onError={() => setBroken((p) => new Set(p).add(url))}
+                    className={cx('absolute inset-0 h-full w-full object-contain transition-opacity duration-700', i === current ? 'opacity-100' : 'opacity-0')} />
             ))}
             {dots && valid.length > 1 && (
                 <span className="absolute bottom-2 left-1/2 flex -translate-x-1/2 gap-1" aria-hidden>
@@ -124,10 +125,12 @@ export const PriceBlock: React.FC<{ price: number; mrp?: number; hidden?: boolea
     }
     const struck = mrp > price && price > 0;
     const off = struck ? Math.round((1 - price / mrp) * 100) : 0;
+    // 1 Cr and above: "2,000 Cr" instead of a long digit string that overflows the card
+    const money = (n: number) => (Math.abs(n) >= 1e7 ? `₹${formatCompact(n)}` : formatINR(n));
     return (
         <div className={cx('flex', stack ? 'flex-col items-start' : 'flex-wrap items-baseline gap-x-2 gap-y-0.5')}>
-            <span className={cx('font-semibold tabular-nums text-slate-900', large ? 'text-[28px] leading-9 tracking-tight' : stack ? 'text-[15px] leading-5' : 'text-base leading-[22px]')}>{formatINR(price)}</span>
-            {struck && <span className={cx('tabular-nums text-slate-500 line-through', large ? 'text-[15px]' : 'text-xs')}>{formatINR(mrp)}</span>}
+            <span title={formatINR(price)} className={cx('max-w-full truncate font-semibold tabular-nums text-slate-900', large ? 'text-[28px] leading-9 tracking-tight' : stack ? 'text-[15px] leading-5' : 'text-base leading-[22px]')}>{money(price)}</span>
+            {struck && <span title={formatINR(mrp)} className={cx('max-w-full truncate tabular-nums text-slate-500 line-through', large ? 'text-[15px]' : 'text-xs')}>{money(mrp)}</span>}
             {struck && showOff && <span className={cx('font-semibold text-green-700', large ? 'text-sm' : 'text-xs')}>{off}% off</span>}
             {unitNote && <span className="text-xs text-slate-500">{unitNote}</span>}
         </div>
@@ -152,7 +155,7 @@ export interface ProductCardProps {
     canNotify?: boolean;
     notified?: boolean;
     hasOptions?: boolean;
-        inCart?: number;
+    inCart?: number;
     /** Customer already has the max allowed quantity in the cart */
     atLimit?: boolean;
     highlight?: boolean;
@@ -179,7 +182,7 @@ export const ProductCard: React.FC<ProductCardProps> = (p) => {
 
     let action: React.ReactNode;
     if (p.inCart && p.inCart > 0) {
-                action = <QtyStepper value={p.inCart} onDec={p.onDec} onInc={p.onInc} incDisabled={p.atLimit} size={small ? 'sm' : 'md'} className={p.rail ? 'w-[92px]' : ''} />;
+        action = <QtyStepper value={p.inCart} onDec={p.onDec} onInc={p.onInc} incDisabled={p.atLimit} size={small ? 'sm' : 'md'} className={p.rail ? 'w-[92px]' : ''} />;
     } else if (p.canNotify) {
         action = p.rail
             ? <button type="button" aria-label={p.notified ? 'We will notify you' : 'Notify me'} aria-pressed={!!p.notified} title={p.notified ? "We'll notify you when it's back" : 'Notify me when back'}
@@ -196,7 +199,7 @@ export const ProductCard: React.FC<ProductCardProps> = (p) => {
         action = (
             <button type="button" disabled={p.outOfStock} onClick={(e) => { e.stopPropagation(); p.onAdd(e); }} className={btnClass('outline', small ? 'sm' : 'md', !p.rail)}>
                 {!p.rail && !p.hasOptions && <Plus className="size-4" />}
-                {p.outOfStock ? 'Out of stock' : p.hasOptions ? (p.rail ? 'Options' : 'Choose options') : 'Add'}
+                {p.outOfStock ? 'Out of stock' : p.hasOptions ? (small ? 'Options' : 'Choose options') : 'Add'}
             </button>
         );
     }
@@ -249,6 +252,58 @@ export const CategoryTile: React.FC<{ name: string; images: string[]; tone?: num
     </Link>
 );
 
+// ── Category card (Simple layout): category photo, else item collage, else first letter ──
+export const CategoryCard: React.FC<{ name: string; cover?: string | null; images: string[]; count: number; pinned?: boolean; tone?: number; to: string; index?: number }> = ({ name, cover, images, count, pinned, tone = 0, to, index = 0 }) => {
+    const [broken, setBroken] = useState<Set<string>>(new Set());
+    const markBroken = (u: string) => setBroken((b) => new Set(b).add(u));
+    const shots = cover && !broken.has(cover) ? [cover] : images.filter((u) => !broken.has(u)).slice(0, 4);
+    const initial = name.match(/[\p{L}\p{N}]/u)?.[0]?.toUpperCase();
+
+    return (
+        <Link to={to} className={cx('group flex min-w-0 flex-col rounded-sm border bg-white p-1.5 shadow-sf-card transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-1.5 hover:border-sf-primary hover:shadow-[0_12px_28px_-8px_rgba(0,0,0,.25)] active:scale-[.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sf-primary motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:animate-none animate-[sf-rise_.45s_ease-out_both] md:p-2', pinned ? 'border-sf-primary ring-1 ring-sf-primary/20' : 'border-sf-line')}
+            style={{ animationDelay: `${Math.min(index, 12) * 45}ms` }}>
+            <div className="relative aspect-square overflow-hidden rounded-sm bg-sf-sunken">
+                {shots.length > 0 ? (
+                    <div className={cx('absolute inset-0 grid gap-1 bg-white', shots.length > 1 && 'grid-cols-2', shots.length > 2 && 'grid-rows-2')}>
+                        {shots.map((u, i) => (
+                            <div key={u} className={cx('relative min-h-0 overflow-hidden bg-sf-sunken', shots.length === 3 && i === 0 && 'row-span-2')}>
+                                <img src={u} alt="" loading="lazy"
+                                    onLoad={(e) => { if (e.currentTarget.naturalWidth <= 1) markBroken(u); }}
+                                    onError={() => markBroken(u)}
+                                    className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-110 motion-reduce:transition-none" />
+                            </div>
+                        ))}
+                    </div>
+                ) : (
+                    <div className={cx('absolute inset-0 grid place-items-center transition-transform duration-500 group-hover:scale-105', toneClass(tone))} aria-hidden>
+                        <span className="grid size-20 place-items-center rounded-full bg-sf-primary text-4xl font-bold text-white shadow-sf-float ring-4 ring-white/70 transition-transform duration-300 group-hover:rotate-6 group-hover:scale-110">
+                            {initial ?? <Package className="size-8" strokeWidth={1.5} />}
+                        </span>
+                    </div>
+                )}
+                {pinned && (
+                    <span className="absolute left-2 top-2 inline-flex h-6 items-center gap-1 rounded-full bg-sf-primary px-2.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-white shadow-sf-float ring-2 ring-white" aria-label="Pinned">
+                        <Pin className="size-3 fill-current" />Top
+                    </span>
+                )}
+                {shots.length > 0 && <span className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/40 to-transparent" aria-hidden />}
+                <span className="absolute bottom-2 left-2 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-slate-900 shadow-sf-card backdrop-blur">
+                    {count} item{count === 1 ? '' : 's'}
+                </span>
+            </div>
+            <div className="flex flex-1 flex-col gap-1.5 px-1 pb-0.5 pt-2.5 md:gap-2 md:px-1.5 md:pt-3">
+                <h3 className="line-clamp-2 text-sm font-semibold leading-[18px] text-slate-900 transition-colors group-hover:text-sf-primary md:text-base md:leading-5">{name}</h3>
+                <span className="mt-auto flex items-center justify-between gap-2 text-xs font-semibold text-sf-primary md:text-[13px]">
+                    View Products
+                    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-sf-primary text-white shadow-sf-card transition-all duration-200 group-hover:scale-110 group-hover:shadow-sf-float md:size-8">
+                        <ArrowUpRight className="size-4 transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                    </span>
+                </span>
+            </div>
+        </Link>
+    );
+};
+
 // ── Header ──
 export const StoreHeader: React.FC<{
     name: string;
@@ -263,7 +318,7 @@ export const StoreHeader: React.FC<{
     hideSearchOnMobile?: boolean;
 }> = ({ name, logo, tagline, homeTo, cartCount, onCart, onAsk, search, onBack, hideSearchOnMobile }) => (
     <header className="sticky top-0 z-[60] border-b border-sf-line bg-white">
-        <div className="mx-auto flex h-14 max-w-[1200px] items-center gap-2 pl-4 pr-2 md:h-[72px] md:gap-6 md:px-10">
+       <div className="mx-auto flex h-14 max-w-[1200px] items-center gap-2 pl-4 pr-2 md:h-[72px] md:gap-6 md:px-10">
             {onBack && <BackButton onClick={onBack} className="-ml-2" />}
             <Link to={homeTo} className="flex min-w-0 flex-1 items-center gap-2.5 md:flex-none">
                 <span className="grid size-[34px] shrink-0 place-items-center overflow-hidden rounded-sm bg-sf-soft text-[13px] font-semibold text-sf-soft-ink md:size-10 md:text-[15px]">

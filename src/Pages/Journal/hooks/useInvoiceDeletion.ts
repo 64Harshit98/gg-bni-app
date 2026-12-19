@@ -12,6 +12,7 @@ import { clearPurchaseReportCache } from '../../Reports/PurchaseReportComponents
 import { State, PLANS } from '../../../enums';
 import type { Invoice } from '../journal.types';
 import { readSaleLoyalty, undoSaleChanges, writeLoyaltyInBatch } from '../../../lib/loyalty';
+import { notify, inr } from '../../../lib/notify';
 
 interface UseInvoiceDeletionParams {
   currentUser: any;
@@ -127,10 +128,21 @@ export const useInvoiceDeletion = ({ currentUser, setModal }: UseInvoiceDeletion
           { name: invoiceToDelete.partyName, actor: { uid: currentUser.uid, name: currentUser.name || '' } },
         );
       }
-      batch.delete(invoiceDocRef);
+           batch.delete(invoiceDocRef);
       await batch.commit();
       if (collectionName === 'sales') clearSalesReportCache(companyId);
       else clearPurchaseReportCache(companyId);
+
+      const isSale = collectionName === 'sales';
+      const dueLeft = Number(invoiceToDelete.dueAmount) || 0;
+      notify({
+        type: isSale ? 'SALE_DELETED' : 'PURCHASE_DELETED',
+        category: 'sale',
+        severity: 'danger',
+        title: isSale ? 'Bill deleted' : 'Purchase bill deleted',
+        message: `${invoiceToDelete.invoiceNumber} (${invoiceToDelete.partyName || (isSale ? 'Customer' : 'Supplier')}, ${inr(invoiceToDelete.amount)}) was deleted by ${currentUser.name || 'a user'}.${dueLeft > 0 ? ` ${inr(dueLeft)} due on it is cleared.` : ''}`,
+        dedupeKey: invoiceToDelete.id,
+      });
 
       setModal({ message: "Invoice deleted ", type: State.SUCCESS });
     } catch (err) {

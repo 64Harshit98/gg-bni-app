@@ -36,6 +36,7 @@ import {
     writeNewItemsInTxn,
 } from '../../../../lib/quickAddItems';
 import { rememberScanAliases } from '../../../../lib/scanAliases';
+import { notify, inr } from '../../../../lib/notify';
 
 // Moved verbatim from Purchase.tsx (was a module-level helper above the
 // component, L34-38). Removes all undefined values from an object before
@@ -408,6 +409,7 @@ export const usePurchasePayment = ({
                     createdAt: purchaseDate,
                     companyId: companyId,
                     voucherName: purchaseSettings?.voucherName ?? 'Purchase',
+                    ...(completionData.dueDate ? { dueDate: completionData.dueDate } : {}),
                 };
 
                 const newPurchaseRef = doc(collection(db, 'companies', companyId, 'purchases'));
@@ -709,6 +711,7 @@ export const usePurchasePayment = ({
                     paymentMethods: completionData.paymentDetails,
                     updatedAt: serverTimestamp(),
                     createdAt: editedDate,
+                    ...(completionData.dueDate ? { dueDate: completionData.dueDate } : {}),
                 };
 
                 transaction.update(purchaseRef, sanitizeForFirestore(updatedPurchaseData));
@@ -753,6 +756,14 @@ export const usePurchasePayment = ({
 
             clearPurchaseReportCache(companyId);
             clearStockTransferCache(companyId);
+            notify({
+                type: 'PURCHASE_EDITED',
+                category: 'sale',
+                severity: 'info',
+                title: 'Purchase bill edited',
+                message: `${invoiceNumber.trim()} was edited by ${currentUser.name || 'a user'}. New total ${inr(finalTotalAmount)}.`,
+                dedupeKey: `${purchaseId}_${Date.now()}`,
+            });
             showSuccessModal('Purchase updated successfully!', ROUTES.JOURNAL);
         } catch (err: any) {
             console.error('Error updating purchase:', err?.code, err?.message);

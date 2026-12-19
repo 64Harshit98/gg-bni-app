@@ -7,6 +7,7 @@ import { ROLES, Permissions } from '../../enums';
 import { useAuth } from '../../context/auth-context';
 import { AppRegistry } from '../../routes/AppRegistry';
 import { Cata_Permissions } from '../../Catalogue/enum/cata_permissions.enum';
+import { useCatalogueLayout } from '../../Catalogue/hooks/useCatalogueLayout';
 
 /**
  * Some destinations are NOT pages — they open a modal that lives in the layout
@@ -88,7 +89,7 @@ export const DESTINATIONS: Destination[] = [
   { label: 'Item Settings', hint: 'Item preferences', to: ROUTES.ITEMSETTING },
   { label: 'Bill Settings', hint: 'Invoice / bill format', to: ROUTES.BILLSETTING, keywords: 'invoice print' },
   { label: 'Barcode Settings', hint: 'Barcode label settings', to: ROUTES.BARCODE_SETTING },
-    { label: 'Company Setup', hint: 'Import sales, purchases and expenses', to: ROUTES.COMPANY_SETUP, keywords: 'import excel csv migrate data setup reset', ownerOnly: true },
+    // { label: 'Company Setup', hint: 'Import sales, purchases and expenses', to: ROUTES.COMPANY_SETUP, keywords: 'import excel csv migrate data setup reset', ownerOnly: true },
 
   // --- Others ---
   { label: 'Plans', hint: 'Manage your subscription', to: ROUTES.SUBSCRIPTION_PAGE, keywords: 'subscription upgrade' },
@@ -178,6 +179,8 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const { pathname } = useLocation();
   const { currentUser, hasPermission, hasCataloguePermission } = useAuth();
   const isOwner = currentUser?.role === ROLES.OWNER;
+  const isSimple =
+    useCatalogueLayout(isCataloguePath(pathname) ? currentUser?.companyId : null) === 'simple';
 
   // Path decides the list: Catalogue pages -> CATALOGUE_DESTINATIONS, else POS.
   // (The old `destinations` prop passed by the Catalogue header is intentionally ignored.)
@@ -198,8 +201,9 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       return isCata ? hasCataloguePermission(perm as Cata_Permissions) : hasPermission(perm as Permissions);
     };
 
-    return list.filter(canOpen);
-  }, [pathname, isOwner, hasPermission, hasCataloguePermission]);
+    // Simple catalogue view has no store sections to edit, so hide the Store page entry
+    return list.filter((d) => canOpen(d) && !(isCata && isSimple && d.label === 'Store page'));
+  }, [pathname, isOwner, hasPermission, hasCataloguePermission, isSimple]);
 
   useEffect(() => {
     if (!open) setQuery('');

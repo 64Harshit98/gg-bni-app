@@ -4,7 +4,7 @@ import { db } from '../lib/Firebase'; // adjust path if your db export differs
 import { useAuth } from '../context/auth-context'; // adjust if your auth hook path/name differs
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from '../Components/ui/button';
-import { Receipt, ShoppingCart, Package, ScanLine, UserPlus, Wallet, PackagePlus, Plus, Scan, Search } from 'lucide-react';
+import { Receipt, ShoppingCart, Package, ScanLine, UserPlus, Wallet, PackagePlus, Plus, Scan, Search, ArrowLeftRight } from 'lucide-react';
 import { navItems, mobileNavItems } from '../routes/bottomRoutes';
 import { FloatingButton } from '../Components/FloatingButton';
 import { ROUTES } from '../constants/routes.constants';
@@ -25,7 +25,9 @@ import { Header } from '../Components/layout/Header';
 import { CommandPalette, LAYOUT_ACTION_EVENT, type LayoutAction } from '../Components/layout/CommandPalette';
 import { SubscriptionBanner, useSubscriptionBanner } from '../Components/layout/SubscriptionBanner';
 import { InstallAppPrompt } from '../Components/InstallAppPrompt';
+import { StockTransferHost } from '../Components/StockTRnasferHost';
 import { useKeyboardShortcuts } from '../Pages/Master/Purchase/hooks/useKeyboardShortcuts';
+import { DueReminderHost } from '../Components/DueReminderHost';
 
 // Page shortcuts: G + key = go to page, A + key = add something.
 // Keys are matched by sidebar label; fix the labels here if bottomRoutes uses different names.
@@ -58,8 +60,9 @@ const MainLayout = () => {
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
-  useEffect(() => {
-    const onAction = (e: Event) => {
+const [isTransferOpen, setIsTransferOpen] = useState(false);
+useEffect(() => {
+  const onAction = (e: Event) => {
       const action = (e as CustomEvent<LayoutAction>).detail;
       if (action === 'add-user') setIsAddUserModalOpen(true);
       if (action === 'add-expense') setIsExpenseModalOpen(true);
@@ -272,7 +275,8 @@ const MainLayout = () => {
     { key: 'item', shortcut: 'alt i', to: ROUTES.ITEM_ADD, icon: <Plus className="size-4" />, label: 'Add Item', permission: Permissions.ManageItems },
     { key: 'barcode', shortcut: 'alt b', to: ROUTES.PRINTQR, icon: <Scan className="size-4" />, label: 'Add Barcode', permission: Permissions.PrintQR },
     { key: 'user', shortcut: 'alt u', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Permissions.CreateUsers, onClick: () => setIsAddUserModalOpen(true) },
-    { key: 'expense', shortcut: 'alt e', icon: <Receipt className="size-4" />, label: 'Add Expense', permission: Permissions.ViewReports, onClick: () => setIsExpenseModalOpen(true) },
+       { key: 'expense', shortcut: 'alt e', icon: <Receipt className="size-4" />, label: 'Add Expense', permission: Permissions.ViewReports, onClick: () => setIsExpenseModalOpen(true) },
+    { key: 'transfer', shortcut: 'alt x', icon: <ArrowLeftRight className="size-4" />, label: 'Add Stock Transfer', permission: Permissions.ManageItems, onClick: () => setIsTransferOpen(true) },
   ];
 
   const shortcutKeys = [...sidebarNavItems, ...quickActions]
@@ -417,7 +421,9 @@ const MainLayout = () => {
         isOpen={isAddUserModalOpen}
         onClose={() => setIsAddUserModalOpen(false)}
       />
-      <CommandPalette open={isMobileSearchOpen} onOpenChange={setIsMobileSearchOpen} />
+           <CommandPalette open={isMobileSearchOpen} onOpenChange={setIsMobileSearchOpen} />
+            {isTransferOpen && <StockTransferHost theme="blue" onClose={() => setIsTransferOpen(false)} />}
+      <DueReminderHost />
       {/* Home only, so it can never cover a sale in progress. */}
       <InstallAppPrompt
         suppressed={

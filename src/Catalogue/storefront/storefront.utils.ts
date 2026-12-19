@@ -6,6 +6,9 @@ import { readLeadData } from './buyerStorage';
 export const slugify = (name: string) =>
     name.toLowerCase().trim().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
 
+/** Category link segment. Names with no latin letters/digits (Hindi, emoji) slugify to '', so fall back to the id. */
+export const categorySlug = (g: { id?: string; name: string }) => slugify(g.name) || String(g.id);
+
 // Paths that are pages of their own on a shop subdomain, never a category slug.
 export const RESERVED_SLUGS = new Set(['checkout']);
 

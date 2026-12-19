@@ -16,8 +16,8 @@ import { useCustomerActions } from './useCustomerActions';
 import { canSeePrices, productState } from './productState';
 import { groupCategories, storeAddress } from './StoreSections';
 import { ProductView } from './ProductView';
-import { AskSheet, CartBar, EmptyState, Note, ProductCard, ProductCardSkeleton, StoreFooter, StoreHeader, StoreLoading, StoreMessage, WhatsAppFab, btnClass } from './StoreUI';
-import { type CartLineItem, findItemBySlug, findItemGroup, formatPhone, getItemGroupIds, getItemImages, itemInGroup, itemSlug, slugify, variantGroup, whatsappUrl } from './storefront.utils';
+import { AskSheet, CartBar, EmptyState, Note, Photo, ProductCard, ProductCardSkeleton, StoreFooter, StoreHeader, StoreLoading, StoreMessage, WhatsAppFab, btnClass } from './StoreUI';
+import { type CartLineItem, categorySlug, findItemBySlug, findItemGroup, formatPhone, getItemGroupIds, getItemImages, itemInGroup, itemSlug, slugify, variantGroup, whatsappUrl } from './storefront.utils';
 
 const BATCH = 24;
 type Sort = 'popular' | 'az' | 'za' | 'low' | 'high';
@@ -53,9 +53,32 @@ const CategoryPage: React.FC = () => {
     //const [highlight, setHighlight] = useState<string | null>(null);
     const [highlight, setHighlight] = useState<string | null>(null);
     const loadMoreRef = useRef<HTMLDivElement | null>(null);
+    const railRef = useRef<HTMLElement | null>(null);
+
+    // Phone category rail sits right under the sticky header, whose height changes (search row)
+    const [headerH, setHeaderH] = useState(0);
+    const storeReady = !!data;
+    useEffect(() => {
+        const el = document.querySelector('header');
+        if (!el) return;
+        const measure = () => setHeaderH(el.getBoundingClientRect().height);
+        measure();
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [storeReady]);
+
+    // Cards get the compact size on phones (the rail leaves ~130px per card)
+    const [isPhone, setIsPhone] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches);
+    useEffect(() => {
+        const mq = window.matchMedia('(max-width: 767px)');
+        const on = () => setIsPhone(mq.matches);
+        mq.addEventListener('change', on);
+        return () => mq.removeEventListener('change', on);
+    }, []);
 
     const groups = data?.groups || [];
-    const group = useMemo(() => groups.find((g) => slugify(g.name) === groupSlug) ?? groups.find((g) => g.id === groupSlug), [groups, groupSlug]);
+    const group = useMemo(() => groups.find((g) => categorySlug(g) === groupSlug) ?? groups.find((g) => g.id === groupSlug), [groups, groupSlug]);
     const groupId = group?.id;
     const business = data?.business || {};
     const name = business.businessName || 'Our shop';
@@ -65,7 +88,7 @@ const CategoryPage: React.FC = () => {
 
     const product = useMemo(() => (productSlug && data ? findItemBySlug(listed, productSlug, groupId) : undefined), [productSlug, data, listed, groupId]);
 
-    useEffect(() => { setRenderCount(BATCH); setFilter('all'); }, [groupId]);
+    useEffect(() => { setRenderCount(BATCH); setFilter('all'); window.scrollTo({ top: 0 }); }, [groupId]);
     useEffect(() => { if (data) document.title = product ? `${product.name} · ${name}` : group ? `${group.name} · ${name}` : name; }, [data, product, group, name]);
 
     // Ask for name and number after 10 seconds, as the catalogue always has
@@ -148,7 +171,7 @@ const CategoryPage: React.FC = () => {
 
     const productHref = useCallback((item: Item) => {
         const g = (groupId && itemInGroup(item, groupId) ? group : undefined) ?? findItemGroup(item, groups);
-        return g ? links.product(slugify(g.name), itemSlug(item)) : null;
+        return g ? links.product(categorySlug(g), itemSlug(item)) : null;
     }, [groupId, group, groups, links]);
     const openProduct = (item: Item) => { const h = productHref(item); if (h) navigate(h); };
 
@@ -183,7 +206,7 @@ const CategoryPage: React.FC = () => {
         const qty = cart.quantityOf(item.id);
         const s = productState(item, settings, qty);
         return (
-            <ProductCard key={item.id} id={opts.rail ? undefined : String(item.id)} rail={opts.rail} tone={i} name={item.name} unit={s.unit}
+            <ProductCard key={item.id} id={opts.rail ? undefined : String(item.id)} rail={opts.rail} compact={!opts.rail && isPhone} tone={i} name={item.name} unit={s.unit}
                 images={getItemImages(item)} price={s.price} mrp={s.mrp} slabPrice={s.slabPrice} priceHidden={!pricesVisible}
                 discountPercent={s.discountPercent} showDiscount={s.showDiscount} lowStock={s.lowStock} bulkFrom={s.bulkFrom}
                 outOfStock={s.outOfStock} canNotify={s.canNotify} notified={!!actions.notified[item.id!]} hasOptions={options.hasVariants(item)}
@@ -197,12 +220,31 @@ const CategoryPage: React.FC = () => {
         );
     };
 
+        const simpleLayout = settings?.catalogueLayout === 'simple';
     const sideGroups = useMemo(() => {
-        const sec = data?.storePage?.sections?.find((s) => s.type === 'categoryGroups');
+        const sec = simpleLayout ? undefined : data?.storePage?.sections?.find((s) => s.type === 'categoryGroups');
         return groupCategories(sec?.type === 'categoryGroups' ? sec.data.groups : undefined, groups, liveItems, data?.pinnedCategoryIds || new Set());
-    }, [data, groups, liveItems]);
-    const groupHeading = sideGroups.find((g) => g.categories.some((c) => c.id === groupId))?.name;
+    }, [data, groups, liveItems, simpleLayout]);
+    // Simple me group ka naam ("Shop by category") breadcrumb me ajeeb lagta hai, isliye hide
+    const groupHeading = simpleLayout
+        ? undefined
+        : sideGroups.find((g) => g.categories.some((c) => c.id === groupId))?.name;
     const countIn = (gid: string) => liveItems.filter((i) => itemInGroup(i, gid)).length;
+
+    // Phone rail: category photo first, then a few of its items' photos (a broken link falls through to the next)
+    const railCats = useMemo(() => sideGroups.flatMap((g) => g.categories).map((c) => ({
+        c,
+        images: [c.imageUrl, ...liveItems.filter((i) => itemInGroup(i, c.id!)).slice(0, 3).flatMap(getItemImages)]
+            .filter((u): u is string => !!u).slice(0, 6),
+    })), [sideGroups, liveItems]);
+    const railImages = useMemo(() => new Map(railCats.map((r) => [r.c.id!, r.images])), [railCats]);
+
+    // Keep the active category visible inside the rail
+    useEffect(() => {
+        const nav = railRef.current;
+        const el = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+        if (nav && el) nav.scrollTop = Math.max(0, el.offsetTop - nav.clientHeight / 3);
+    }, [groupId, railCats.length]);
 
     if (notFound) return <StoreMessage title="Store not found" text="This catalogue link is invalid or has expired. Ask the shop for its current link." />;
     if (loadFailed) return <StorefrontError onRetry={retry} />;
@@ -221,6 +263,17 @@ const CategoryPage: React.FC = () => {
                     navigate(location.pathname, { state: { highlightItemId: item.id, trigger: Date.now() }, replace: true });
                 } else openProduct(item);
             }} />
+    );
+
+    const sortSelect = (
+        <label className="relative inline-flex shrink-0 items-center">
+            <span className="sr-only">Sort</span>
+            <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}
+                className="h-[34px] appearance-none rounded-sm border border-sf-control bg-white pl-3 pr-8 text-[13px] font-medium text-slate-900">
+                {SORTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2.5 size-4 text-slate-500" />
+        </label>
     );
 
     let body: React.ReactNode;
@@ -260,48 +313,63 @@ const CategoryPage: React.FC = () => {
         }
     } else {
         body = (
-            <div className="grid items-start gap-6 pt-4 md:grid-cols-[232px_minmax(0,1fr)] md:gap-8 md:pt-6">
+            <div className="-mx-4 grid grid-cols-[88px_minmax(0,1fr)] items-start md:mx-0 md:grid-cols-[232px_minmax(0,1fr)] md:gap-8 md:pt-6">
+                {/* Phone: Blinkit-style category rail */}
+                <nav ref={railRef} aria-label="Categories" style={{ top: headerH, height: `calc(100dvh - ${headerH}px)` }}
+                    className="sticky w-[88px] overflow-y-auto border-r border-sf-line bg-white pb-24 [scrollbar-width:none] md:hidden">
+                    {railCats.map(({ c, images }, i) => {
+                        const active = c.id === groupId;
+                        return (
+                            <Link key={c.id} to={links.category(categorySlug(c))} replace aria-current={active ? 'page' : undefined}
+                                className={cx('relative flex w-full flex-col items-center gap-1 px-1 py-3 text-center', active ? 'bg-sf-soft' : 'bg-white')}>
+                                {active && <span className="absolute inset-y-0 left-0 w-1 rounded-r-sm bg-sf-primary" />}
+                                <Photo src={images[0]} fallbacks={images.slice(1)} alt="" tone={i}
+                                    className={cx('size-11 border', active ? 'border-sf-primary' : 'border-sf-line')} />
+                                <span className={cx('line-clamp-2 text-[11px] leading-[14px] [overflow-wrap:anywhere]', active ? 'font-semibold text-sf-soft-ink' : 'font-medium text-slate-600')}>{c.name}</span>
+                            </Link>
+                        );
+                    })}
+                </nav>
+
                 <aside aria-label="Categories"
                     className="sticky top-24 hidden max-h-[calc(100dvh-7rem)] overflow-y-auto pr-2 [scrollbar-gutter:stable] [scrollbar-width:thin] md:grid md:gap-0.5">
                     {sideGroups.map((g, gi) => (
                         <div key={g.id} className={gi ? 'mt-4' : ''}>
                             <h2 className="mb-2 px-3 text-[13px] font-semibold text-slate-500">{g.name}</h2>
-                            {g.categories.map((c) => (
-                                <Link key={c.id} to={links.category(slugify(c.name))} aria-current={c.id === groupId ? 'page' : undefined}
-                                    className={cx('flex items-center justify-between gap-2 rounded-sm px-3 py-2 text-sm', c.id === groupId ? 'bg-sf-soft font-medium text-sf-soft-ink' : 'text-slate-600 hover:bg-white hover:text-slate-900')}>
-                                    <span className="min-w-0 truncate">{c.name}</span>
-                                    <span className="shrink-0 text-xs tabular-nums opacity-80">{countIn(c.id!)}</span>
-                                </Link>
-                            ))}
+                            {g.categories.map((c, ci) => {
+                                const imgs = railImages.get(c.id!) || [];
+                                const active = c.id === groupId;
+                                return (
+                                    <Link key={c.id} to={links.category(categorySlug(c))} aria-current={active ? 'page' : undefined}
+                                        className={cx('flex items-center gap-3 rounded-sm px-2 py-1.5 text-sm', active ? 'bg-sf-soft font-medium text-sf-soft-ink' : 'text-slate-600 hover:bg-white hover:text-slate-900')}>
+                                        <Photo src={imgs[0]} fallbacks={imgs.slice(1)} alt="" tone={ci}
+                                            className={cx('size-10 shrink-0 border', active ? 'border-sf-primary' : 'border-sf-line')} />
+                                        <span className="line-clamp-2 min-w-0 flex-1 leading-[18px] [overflow-wrap:anywhere]">{c.name}</span>
+                                        <span className="shrink-0 text-xs tabular-nums opacity-80">{countIn(c.id!)}</span>
+                                    </Link>
+                                );
+                            })}
                         </div>
                     ))}
                 </aside>
 
-                <div className="min-w-0">
-                    {/* Category chips (phones) */}
-                    <div className="-mx-4 -mt-4 mb-4 flex gap-2 overflow-x-auto border-b border-sf-line bg-white px-4 py-3 [scrollbar-width:none] md:hidden">
-                        {sideGroups.flatMap((g) => g.categories).map((c) => (
-                            <Link key={c.id} to={links.category(slugify(c.name))} replace aria-current={c.id === groupId ? 'page' : undefined}
-                                className={cx('inline-flex h-[34px] shrink-0 items-center rounded-sm border px-3.5 text-[13px] font-medium', c.id === groupId ? 'border-slate-900 bg-slate-900 text-white' : 'border-sf-control bg-white text-slate-600')}>
-                                {c.name}
-                            </Link>
-                        ))}
-                    </div>
-
+                <div className="min-w-0 px-3 pt-4 md:p-0">
                     <nav aria-label="Breadcrumb" className="hidden flex-wrap items-center gap-1.5 text-[13px] text-slate-500 md:flex">
                         <Link to={links.home()} className="font-medium text-sf-primary">Store</Link><ChevronRight className="size-3.5" />
                         {groupHeading && <><span>{groupHeading}</span><ChevronRight className="size-3.5" /></>}
                         <span>{group.name}</span>
                     </nav>
 
-                    <div className="md:mt-2">
+                    <div className="flex items-end justify-between gap-3 md:mt-2">
                         <div className="min-w-0">
-                            <h1 className="text-lg font-semibold tracking-tight text-slate-900 md:text-2xl">{group.name}</h1>
+                            <h1 className="truncate text-lg font-semibold tracking-tight text-slate-900 md:text-2xl">{group.name}</h1>
                             <p className="text-xs text-slate-500 md:text-[13px]">{categoryItems.length} product{categoryItems.length === 1 ? '' : 's'}</p>
                         </div>
+                        {/* Phones: sort lives here, so the filter chips get the whole row */}
+                        <div className="md:hidden">{sortSelect}</div>
                     </div>
 
-                    <div className="-mx-4 mb-4 mt-3 flex items-center gap-2 px-4 md:mx-0 md:mb-5 md:mt-4 md:px-0">
+                    <div className="mb-4 mt-3 flex items-center gap-2 md:mb-5 md:mt-4">
                         {/* Filter chips: scroll hote hain agar jagah kam ho */}
                         <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto [scrollbar-width:none]">
                             {([['all', `All ${categoryItems.length}`, true], ['stock', 'In stock', counts.stock > 0], ['offer', 'On offer', pricesVisible && counts.offer > 0], ['bulk', 'Bulk rates', pricesVisible && counts.bulk > 0]] as [Filter, string, boolean][])
@@ -314,15 +382,8 @@ const CategoryPage: React.FC = () => {
                                 ))}
                         </div>
 
-                        {/* Sort dropdown: sabse last me, right side pe fixed */}
-                        <label className="relative inline-flex shrink-0 items-center">
-                            <span className="sr-only">Sort</span>
-                            <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}
-                                className="h-[34px] appearance-none rounded-sm border border-sf-control bg-white pl-3 pr-8 text-[13px] font-medium text-slate-900">
-                                {SORTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                            </select>
-                            <ChevronDown className="pointer-events-none absolute right-2.5 size-4 text-slate-500" />
-                        </label>
+                        {/* Sort dropdown: desktop only here, phones have it next to the title */}
+                        <div className="hidden shrink-0 md:block">{sortSelect}</div>
                     </div>
 
                     {filtered.length === 0 ? (
@@ -355,7 +416,7 @@ const CategoryPage: React.FC = () => {
             <StoreHeader name={name} logo={business.companyLogo} tagline={[business.businessCategory, business.city].filter(Boolean).join(' · ')}
                 homeTo={links.home()} cartCount={cart.cartCount} onCart={() => navigate(links.checkout())}
                 onAsk={() => actions.askQuestion()} search={search}
-                onBack={() => (window.history.length > 1 ? navigate(-1) : navigate(product && group ? links.category(slugify(group.name)) : links.home()))}
+                onBack={() => (window.history.length > 1 ? navigate(-1) : navigate(product && group ? links.category(categorySlug(group)) : links.home()))}
                 hideSearchOnMobile={!!productSlug} />
 
             <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 pb-10 md:px-10">

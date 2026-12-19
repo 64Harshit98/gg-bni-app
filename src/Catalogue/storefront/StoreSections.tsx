@@ -5,8 +5,8 @@ import type { Item, ItemGroup } from '../../constants/models';
 import type { BusinessInfo } from './useStorefront';
 import type { CategoryGroupsData, FactIcon, HeroData, HeroSlide, StoreButton, StoreSection } from './storePage.types';
 import { HERO_DEFAULT_INTERVAL, heroSlides } from './storePage.types';
-import { CategoryTile, Photo, btnClass } from './StoreUI';
-import { formatPhone, getItemImages, itemInGroup, normalizeUrl, slugify, whatsappUrl } from './storefront.utils';
+import { CategoryCard, CategoryTile, Photo, btnClass } from './StoreUI';
+import { categorySlug, formatPhone, getItemImages, itemInGroup, normalizeUrl, whatsappUrl } from './storefront.utils';
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -20,6 +20,8 @@ export interface SectionContext {
     renderPinnedCards: () => React.ReactNode[];
     /** Builder preview: links don't navigate. */
     preview?: boolean;
+    /** Simple layout: categories render as collage cards instead of round tiles. */
+    simple?: boolean;
 }
 
 const FACT_ICONS: Record<FactIcon, React.ElementType> = { award: Award, package: Package, truck: Truck, users: Users, shield: ShieldCheck, clock: Clock };
@@ -42,16 +44,16 @@ const SectionHead: React.FC<{ title?: string; text?: string; right?: React.React
 const StoreBtn: React.FC<{ button: StoreButton; variant: 'primary' | 'secondary' | 'whatsapp'; ctx: SectionContext; size?: 'sm' | 'md' | 'lg'; block?: boolean; className?: string }> = ({ button, variant, ctx, size = 'md', block, className }) => {
     const { link } = button;
     const cls = cx(btnClass(link.kind === 'whatsapp' && variant !== 'primary' ? 'whatsapp' : variant, size, block), className);
-        const icon = link.kind === 'whatsapp' ? <MessageCircle className="size-4" /> : link.kind === 'call' ? <Phone className="size-4" /> : link.kind === 'categories' ? <LayoutGrid className="size-4" /> : link.kind === 'url' ? <ExternalLink className="size-4" /> : null;
+    const icon = link.kind === 'whatsapp' ? <MessageCircle className="size-4" /> : link.kind === 'call' ? <Phone className="size-4" /> : link.kind === 'categories' ? <LayoutGrid className="size-4" /> : link.kind === 'url' ? <ExternalLink className="size-4" /> : null;
     if (ctx.preview) return <span className={cls}>{icon}{button.label}</span>;
     if (link.kind === 'categories') {
         return <a href="#categories" className={cls} onClick={(e) => { e.preventDefault(); document.getElementById('categories')?.scrollIntoView({ behavior: 'smooth' }); }}>{icon}{button.label}</a>;
     }
     if (link.kind === 'category') {
         const g = ctx.groups.find((x) => x.id === link.groupId);
-        return g ? <Link to={ctx.categoryHref(slugify(g.name))} className={cls}>{icon}{button.label}</Link> : null;
+        return g ? <Link to={ctx.categoryHref(categorySlug(g))} className={cls}>{icon}{button.label}</Link> : null;
     }
-        if (link.kind === 'whatsapp') {
+    if (link.kind === 'whatsapp') {
         const href = whatsappUrl(ctx.business.whatsappNumber || ctx.business.phoneNumber, `Hi, I found your shop ${ctx.business.businessName || ''} online.`);
         return href ? <a href={href} target="_blank" rel="noopener noreferrer" className={cls}>{icon}{button.label}</a> : null;
     }
@@ -95,17 +97,38 @@ const CategoriesSection: React.FC<{ data: CategoryGroupsData; ctx: SectionContex
     const covers = (g: ItemGroup) =>
         [g.imageUrl, ...ctx.liveItems.filter((i) => itemInGroup(i, g.id!)).flatMap(getItemImages)]
             .filter((u): u is string => !!u).slice(0, 12);
+    // Simple layout: one photo per item, used only when the category has no photo of its own
+    const itemShots = (g: ItemGroup) =>
+        [...new Set(ctx.liveItems.filter((i) => itemInGroup(i, g.id!)).map((i) => getItemImages(i)[0])
+            .filter((u): u is string => !!u))];
+    const countOf = (g: ItemGroup) => ctx.liveItems.filter((i) => itemInGroup(i, g.id!)).length;
     if (!groups.length) return null;
     return (
-        <section id="categories" className="scroll-mt-24 pt-8 sf-md:pt-10">
+        <section id="categories" className="scroll-mt-24 pt-4 sf-md:pt-10">
             {groups.map((g, gi) => (
                 <div key={g.id} className={gi ? 'mt-8 sf-md:mt-10' : ''}>
-                    <SectionHead title={g.name} small />
-                    <div className="grid grid-cols-4 gap-x-2.5 gap-y-3.5 sf-sm:grid-cols-6 sf-md:grid-cols-8 sf-md:gap-x-4 sf-md:gap-y-5 sf-lg:grid-cols-10">
-                        {g.categories.map((c, i) => (
-                            <CategoryTile key={c.id} name={c.name} images={covers(c)} tone={i + gi} to={ctx.preview ? '#' : ctx.categoryHref(slugify(c.name))} />
-                        ))}
-                    </div>
+                    {ctx.simple ? (
+                        <div className="mb-3 text-center sf-md:mb-5">
+                            <h2 className="text-lg font-semibold tracking-tight text-slate-900 sf-md:text-3xl">{g.name}</h2>
+                            <span className="mx-auto mt-1.5 block h-[3px] w-10 rounded-full bg-sf-primary transition-all duration-500 sf-md:mt-2 sf-md:h-1 sf-md:w-16" aria-hidden />
+                        </div>
+                    ) : (
+                        <SectionHead title={g.name} small />
+                    )}
+                    {ctx.simple ? (
+                        <div className="grid grid-cols-2 gap-2.5 sf-sm:grid-cols-3 sf-md:grid-cols-4 sf-md:gap-4 sf-lg:grid-cols-5">
+                            {g.categories.map((c, i) => (
+                                <CategoryCard key={c.id} name={c.name} cover={c.imageUrl} images={itemShots(c)} count={countOf(c)} tone={i + gi} index={i}
+                                    pinned={ctx.pinnedCategoryIds.has(c.id!)} to={ctx.preview ? '#' : ctx.categoryHref(categorySlug(c))} />
+                            ))}
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-4 gap-x-2.5 gap-y-3.5 sf-sm:grid-cols-6 sf-md:grid-cols-8 sf-md:gap-x-4 sf-md:gap-y-5 sf-lg:grid-cols-10">
+                            {g.categories.map((c, i) => (
+                                <CategoryTile key={c.id} name={c.name} images={covers(c)} tone={i + gi} to={ctx.preview ? '#' : ctx.categoryHref(categorySlug(c))} />
+                            ))}
+                        </div>
+                    )}
                 </div>
             ))}
         </section>

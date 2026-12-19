@@ -6,7 +6,7 @@ import { ROUTES } from '../constants/routes.constants';
 import { CatItems, CatMobileNavItems } from '../routes/CatalougeRoutes';
 import { useAuth } from '../context/auth-context';
 import sellarLogo from '../assets/sellar-logo-heading.png';
-import { Share2, Store, Package, Inbox, Wallet, UserPlus, Search, PackagePlus, LayoutTemplate } from "lucide-react";
+import { Share2, Store, Package, Inbox, Wallet, UserPlus, Search, PackagePlus, LayoutTemplate, ArrowLeftRight } from "lucide-react";
 import { useOrderSound } from '../Catalogue/hooks/useOrderSound';
 import { useConfirmedOrdersCount } from '../Catalogue/hooks/useConfirmedOrdersCount';
 import GlobalCatalogueModal from '../Components/CatalogueShareCard';
@@ -30,8 +30,11 @@ import { Header } from '../Components/layout/Header';
 import { CommandPalette, LAYOUT_ACTION_EVENT, type Destination, type LayoutAction } from '../Components/layout/CommandPalette';
 import { SubscriptionBanner, useSubscriptionBanner } from '../Components/layout/SubscriptionBanner';
 import { InstallAppPrompt } from '../Components/InstallAppPrompt';
+import { StockTransferHost } from '../Components/StockTRnasferHost';
 import { OrderLimitsHost } from '../Catalogue/Settings/OrderLimitsHost';
 import { useKeyboardShortcuts } from '../Pages/Master/Purchase/hooks/useKeyboardShortcuts';
+import { useCatalogueLayout } from '../Catalogue/hooks/useCatalogueLayout';
+import { DueReminderHost } from '../Components/DueReminderHost';
 
 // Matched by CatItems label; adjust to your real labels
 // Alt + letter. Letter label ka pehla akshar rakho taaki yaad rahe.
@@ -49,6 +52,8 @@ const CatalogueLayout = () => {
     //const isCatalogueHomePage = location.pathname === ROUTES.CHOME;
     const { currentUser } = useAuth();
     const banner = useSubscriptionBanner();
+    // Simple catalogue view has no sections to edit, so the Store page entry is hidden
+    const isSimple = useCatalogueLayout(currentUser?.companyId) === 'simple';
 
     const normPath = (p: string) => {
         const abs = p.startsWith('/') ? p : `${ROUTES.CHOME}/${p}`; // relative `to` ko absolute banao
@@ -65,6 +70,12 @@ const CatalogueLayout = () => {
     ];
 
     const currentPath = normPath(location.pathname);
+    // Simple view: the Store page editor has nothing to edit, so send a bookmarked link back to Home
+    useEffect(() => {
+        if (isSimple && currentPath === normPath(ROUTES.CATA_STORE_PAGE)) {
+            navigate(ROUTES.CHOME, { replace: true });
+        }
+    }, [isSimple, currentPath]);
     // Pages with a sticky Save bar at the bottom — the share FAB would sit on top of it
     const HIDE_SHARE_FAB_PATHS = [
         ROUTES.CATA_SALE_SETTING, ROUTES.CATA_BILL_SETTING, ROUTES.CATA_ITEM_SETTING,
@@ -99,6 +110,7 @@ const CatalogueLayout = () => {
     const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
     const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
     const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+    const [isTransferOpen, setIsTransferOpen] = useState(false);
     const { addExpense } = useExpenses(currentUser?.companyId, 'catalogue');
 
     // CommandPalette ke 'Add User' / 'Add Expense' layout-level modals yahin khulte hain
@@ -284,8 +296,9 @@ const CatalogueLayout = () => {
         { key: 'requests', shortcut: 'alt r', to: `${ROUTES.CHOME}/${ROUTES.CATA_REQUEST}`, icon: <Inbox className="size-4" />, label: 'Requests', permission: Cata_Permissions.ViewCatalogueRequests },
         { key: 'expense', shortcut: 'alt e', icon: <Wallet className="size-4" />, label: 'Add Expense', permission: Cata_Permissions.ViewExpenseReport, onClick: () => setIsExpenseModalOpen(true) },
         { key: 'user', shortcut: 'alt u', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Cata_Permissions.ManageUserSettings, onClick: () => setIsAddUserModalOpen(true) },
+        { key: 'transfer', shortcut: 'alt x', icon: <ArrowLeftRight className="size-4" />, label: 'Add Stock Transfer', permission: Cata_Permissions.ManageItems, onClick: () => setIsTransferOpen(true) },
         { key: 'share', icon: <Share2 className="size-4" />, label: 'Share', onClick: handleShare },
-    ];
+    ].filter((a) => !(isSimple && a.key === 'storepage'));
 
     // Sidebar renders only the items this user is allowed to see (ShowWrapper),
     // so a shortcut just clicks its sidebar item. No separate permission check.
@@ -307,7 +320,7 @@ const CatalogueLayout = () => {
         { label: 'Add Item', hint: 'Add a new product', to: `${ROUTES.CHOME}/${ROUTES.ADD_PRODUCT}` },
         { label: 'Requests', hint: 'Catalogue requests', to: `${ROUTES.CHOME}/${ROUTES.CATA_REQUEST}` },
         { label: 'Orders Return', hint: 'Returned orders', to: `${ROUTES.CHOME}/${ROUTES.ORDER_RETURN}` },
-    ];
+    ].filter((d) => !(isSimple && d.label === 'Store page'));
 
     const fabActionClass = 'w-full mb-2 rounded-md bg-white shadow-sm';
     const fabIconBadgeClass = 'w-10 h-10 min-[400px]:w-12 min-[400px]:h-12 shrink-0 rounded-md bg-[#ffedd5] text-[#c2410c] flex items-center justify-center';
@@ -325,16 +338,18 @@ const CatalogueLayout = () => {
                     <span className={fabLabelClass}>Catalog</span>
                 </Button>
             </ShowWrapper>
-            <ShowWrapper requiredPermission={Cata_Permissions.ManageStorePage}>
-                <Button
-                    variant="outline"
-                    className={fabActionClass}
-                    onClick={() => navigate(`${ROUTES.CHOME}/${ROUTES.CATA_STORE_PAGE}`)}
-                >
-                    <span className={fabIconBadgeClass}><LayoutTemplate size={24} /></span>
-                    <span className={fabLabelClass}>Store page</span>
-                </Button>
-            </ShowWrapper>
+            {!isSimple && (
+                <ShowWrapper requiredPermission={Cata_Permissions.ManageStorePage}>
+                    <Button
+                        variant="outline"
+                        className={fabActionClass}
+                        onClick={() => navigate(`${ROUTES.CHOME}/${ROUTES.CATA_STORE_PAGE}`)}
+                    >
+                        <span className={fabIconBadgeClass}><LayoutTemplate size={24} /></span>
+                        <span className={fabLabelClass}>Store page</span>
+                    </Button>
+                </ShowWrapper>
+            )}
             <ShowWrapper requiredPermission={Cata_Permissions.ManageItems}>
                 <Button
                     variant="outline"
@@ -527,6 +542,8 @@ const CatalogueLayout = () => {
                 theme="orange"
             />
             <OrderLimitsHost />
+            <DueReminderHost />
+            {isTransferOpen && <StockTransferHost theme="orange" onClose={() => setIsTransferOpen(false)} />}
             <CommandPalette
                 open={isMobileSearchOpen}
                 onOpenChange={setIsMobileSearchOpen}

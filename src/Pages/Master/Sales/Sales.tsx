@@ -25,7 +25,7 @@ import { formatTierDate, hasOwnDiscount, TIER_OTP_ENABLED } from '../../../lib/c
 import { GenericBillFooter } from '../../../Components/Footer';
 import { CartLinesCompact } from '../../../Components/CartLinesCompact';
 import { QuickItemSheet } from '../../../Components/QuickItemSheet';
-import { looksLikeBarcode, normalizeItemName, type QuickItemDetails, type NewItemField } from '../../../lib/quickAddItems';
+import { looksLikeBarcode, normalizeItemName, NEW_ITEM_UNITS, type QuickItemDetails, type NewItemField } from '../../../lib/quickAddItems';
 import { IconScanCircle, IconPrint } from '../../../constants/Icons';
 import QRCode from 'react-qr-code';
 import { buildUpiUri } from '../../../UseComponents/upiQr';
@@ -54,7 +54,7 @@ import {
 import useTutorial from '../../../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../../../Catalogue/hooks/useCompleteTutorial';
 import { TutorialStep } from '../../../Components/TutorialStep';
-import { useHorizontalWheelScroll } from '../../../lib/useHorizontalWheelScroll';
+import { ScrollChipRow } from '../../../Components/ScrollChipRow';
 export type { SalesItem };
 import { MoveStockModal } from '../../../Components/MoveStockModal'; // path apne hisaab se
 
@@ -421,6 +421,16 @@ const Sales: React.FC = () => {
             setQuickSheet({ mode: 'create', name: '' });
         },
     });
+
+    // Setting OFF: duplicate popup nahi, seedha quantity badhao (search / scan dono par)
+    const showDuplicatePrompt = salesSettings?.showDuplicateItemPrompt ?? true;
+    useEffect(() => {
+        if (!showDuplicatePrompt && duplicateItemPrompt) {
+            handleIncreaseExistingQuantity();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showDuplicatePrompt, duplicateItemPrompt]);
+
     // --- QUICK-ADD (item not in the catalogue yet; created when the bill is saved) ---
     // List view: typed in the search box, details filled in the cart row.
     // Card view / bill sheet: details filled in QuickItemSheet (bottom sheet on phone).
@@ -436,12 +446,13 @@ const Sales: React.FC = () => {
     };
     // Barcode ko hook nahi jaanta, isliye yahin line me set karte hain; baaki fields hook ko
     const handleNewItemFieldChangeWithBarcode = (id: string, field: NewItemField, value: string) => {
-        if (field === 'barcode') {
-            setItems((prev: any[]) => prev.map(l => (l.id === id ? { ...l, barcode: value } : l)));
+        if (field === 'barcode' || field === 'unit' || field === 'itemGroupId') {
+            setItems((prev: any[]) => prev.map(l => (l.id === id ? { ...l, [field]: value } : l)));
             return;
         }
         handleNewItemFieldChange(id, field, value);
     };
+    const newItemGroupOptions = Object.entries(itemGroupMap || {}).map(([id, name]) => ({ id, name: String(name) }));
     const openGridQuickAdd = () => {
         if (canGridQuickAdd) setQuickSheet({ mode: 'create', name: gridQuickAddName });
     };
@@ -454,11 +465,15 @@ const Sales: React.FC = () => {
     };
     const quickSheetLine: SalesItem | null | undefined = quickSheet?.mode === 'edit' ? items.find(i => i.id === quickSheet.lineId) : null;
     const handleQuickSheetSubmit = (d: QuickItemDetails) => {
+        const extra = { unit: d.unit || 'pcs', itemGroupId: d.itemGroupId || '' };
         if (quickSheet?.mode === 'edit') {
             applyNewItemDetails(quickSheet.lineId, d);
             const lineId = quickSheet.lineId;
-            setItems((prev: any[]) => prev.map(l => (l.id === lineId ? { ...l, barcode: (d.barcode || '').trim() } : l)));
-        } else handleQuickAddItem(d.name, d, (d.barcode || pendingBarcode || '').trim());
+            setItems((prev: any[]) => prev.map(l => (l.id === lineId ? { ...l, barcode: (d.barcode || '').trim(), ...extra } : l)));
+        } else {
+            const lineId = handleQuickAddItem(d.name, d, (d.barcode || pendingBarcode || '').trim());
+            if (lineId) setItems((prev: any[]) => prev.map(l => (l.id === lineId ? { ...l, ...extra } : l)));
+        }
         setPendingBarcode('');
         setQuickSheet(null);
     };
@@ -475,13 +490,18 @@ const Sales: React.FC = () => {
                     extraPrice: Number(quickSheetLine.purchasePrice) || 0,
                     quantity: Number(quickSheetLine.quantity) || 1,
                     barcode: quickSheetLine.barcode || '',
+                    unit: (quickSheetLine as any).unit || 'pcs',
+                    itemGroupId: (quickSheetLine as any).itemGroupId || '',
                 }
                 : {
                     name: quickSheet?.mode === 'create' ? quickSheet.name : '',
                     tax: Number(salesSettings?.defaultTaxRate ?? 0) || 0,
                     quantity: 1,
                     barcode: quickSheet?.mode === 'create' ? pendingBarcode : '',
+                    unit: 'pcs',
+                    itemGroupId: '',
                 }}
+            groups={newItemGroupOptions}
             priceLabel="Selling price"
             extraLabel="Purchase price"
             // note={quickSheet?.mode === 'create' && pendingBarcode ? `Barcode: ${pendingBarcode}` : undefined}
@@ -716,7 +736,6 @@ const Sales: React.FC = () => {
 
     // Card view: a new category should always start from the top of the grid
     const gridScrollRef = useRef<HTMLDivElement>(null);
-    const chipRowRef = useHorizontalWheelScroll<HTMLDivElement>();
     useEffect(() => {
         gridScrollRef.current?.scrollTo({ top: 0 });
     }, [selectedCategory]);
@@ -1954,7 +1973,7 @@ const Sales: React.FC = () => {
         ) : null;
 
     const renderDuplicateItemPrompt = () =>
-        duplicateItemPrompt ? (
+        duplicateItemPrompt && showDuplicatePrompt ? (
             <div className="fixed inset-0 bg-[#020618]/45 flex items-center justify-center z-[2000] p-4">
                 <div className={`bg-white border border-[#dfe6fb] rounded-sm p-6 w-full max-w-sm text-center ${SHADOW_FLOAT}`}>
                     {/* Icon */}
@@ -2304,12 +2323,13 @@ const Sales: React.FC = () => {
                                 <div data-tour="2" className="hidden md:block px-5 pt-4">{renderGridSearch()}</div>
                             </TutorialStep>
                             <div className="hidden md:flex items-center gap-2 px-5 py-3 min-h-[58px] flex-shrink-0">
-                                <div ref={chipRowRef} className="flex items-center gap-1.5 overflow-x-auto overflow-y-hidden flex-1 min-w-0 py-0.5 cursor-grab active:cursor-grabbing select-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">                                    {categories.map(cat => (
-                                    <button key={cat} type="button" onClick={() => setSelectedCategory(cat)} className={chipCls(selectedCategory === cat)}>
-                                        {cat === 'All' ? 'All' : itemGroupMap[cat] || cat}
-                                    </button>
-                                ))}
-                                </div>
+                                <ScrollChipRow>
+                                    {categories.map(cat => (
+                                        <button key={cat} type="button" onClick={() => setSelectedCategory(cat)} className={chipCls(selectedCategory === cat)}>
+                                            {cat === 'All' ? 'All' : itemGroupMap[cat] || cat}
+                                        </button>
+                                    ))}
+                                </ScrollChipRow>
                             </div>
 
                             <div className="hidden md:flex flex-wrap items-center gap-x-2 gap-y-2 px-5 pb-3">
@@ -2717,6 +2737,7 @@ const Sales: React.FC = () => {
                     initialShippingGST={isEditMode ? invoiceToEdit?.shippingGST : ''}
                     initialPlaceOfSupply={isEditMode ? invoiceToEdit?.placeOfSupply : ''}
                     initialShippingState={isEditMode ? invoiceToEdit?.shippingState : ''}
+                    initialDueDate={isEditMode ? invoiceToEdit?.dueDate : ''}
                     initialExpenses={isEditMode ? (invoiceToEdit?.expenses || (invoiceToEdit?.extraExpenseName ? [{ name: invoiceToEdit.extraExpenseName, amount: invoiceToEdit.extraExpenseAmount }] : [])) : []}
                     initialNarration={isEditMode ? invoiceToEdit?.narration : ''}
                     initialTransportDetails={isEditMode ? invoiceToEdit?.transportDetails : undefined}
@@ -3051,6 +3072,8 @@ ${colClass || ''}`}
                                     onPriceClick={handlePriceClick}
                                     onNewItemFieldChange={handleNewItemFieldChangeWithBarcode}
                                     newItemExtraPrice={{ key: 'purchasePrice', label: 'Purchase' }}
+                                    newItemUnits={NEW_ITEM_UNITS}
+                                    newItemGroups={newItemGroupOptions}
                                     focusLineId={focusLineId}
                                 />
                             </div>
@@ -3126,6 +3149,7 @@ ${colClass || ''}`}
                 initialShippingNumber={isEditMode ? invoiceToEdit?.shippingNumber : ''}
                 initialShippingAddress={isEditMode ? invoiceToEdit?.shippingAddress : ''}
                 initialShippingGST={isEditMode ? invoiceToEdit?.shippingGST : ''}
+                initialDueDate={isEditMode ? invoiceToEdit?.dueDate : ''}
                 initialExpenses={isEditMode ? (invoiceToEdit?.expenses || (invoiceToEdit?.extraExpenseName ? [{ name: invoiceToEdit.extraExpenseName, amount: invoiceToEdit.extraExpenseAmount }] : [])) : []}
                 initialNarration={isEditMode ? invoiceToEdit?.narration : ''}
                 initialTransportDetails={isEditMode ? invoiceToEdit?.transportDetails : undefined}

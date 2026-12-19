@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FiX } from 'react-icons/fi';
-import type { QuickItemDetails } from '../lib/quickAddItems';
+import { NEW_ITEM_UNITS, type QuickItemDetails } from '../lib/quickAddItems';
+import SearchableSelect from './SearchableSelect';
 import BarcodeScanner from '../UseComponents/BarcodeScanner';
 import { IconScanCircle } from '../constants/Icons';
 
@@ -21,6 +22,8 @@ interface QuickItemSheetProps {
   isNameTaken?: (name: string) => boolean;
   /** Small line under the title, e.g. the scanned barcode */
   note?: string;
+  /** Categories to pick from. Omit to hide the Category box. */
+  groups?: { id: string; name: string }[];
   onSubmit: (details: QuickItemDetails) => void;
   onClose: () => void;
 }
@@ -39,6 +42,7 @@ export const QuickItemSheet = ({
   extraLabel,
   isNameTaken,
   note,
+  groups,
   onSubmit,
   onClose,
 }: QuickItemSheetProps) => {
@@ -48,6 +52,8 @@ export const QuickItemSheet = ({
   const [tax, setTax] = useState('');
   const [extra, setExtra] = useState('');
   const [barcode, setBarcode] = useState('');
+  const [unit, setUnit] = useState('pcs');
+  const [groupId, setGroupId] = useState('');
   const [isScanOpen, setIsScanOpen] = useState(false);
   const [qtyText, setQtyText] = useState('1'); // typed text, can be empty while editing
   const priceRef = useRef<HTMLInputElement>(null);
@@ -61,6 +67,8 @@ export const QuickItemSheet = ({
     setTax(initial.tax !== undefined ? String(Number(initial.tax) || 0) : '0');
     setExtra(numOrEmpty(initial.extraPrice));
     setBarcode(initial.barcode ?? '');
+    setUnit(initial.unit || 'pcs');
+    setGroupId(initial.itemGroupId ?? '');
     const initialQty = Math.max(1, Number(initial.quantity) || 1);
     setQtyText(String(initialQty));
     const t = setTimeout(() => priceRef.current?.focus(), 80);
@@ -95,6 +103,8 @@ export const QuickItemSheet = ({
       extraPrice: parseFloat(extra) || 0,
       quantity: Math.max(1, parseInt(qtyText, 10) || 1),
       barcode: barcode.trim(),
+      unit,
+      itemGroupId: groupId,
     });
   };
 
@@ -175,8 +185,31 @@ export const QuickItemSheet = ({
               </div>
               <div>
                 <label className={LABEL}>{extraLabel}</label>
-                <input data-step enterKeyHint="next" {...decimalInput(extra, setExtra)} />
+                <input data-step enterKeyHint="done" {...decimalInput(extra, setExtra)} />
               </div>
+              <div>
+                <label className={LABEL}>Unit</label>
+                <SearchableSelect
+                  options={((NEW_ITEM_UNITS as readonly string[]).includes(unit) ? [...NEW_ITEM_UNITS] : [unit, ...NEW_ITEM_UNITS]).map(u => ({ value: u, label: u }))}
+                  value={unit}
+                  onChange={(v) => setUnit(v || 'pcs')}
+                  placeholder="pcs"
+                  buttonClassName="!h-11 !text-[15px]"
+                />
+              </div>
+              {groups && (
+                <div>
+                  <label className={LABEL}>Category</label>
+                  <SearchableSelect
+                    options={[{ value: '', label: 'None' }, ...groups.map(g => ({ value: g.id, label: g.name }))]}
+                    value={groupId}
+                    onChange={(v) => setGroupId(v)}
+                    placeholder="None"
+                    searchPlaceholder="Search category..."
+                    buttonClassName="!h-11 !text-[15px]"
+                  />
+                </div>
+              )}
             </div>
             {priceAboveMrp && (
               <p className="m-0 -mt-1 text-xs text-[#bb4d00]">{priceLabel} is more than MRP.</p>

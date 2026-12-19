@@ -36,6 +36,7 @@ import {
     Clock,
     Search,
     BadgePercent,
+    Copy,
 } from 'lucide-react';
 
 export interface SalesSettings {
@@ -83,6 +84,8 @@ export interface SalesSettings {
     enableCustomerInfoToggle?: boolean;
     enableTransportDetails?: boolean;
     enableCustomerPricing?: boolean;
+    /** Same item dobara add hone par "Item already in cart" popup dikhana hai ya nahi. Default: true */
+    showDuplicateItemPrompt?: boolean;
     /** Customer tiers: ask a WhatsApp OTP on the bill before any tier price applies (set on Party pricing → Tiers). */
     tierOtpRequired?: boolean;
     lastSavedPlan?: string;
@@ -137,6 +140,7 @@ export const getDefaultSalesSettings = (companyId: string): SalesSettings => ({
     enableTransportDetails: false,
     enableCustomerInfoToggle: true, // ✅ ON by default so POS & CALC both show it consistently
     enableCustomerPricing: false,
+    showDuplicateItemPrompt: true,
 });
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -960,6 +964,15 @@ const SalesSettingsPage: React.FC = () => {
                                         icon={ico(User)}
                                         checked={settings.enableSalesmanSelection ?? false}
                                         onChange={(checked) => handleCheckboxChange('enableSalesmanSelection', checked)}
+                                    />
+
+                                    <Opt
+                                        id="duplicate-item-prompt"
+                                        label="Ask when item is already in cart"
+                                        description="On: adding the same item again shows a popup to increase the quantity or add a new line. Off: no popup, the quantity increases by 1 automatically."
+                                        icon={ico(Copy)}
+                                        checked={settings.showDuplicateItemPrompt ?? true}
+                                        onChange={(checked) => handleCheckboxChange('showDuplicateItemPrompt', checked)}
                                     />
 
                                     {settings.salesViewType !== 'card' && (

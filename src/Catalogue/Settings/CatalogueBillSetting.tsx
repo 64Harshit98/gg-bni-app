@@ -9,6 +9,7 @@ import { State } from '../../enums';
 import { Modal } from '../../constants/Modal';
 import { useNavigate } from 'react-router';
 import BackButton from '../../Components/BackButton';
+import { A5_COLUMNS, COLUMN_DEFS, COLUMN_PRESETS, EXTRA_DEFS, normalizeColumns, normalizeExtras, resolveVisibleColumns, type ColDef, type ColKey, type PdfColumns, type PdfExtras } from '../../Pages/utils/invcoiceColumns';
 
 // --- Interface for Bill Specific Settings ---
 export interface BillSettingsData {
@@ -21,6 +22,8 @@ export interface BillSettingsData {
     enableTriplicate?: boolean;
     enableWatermark?: boolean;
     discountDisplayFormat?: 'amount' | 'percentage';
+    pdfColumns?: PdfColumns;
+    pdfExtras?: PdfExtras;
 }
 
 interface BusinessInfoData {
@@ -89,6 +92,8 @@ const SECTIONS: { id: string; label: string; icon: string }[] = [
     { id: 'bs-business', label: 'Business details', icon: 'store' },
     { id: 'bs-payment', label: 'UPI payment', icon: 'qr' },
     { id: 'bs-print', label: 'Print', icon: 'print' },
+    { id: 'bs-columns', label: 'Bill columns', icon: 'list' },
+    { id: 'bs-extras', label: 'Extra rows', icon: 'wallet' },
     { id: 'bs-signature', label: 'Signature', icon: 'pen' },
     { id: 'bs-whatsapp', label: 'WhatsApp message', icon: 'whatsapp' },
     { id: 'bs-terms', label: 'Terms & conditions', icon: 'list' },
@@ -121,8 +126,8 @@ const maskAccount = (n: string) => (n && n.length > 4 ? `•••• •••�
 const PAPER_W = { A4: 794, A5: 559 } as const; // px @96dpi = real mm
 
 const SAMPLE_ITEMS = [
-    { name: 'Cotton shirt', qty: 1, rate: 1000, disc: 100, pct: '10%', amount: 900 },
-    { name: 'Denim jeans', qty: 1, rate: 499, disc: 41, pct: '8%', amount: 458 },
+    { name: 'Cotton shirt', qty: 1, rate: 1000, disc: 100, pct: '10%', amount: 900, sale: 900 },
+    { name: 'Denim jeans', qty: 1, rate: 499, disc: 41, pct: '8%', amount: 458, sale: 458 },
 ];
 const SAMPLE_TOTAL = 1358;
 
@@ -193,7 +198,24 @@ const Toggle: React.FC<{ checked: boolean; onChange: (v: boolean) => void }> = (
         <span className="relative inline-block w-10 h-[22px] rounded-full bg-slate-400 shrink-0 transition-colors peer-checked:bg-orange-600 after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:w-4 after:h-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-[18px] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-orange-600" />
     </label>
 );
-
+const Chip: React.FC<{ on: boolean; changed?: boolean; label: string; title?: string; badge?: string; onClick: () => void }> = ({
+    on, changed, label, title, badge, onClick,
+}) => (
+    <button
+        type="button"
+        aria-pressed={on}
+        title={title}
+        onClick={onClick}
+        className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-sm border text-[13px] font-medium ${on
+            ? 'bg-orange-50 border-orange-600 text-orange-700'
+            : 'bg-white border-slate-400 text-slate-600 hover:bg-orange-50'
+            } ${changed ? 'ring-2 ring-orange-200' : ''}`}
+    >
+        {on && <Icon name="check" size={13} strokeWidth={2.5} />}
+        {label}
+        {badge && <span className="text-[9px] font-semibold tracking-wide px-1 rounded-sm bg-slate-200 text-slate-600">{badge}</span>}
+    </button>
+);
 // ───── Scales a fixed-size paper down to fit the preview column ─────
 const ScaledPaper: React.FC<{ width: number; children: React.ReactNode }> = ({ width, children }) => {
     const wrapRef = useRef<HTMLDivElement>(null);
@@ -291,28 +313,47 @@ const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSettingsDa
                     <div><b>BILLED TO<br /><br />Priya Sharma<br />Phone : 9811024567</b></div>
                     <div><b>SHIPPED TO<br /><br />Priya Sharma<br />Phone : 9811024567</b></div>
                 </div>
-                <table className="mt-3">
-                    <thead>
-                        <tr>
-                            {['S. No.', 'Product', 'Qty.', 'Price', 'GST (%)', 'GST Amt', 'Discount', 'Amount'].map(h => (
-                                <th key={h} className={GRID_C}>{h}</th>
-                            ))}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {SAMPLE_ITEMS.map((i, n) => (
-                            <tr key={i.name}>
-                                <td className={GRID_C}>{n + 1}</td><td className={GRID_C}>{i.name}</td><td className={GRID_C}>{i.qty}</td>
-                                <td className={GRID_C}>{money(i.rate)}</td><td className={GRID_C}>0%</td><td className={GRID_C}>0.00</td>
-                                <td className={GRID_C}>{disc(i)}</td><td className={GRID_C}>{money(i.amount)}</td>
-                            </tr>
-                        ))}
-                        <tr>
-                            <td colSpan={7} className={`${GRID_R} font-bold text-sm`}>GRAND TOTAL</td>
-                            <td className={`${GRID_C} font-bold text-sm`}>{money(SAMPLE_TOTAL)}</td>
-                        </tr>
-                    </tbody>
-                </table>
+                {(() => {
+                    const cols = resolveVisibleColumns(settings.pdfColumns, { showTaxColumns: true, showImages: false, hasZeroMrp: false, allowed: A5_COLUMNS });
+                    const HEAD: Record<string, string> = {
+                        sno: 'S. No.', name: 'Product', qty: 'Qty.', price: 'Price', salePrice: 'Sale Price',
+                        discount: 'Discount', taxRate: 'GST (%)', taxAmt: 'GST Amt', amount: 'Amount',
+                    };
+                    const cell = (k: ColKey, i: (typeof SAMPLE_ITEMS)[0], n: number): React.ReactNode => {
+                        switch (k) {
+                            case 'sno': return n + 1;
+                            case 'name': return i.name;
+                            case 'qty': return i.qty;
+                            case 'price': return money(i.rate);
+                            case 'salePrice': return money(i.sale);
+                            case 'discount': return disc(i);
+                            case 'taxRate': return '0%';
+                            case 'taxAmt': return '0.00';
+                            case 'amount': return money(i.amount);
+                            default: return '';
+                        }
+                    };
+                    return (
+                        <table className="mt-3">
+                            <thead>
+                                <tr>{cols.map(k => <th key={k} className={GRID_C}>{HEAD[k]}</th>)}</tr>
+                            </thead>
+                            <tbody>
+                                {SAMPLE_ITEMS.map((i, n) => (
+                                    <tr key={i.name}>
+                                        {cols.map(k => (
+                                            <td key={k} className={k === 'name' ? GRID_L : GRID_C}>{cell(k, i, n)}</td>
+                                        ))}
+                                    </tr>
+                                ))}
+                                <tr>
+                                    <td colSpan={cols.length - 1} className={`${GRID_R} font-bold text-sm`}>GRAND TOTAL</td>
+                                    <td className={`${GRID_C} font-bold text-sm`}>{money(SAMPLE_TOTAL)}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    );
+                })()}
                 {business.bankName && (
                     <table className="!w-[55%] mt-3.5 ml-auto text-[9px]">
                         <thead><tr><th colSpan={2} className={GRID_C}>BANK DETAIL</th></tr></thead>
@@ -486,6 +527,8 @@ const CatalogueBillSettings: React.FC = () => {
         enableTriplicate: false,
         enableWatermark: true,
         discountDisplayFormat: 'amount',
+        pdfColumns: normalizeColumns(),
+        pdfExtras: normalizeExtras(),
     });
 
     const formatAddress = (addr: any): string => {
@@ -548,6 +591,8 @@ const CatalogueBillSettings: React.FC = () => {
                     enableTriplicate: sData.enableTriplicate || false,
                     enableWatermark: sData.enableWatermark ?? true,
                     discountDisplayFormat: sData.discountDisplayFormat || 'amount',
+                    pdfColumns: normalizeColumns(sData.cataloguePdfColumns),
+                    pdfExtras: normalizeExtras(sData.cataloguePdfExtras),
                 };
                 setSettings(loadedSettings);
                 setSavedSettings(loadedSettings); // UI only: baseline for "unsaved changes"
@@ -649,6 +694,8 @@ const CatalogueBillSettings: React.FC = () => {
                 cataloguePrintFormat: settings.printFormat || 'A4',
                 catalogueWhatsappExtraMessage: settings.whatsappExtraMessage,
                 discountDisplayFormat: settings.discountDisplayFormat || 'amount',
+                cataloguePdfColumns: normalizeColumns(settings.pdfColumns),
+                cataloguePdfExtras: normalizeExtras(settings.pdfExtras),
 
                 // Always sync from businessInfo so these stay fresh
                 companyGstin: businessInfo.gstin,
@@ -716,6 +763,8 @@ const CatalogueBillSettings: React.FC = () => {
                     return { ...prev, upiId: '' };
                 case 'bs-print':
                     return { ...prev, printFormat: 'A4', enableDuplicate: false, enableTriplicate: false, enableWatermark: true, discountDisplayFormat: 'amount' };
+                               case 'bs-columns':
+                    return { ...prev, pdfColumns: normalizeColumns(), pdfExtras: normalizeExtras() };
                 case 'bs-whatsapp':
                     return { ...prev, whatsappExtraMessage: '' };
                 case 'bs-terms':
@@ -806,6 +855,8 @@ const CatalogueBillSettings: React.FC = () => {
         triplicate: !!base && !!settings.enableTriplicate !== !!base.enableTriplicate,
         watermark: !!base && (settings.enableWatermark ?? true) !== (base.enableWatermark ?? true),
         discount: !!base && (settings.discountDisplayFormat ?? 'amount') !== (base.discountDisplayFormat ?? 'amount'),
+        columns: !!base && JSON.stringify(normalizeColumns(settings.pdfColumns)) !== JSON.stringify(normalizeColumns(base.pdfColumns)),
+        extras: !!base && JSON.stringify(normalizeExtras(settings.pdfExtras)) !== JSON.stringify(normalizeExtras(base.pdfExtras)),
         signature: !!base && sigDirty,
         whatsapp: !!base && (settings.whatsappExtraMessage || '') !== (base.whatsappExtraMessage || ''),
         terms: !!base && settings.termsAndConditions !== base.termsAndConditions,
@@ -817,6 +868,8 @@ const CatalogueBillSettings: React.FC = () => {
     if (chg.triplicate) changeLabels.push('Print 3 copies');
     if (chg.watermark) changeLabels.push('Watermark');
     if (chg.discount) changeLabels.push('Discount display');
+    if (chg.columns) changeLabels.push('Bill columns');
+    if (chg.extras) changeLabels.push('Extra rows');
     if (chg.signature) changeLabels.push('Signature');
     if (chg.whatsapp) changeLabels.push('WhatsApp message');
     if (chg.terms) changeLabels.push('Terms & conditions');
@@ -1189,6 +1242,159 @@ const CatalogueBillSettings: React.FC = () => {
                                 </div>
                             </div>
                         </div>
+                    </section>
+
+                    {/* SECTION 3b: Bill columns */}
+                    <section className={CARD} id="bs-columns">
+                        <CardHeader
+                            icon="list"
+                            title="Bill columns"
+                            sub="Choose which columns print on A4 and A5 bills"
+                            onReset={() => resetSection('bs-columns')}
+                        />
+                        {(() => {
+                            const cols = normalizeColumns(settings.pdfColumns);
+                            const baseCols = normalizeColumns(base?.pdfColumns);
+                            const defs: ColDef[] = COLUMN_DEFS.filter((c: ColDef) => c.key !== 'image');
+                            const required = defs.filter((c: ColDef) => c.mandatory);
+                            const optional = defs.filter((c: ColDef) => !c.mandatory);
+                            const a4Count = defs.filter((c: ColDef) => cols[c.key]).length;
+                            const a5Count = defs.filter((c: ColDef) => cols[c.key] && A5_COLUMNS.includes(c.key)).length;
+                            const activePreset = COLUMN_PRESETS.find(
+                                p => JSON.stringify(normalizeColumns(p.cols)) === JSON.stringify(cols)
+                            )?.id;
+
+                            return (
+                                <div className={`${OPT} ${optBg(chg.columns)}`}>
+                                    <div className={OPT_X}>
+                                        {/* Presets */}
+                                        <div className="grid grid-cols-3 gap-2">
+                                            {COLUMN_PRESETS.map(p => {
+                                                const on = activePreset === p.id;
+                                                return (
+                                                    <button
+                                                        key={p.id}
+                                                        type="button"
+                                                        aria-pressed={on}
+                                                        onClick={() => setSettings(prev => ({ ...prev, pdfColumns: normalizeColumns(p.cols) }))}
+                                                        className={`text-left p-2.5 rounded-sm border ${on
+                                                            ? 'border-2 border-orange-600 p-[9px] bg-orange-50'
+                                                            : 'border-slate-400 bg-white hover:bg-orange-50/60'}`}
+                                                    >
+                                                        <b className="block text-[13px] font-semibold leading-4">{p.label}</b>
+                                                        <small className="hidden sm:block text-[11px] leading-4 text-slate-500 mt-0.5">{p.desc}</small>
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+
+                                        {/* Always printed */}
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[11px] font-semibold tracking-wider uppercase text-slate-500 mr-1">Always printed</span>
+                                            {required.map((c: ColDef) => (
+                                                <span key={c.key} className="inline-flex items-center gap-1 h-7 px-2.5 rounded-sm bg-slate-100 text-slate-500 text-xs font-medium">
+                                                    <Icon name="lock" size={12} />
+                                                    {c.label}
+                                                </span>
+                                            ))}
+                                        </div>
+
+                                        {/* Optional columns */}
+                                        <div>
+                                            <div className="text-[11px] font-semibold tracking-wider uppercase text-slate-500 mb-1.5">Tap to show or hide</div>
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {optional.map((c: ColDef) => {
+                                                    const on = cols[c.key];
+                                                    const changed = !!base && on !== baseCols[c.key];
+                                                    return (
+                                                        <button
+                                                            key={c.key}
+                                                            type="button"
+                                                            aria-pressed={on}
+                                                            title={`${c.description}${c.taxOnly ? ' · GST bills only' : ''}${c.a4Only ? ' · A4 only' : ''}`}
+                                                            onClick={() =>
+                                                                setSettings(prev => ({
+                                                                    ...prev,
+                                                                    pdfColumns: { ...normalizeColumns(prev.pdfColumns), [c.key]: !on },
+                                                                }))
+                                                            }
+                                                            className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-sm border text-[13px] font-medium ${on
+                                                                ? 'bg-orange-50 border-orange-600 text-orange-700'
+                                                                : 'bg-white border-slate-400 text-slate-600 hover:bg-orange-50'
+                                                                } ${changed ? 'ring-2 ring-orange-200' : ''}`}
+                                                        >
+                                                            {on && <Icon name="check" size={13} strokeWidth={2.5} />}
+                                                            {c.label}
+                                                            {c.a4Only && <span className="text-[9px] font-semibold tracking-wide px-1 rounded-sm bg-slate-200 text-slate-600">A4</span>}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+
+                                        {/* Summary */}
+                                        <div className="text-xs text-slate-500">
+                                            <b className="text-slate-700">{a4Count}</b> columns on A4 · <b className="text-slate-700">{a5Count}</b> on A5.
+                                            {' '}Chips marked <b>A4</b> don't print on A5. Subtotal, GST % and GST Amt print on GST bills only.
+                                        </div>
+                                        {a4Count >= 13 && (
+                                            <div className={NOTE}>
+                                                <Icon name="info" />
+                                                <span>Many columns selected, so item names may look cramped. Turn off columns you don't need.</span>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })()}
+                    </section>
+
+                    {/* SECTION 3c: Extra rows (totals, payment, loyalty) */}
+                    <section className={CARD} id="bs-extras">
+                        <CardHeader
+                            icon="wallet"
+                            tint="green"
+                            title="Totals & payment rows"
+                            sub="Choose which extra rows print below the items"
+                            onReset={() => resetSection('bs-extras')}
+                        />
+                        {(() => {
+                            const ex = normalizeExtras(settings.pdfExtras);
+                            const exBase = normalizeExtras(base?.pdfExtras);
+                            const fmtKey = settings.printFormat === 'A5' ? 'A5' : 'A4';
+                            const defs = EXTRA_DEFS.filter(d => d.formats.includes(fmtKey));
+                            return (
+                                <div className={`${OPT} ${optBg(chg.extras)}`}>
+                                    <div className={OPT_X}>
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {defs.map(d => (
+                                                <Chip
+                                                    key={d.key}
+                                                    on={ex[d.key]}
+                                                    changed={!!base && ex[d.key] !== exBase[d.key]}
+                                                    label={d.label}
+                                                    title={d.description}
+                                                    onClick={() =>
+                                                        setSettings(prev => ({
+                                                            ...prev,
+                                                            pdfExtras: { ...normalizeExtras(prev.pdfExtras), [d.key]: !ex[d.key] },
+                                                        }))
+                                                    }
+                                                />
+                                            ))}
+                                        </div>
+                                        <ul className="grid gap-0.5 text-xs text-slate-500 m-0 p-0 list-none">
+                                            {defs.map(d => (
+                                                <li key={d.key}><b className="text-slate-700">{d.label}</b> · {d.description}</li>
+                                            ))}
+                                        </ul>
+                                        <div className="text-xs text-slate-500">
+                                            Only the rows that apply to <b>{fmtKey}</b> bills are listed. A row also needs data to print (for example, no due means no due row).
+                                        </div>
+                                    </div>
+                                </div>
+                            );
+                        })()}
                     </section>
 
                     {/* SECTION 4: Digital signature */}

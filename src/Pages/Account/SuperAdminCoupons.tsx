@@ -65,7 +65,7 @@ const SuperAdminCoupons: React.FC = () => {
   const [form, setForm] = useState<FormState>(emptyForm);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-
+  const [showOptions, setShowOptions] = useState(false);
   const load = async () => {
     try {
       const [snap, ord, red] = await Promise.all([
@@ -329,24 +329,31 @@ const SuperAdminCoupons: React.FC = () => {
               </div>
             </Field>
 
-            <div className="grid grid-cols-2 gap-3">
+                        <div className="grid grid-cols-2 gap-3">
               <Field label="Max redemptions" hint="Empty = unlimited">
                 <input type="number" min={1} value={form.maxRedemptions} placeholder="Unlimited"
                   onChange={e => setForm(f => ({ ...f, maxRedemptions: e.target.value }))} className={inputCls} />
               </Field>
-              <Field label="Per customer" hint="Enforced by checkout">
-                <input value="1" disabled className={`${inputCls} bg-gray-50`} />
-              </Field>
-              <Field label="Valid from" hint="Empty = now">
-                <input type="date" value={form.validFrom} onChange={e => setForm(f => ({ ...f, validFrom: e.target.value }))} className={inputCls} />
-              </Field>
               <Field label="Valid till" hint="Empty = no end date">
                 <input type="date" value={form.validTill} onChange={e => setForm(f => ({ ...f, validTill: e.target.value }))} className={inputCls} />
               </Field>
-              <Field label="Min order ₹">
-                <input type="number" min={0} value={form.minAmount} onChange={e => setForm(f => ({ ...f, minAmount: e.target.value }))} className={inputCls} />
-              </Field>
             </div>
+            <button onClick={() => setShowOptions(v => !v)} className="text-sm font-semibold text-blue-600">
+              More options: valid from, minimum order {showOptions ? '▲' : '▼'}
+            </button>
+            {(showOptions || !!form.validFrom || Number(form.minAmount) > 0) && (
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Valid from" hint="Empty = now">
+                  <input type="date" value={form.validFrom} onChange={e => setForm(f => ({ ...f, validFrom: e.target.value }))} className={inputCls} />
+                </Field>
+                <Field label="Min order ₹">
+                  <input type="number" min={0} value={form.minAmount} onChange={e => setForm(f => ({ ...f, minAmount: e.target.value }))} className={inputCls} />
+                </Field>
+                <Field label="Per customer" hint="Enforced by checkout">
+                  <input value="1" disabled className={`${inputCls} bg-gray-50`} />
+                </Field>
+              </div>
+            )}
 
             <div>
               <p className="text-sm font-semibold text-gray-800 mb-1.5">Plans · none selected = all subscription plans</p>

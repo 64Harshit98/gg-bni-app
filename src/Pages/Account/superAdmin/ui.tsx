@@ -24,7 +24,7 @@ export const PageHeader: React.FC<{
           <Link to={ROUTES.SUPER_ADMINHUB} className="text-blue-600 hover:underline">Dashboard</Link> / {title}
         </p>
       )}
-      <h1 className="text-2xl md:text-3xl font-semibold text-gray-900">{title}</h1>
+            <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-gray-900">{title}</h1>
       {subtitle && <p className="text-sm text-gray-500 mt-1">{subtitle}</p>}
     </div>
     {actions && <div className="flex flex-wrap gap-2 items-center">{actions}</div>}
@@ -32,7 +32,7 @@ export const PageHeader: React.FC<{
 );
 
 export const Card: React.FC<{ className?: string; children: React.ReactNode }> = ({ className = '', children }) => (
-  <div className={`bg-white rounded-xl border border-gray-200 ${className}`}>{children}</div>
+    <div className={`bg-white rounded-xl border border-gray-200 shadow-sm ${className}`}>{children}</div>
 );
 
 export const CardTitle: React.FC<{ title: string; right?: React.ReactNode; sub?: string }> = ({ title, right, sub }) => (
@@ -65,9 +65,9 @@ export const StatCard: React.FC<{
       {sub && <div className="text-xs text-gray-500 mt-1">{sub}</div>}
     </>
   );
-  const cls = `text-left bg-white rounded-xl p-4 border transition-colors ${active ? 'border-blue-600 ring-1 ring-blue-600' : 'border-gray-200'}`;
+   const cls = `text-left rounded-xl p-4 border shadow-sm transition-colors ${active ? 'bg-blue-50/40 border-blue-600 ring-1 ring-blue-600' : 'bg-white border-gray-200'}`;
   return onClick
-    ? <button onClick={onClick} className={`${cls} hover:border-gray-300`}>{body}</button>
+    ? <button onClick={onClick} aria-pressed={active} className={`${cls} hover:border-gray-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500`}>{body}</button>
     : <div className={cls}>{body}</div>;
 };
 export const InfoTip: React.FC<{ text: string }> = ({ text }) => (
@@ -83,7 +83,7 @@ export const InfoTip: React.FC<{ text: string }> = ({ text }) => (
 );
 
 export const Chip: React.FC<{ cls: string; children: React.ReactNode; className?: string }> = ({ cls, children, className = '' }) => (
-  <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${cls} ${className}`}>{children}</span>
+   <span className={`inline-block text-[11px] font-semibold px-2.5 py-0.5 rounded-full whitespace-nowrap ${cls} ${className}`}>{children}</span>
 );
 
 const RANGE_LABELS: Record<RangeKey, string> = {
@@ -98,12 +98,13 @@ export const RangeTabs: React.FC<{
   onCustomChange?: (c: { from: string; to: string }) => void;
 }> = ({ value, options, onChange, custom, onCustomChange }) => (
   <div className="flex flex-wrap items-center gap-2">
-    <div className="flex bg-white border border-gray-200 rounded-lg p-1">
+       <div className="flex bg-white border border-gray-200 rounded-lg p-1 shadow-sm">
       {options.map(k => (
         <button
           key={k}
           onClick={() => onChange(k)}
-          className={`px-3 py-1.5 text-sm font-semibold rounded-md whitespace-nowrap ${value === k ? 'bg-blue-600 text-white' : 'text-gray-700 hover:bg-gray-50'}`}
+          aria-pressed={value === k}
+          className={`px-3 py-1.5 text-sm font-semibold rounded-md whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${value === k ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-700 hover:bg-gray-50'}`}
         >
           {RANGE_LABELS[k]}
         </button>
@@ -151,7 +152,7 @@ export const SelectBox: React.FC<{
 
 type BtnVariant = 'primary' | 'secondary' | 'green' | 'danger' | 'ghost';
 const BTN: Record<BtnVariant, string> = {
-  primary: 'text-white bg-blue-600 hover:bg-blue-700 border border-blue-600',
+  primary: 'text-white bg-blue-600 hover:bg-blue-700 border border-blue-600 shadow-sm',
   secondary: 'text-gray-900 bg-white hover:bg-gray-50 border border-gray-300',
   green: 'text-green-800 bg-green-50 hover:bg-green-100 border border-green-200',
   danger: 'text-red-700 bg-white hover:bg-red-50 border border-red-300',
@@ -163,7 +164,7 @@ export const Btn: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> & { var
 }) => (
   <button
     {...props}
-    className={`${size === 'sm' ? 'px-3 py-1.5' : 'px-4 py-2'} text-sm font-semibold rounded-lg whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${BTN[variant]} ${className}`}
+       className={`${size === 'sm' ? 'px-3 py-1.5' : 'px-4 py-2'} text-sm font-semibold rounded-lg whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed ${BTN[variant]} ${className}`}
   />
 );
 
@@ -210,7 +211,7 @@ export const Pager: React.FC<{ page: number; pageCount: number; total: number; p
 );
 
 export const EmptyRow: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="text-center p-10 text-gray-400 text-sm">{children}</div>
+  <div className="text-center p-10 text-gray-500 text-sm">{children}</div>
 );
 
 export const Field: React.FC<{ label: string; hint?: string; children: React.ReactNode }> = ({ label, hint, children }) => (

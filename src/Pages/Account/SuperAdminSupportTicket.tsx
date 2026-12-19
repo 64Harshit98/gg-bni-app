@@ -6,10 +6,11 @@ import { useAuth } from '../../context/auth-context';
 import PageLoader from '../../Components/PageLoader';
 import type { AdminCompany, AdminTicket, RangeKey, TicketPriority, TicketStatus } from './superAdmin/data';
 import {
-  DAY_MS, PRIORITY_META, TICKET_STATUS_META, buildTickets, downloadCsv, fmtDate, fmtDateTime, inRange,
+  DAY_MS, PRIORITY_META, TICKET_STATUS_META, buildTickets, downloadCsv, fmtDateTime, inRange,
   last10, loadCompanies, rangeFor, ticketHasContact, waLink,
 } from './superAdmin/data';
-import { Btn, Card, Chip, EmptyRow, PageHeader, PageShell, RangeTabs, SearchBox, SelectBox, StatCard, inputCls } from './superAdmin/ui';
+import { Btn, Card, Chip, EmptyRow, PageHeader, PageShell, RangeTabs, SearchBox, SelectBox, inputCls } from './superAdmin/ui';
+import { StatusTabs } from './StatusTabs';
 
 const SLA_HOURS = 48;
 const CATEGORIES = ['Billing', 'Subscription', 'Bug', 'How-to', 'WhatsApp', 'Catalogue', 'Other'];
@@ -37,7 +38,8 @@ const SupportTicketLeads: React.FC = () => {
   const [priorityFilter, setPriorityFilter] = useState<'all' | TicketPriority>('all');
   const [sortKey, setSortKey] = useState<'oldest_open' | 'newest' | 'priority'>('oldest_open');
   const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(params.get('t'));
+    const [selectedId, setSelectedId] = useState<string | null>(params.get('t'));
+  const [showMore, setShowMore] = useState(false);
 
   // All tickets are loaded (not just the range) because display numbers come from creation order.
   useEffect(() => {
@@ -120,15 +122,26 @@ const SupportTicketLeads: React.FC = () => {
         </>}
       />
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-3">
-        <StatCard dot="bg-red-600" label="Open" value={stats.open} sub="not yet solved" active={cardFilter === 'open'} onClick={() => toggle('open')} />
-        <StatCard dot="bg-red-600" label="Oldest open" value={stats.oldest ? `${daysOpen(stats.oldest)} d` : '—'}
-          valueCls={stats.oldest ? 'text-red-600' : 'text-gray-900'} sub={stats.oldest ? `since ${fmtDate(stats.oldest.createdAt)}` : 'nothing open'}
-          onClick={stats.oldest ? () => setSelectedId(stats.oldest!.id) : undefined} />
-        <StatCard dot="bg-amber-500" label="Waiting on customer" value={stats.waiting} sub="ball in their court" active={cardFilter === 'waiting'} onClick={() => toggle('waiting')} />
-        <StatCard dot="bg-green-600" label="Solved" value={stats.solved} sub={rangeKey === 'all' ? 'all time' : 'this period'} active={cardFilter === 'solved'} onClick={() => toggle('solved')} />
-        <StatCard dot="bg-violet-600" label="Avg. resolution" value={stats.avgRes === null ? '—' : `${stats.avgRes.toFixed(1)} d`} sub="time to solve" />
-        <StatCard dot="bg-red-600" label="Breaching SLA" value={stats.sla} sub={`open over ${SLA_HOURS} hrs`} active={cardFilter === 'sla'} onClick={() => toggle('sla')} />
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-3">
+        <StatusTabs
+          value={cardFilter}
+          onChange={toggle}
+          items={[
+            { key: 'all', label: 'All', count: inR.length },
+            { key: 'open', label: 'Open', count: stats.open },
+            { key: 'waiting', label: 'Waiting on customer', count: stats.waiting },
+            { key: 'sla', label: `Over ${SLA_HOURS} hrs`, count: stats.sla, alert: stats.sla > 0 },
+            { key: 'solved', label: 'Solved', count: stats.solved },
+          ]}
+        />
+        <span className="text-sm text-gray-600">
+          {stats.oldest && (
+            <button onClick={() => setSelectedId(stats.oldest!.id)} className="font-semibold text-red-600 hover:underline">
+              Oldest open: {daysOpen(stats.oldest)} d →
+            </button>
+          )}
+          {stats.avgRes !== null && <span className="ml-3">Avg. to solve {stats.avgRes.toFixed(1)} d</span>}
+        </span>
       </div>
 
       <div className="flex flex-wrap items-center gap-2 text-xs mb-4">
@@ -143,7 +156,10 @@ const SupportTicketLeads: React.FC = () => {
         <Card>
           <div className="p-4 flex flex-col md:flex-row gap-3 md:items-center border-b border-gray-200">
             <SearchBox className="flex-1" value={search} onChange={setSearch} placeholder="Search ticket no., phone or name…" />
-            <div className="grid grid-cols-2 sm:flex gap-2">
+                        <Btn onClick={() => setShowMore(v => !v)}>More filters {showMore ? '▲' : '▼'}</Btn>
+          </div>
+          {showMore && (
+            <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex flex-wrap gap-2">
               <SelectBox label="Priority" value={priorityFilter} onChange={v => setPriorityFilter(v as any)}>
                 <option value="all">Any</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
               </SelectBox>
@@ -151,7 +167,7 @@ const SupportTicketLeads: React.FC = () => {
                 <option value="oldest_open">Oldest open</option><option value="newest">Newest</option><option value="priority">Priority</option>
               </SelectBox>
             </div>
-          </div>
+          )}
           <div className="hidden md:grid grid-cols-[90px_1.6fr_1fr_0.8fr_0.9fr_1fr] gap-3 px-4 py-2.5 bg-gray-50 text-[11px] font-bold uppercase tracking-wider text-gray-500 border-b border-gray-200">
             <span>Ticket</span><span>Customer</span><span>Category</span><span>Priority</span><span>Age</span><span>Status</span>
           </div>
@@ -196,7 +212,8 @@ const TicketDetail: React.FC<{
 }> = ({ t, companies, tickets, adminName, onUpdate }) => {
   const [mode, setMode] = useState<Composer>(t.phone ? 'whatsapp' : t.email ? 'email' : 'note');
   const [text, setText] = useState('');
-  const [sending, setSending] = useState(false);
+    const [sending, setSending] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
 
   const company = useMemo(() => {
     const p = last10(t.phone);
@@ -266,30 +283,40 @@ const TicketDetail: React.FC<{
         </p>
       )}
 
-      <div className="grid grid-cols-3 gap-2 mt-4">
-        <label className="text-sm font-semibold text-gray-800">Status
+           <div className="flex items-end gap-2 mt-4">
+        <label className="flex-1 text-sm font-semibold text-gray-800">Status
           <select value={t.status} onChange={e => setStatus(e.target.value as TicketStatus)} className={`${inputCls} mt-1 font-normal`}>
             {(Object.keys(TICKET_STATUS_META) as TicketStatus[]).map(s => <option key={s} value={s}>{TICKET_STATUS_META[s].label}</option>)}
           </select>
         </label>
-        <label className="text-sm font-semibold text-gray-800">Priority
-          <select value={t.priority} onChange={e => onUpdate(t, { priority: e.target.value })} className={`${inputCls} mt-1 font-normal`}>
-            <option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
-          </select>
-        </label>
-        <label className="text-sm font-semibold text-gray-800">Assigned to
-          <input list="ticket-assignees" defaultValue={t.assignedTo} placeholder="Nobody"
-            onBlur={e => { if (e.target.value.trim() !== t.assignedTo) onUpdate(t, { assignedTo: e.target.value.trim() }); }}
-            className={`${inputCls} mt-1 font-normal`} />
-          <datalist id="ticket-assignees">{[adminName, ...assignees.filter(a => a !== adminName)].map(a => <option key={a} value={a} />)}</datalist>
-        </label>
+        <Btn onClick={() => setShowDetails(v => !v)}>Details {showDetails ? '▲' : '▼'}</Btn>
       </div>
-      <label className="text-sm font-semibold text-gray-800 mt-2">Category
-        <select value={t.category} onChange={e => onUpdate(t, { category: e.target.value })} className={`${inputCls} mt-1 font-normal`}>
-          <option value="">Not set</option>
-          {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-        </select>
-      </label>
+      {!showDetails && (
+        <p className="text-xs text-gray-500 mt-1.5">
+          Priority {PRIORITY_META[t.priority].label} · Assigned to {t.assignedTo || 'nobody'} · Category {t.category || 'not set'}
+        </p>
+      )}
+      {showDetails && (
+        <div className="grid grid-cols-3 gap-2 mt-2">
+          <label className="text-sm font-semibold text-gray-800">Priority
+            <select value={t.priority} onChange={e => onUpdate(t, { priority: e.target.value })} className={`${inputCls} mt-1 font-normal`}>
+              <option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
+            </select>
+          </label>
+          <label className="text-sm font-semibold text-gray-800">Assigned to
+            <input list="ticket-assignees" defaultValue={t.assignedTo} placeholder="Nobody"
+              onBlur={e => { if (e.target.value.trim() !== t.assignedTo) onUpdate(t, { assignedTo: e.target.value.trim() }); }}
+              className={`${inputCls} mt-1 font-normal`} />
+            <datalist id="ticket-assignees">{[adminName, ...assignees.filter(a => a !== adminName)].map(a => <option key={a} value={a} />)}</datalist>
+          </label>
+          <label className="text-sm font-semibold text-gray-800">Category
+            <select value={t.category} onChange={e => onUpdate(t, { category: e.target.value })} className={`${inputCls} mt-1 font-normal`}>
+              <option value="">Not set</option>
+              {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
 
       <div className="mt-4 border border-gray-200 rounded-lg p-3 space-y-3 max-h-[360px] overflow-y-auto">
         <div>

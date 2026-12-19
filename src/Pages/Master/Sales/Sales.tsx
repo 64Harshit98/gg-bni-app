@@ -424,15 +424,6 @@ const Sales: React.FC = () => {
         },
     });
 
-    // Setting OFF: duplicate popup nahi, seedha quantity badhao (search / scan dono par)
-    const showDuplicatePrompt = salesSettings?.showDuplicateItemPrompt ?? true;
-    useEffect(() => {
-        if (!showDuplicatePrompt && duplicateItemPrompt) {
-            handleIncreaseExistingQuantity();
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [showDuplicatePrompt, duplicateItemPrompt]);
-
     // --- QUICK-ADD (item not in the catalogue yet; created when the bill is saved) ---
     // List view: typed in the search box, details filled in the cart row.
     // Card view / bill sheet: details filled in QuickItemSheet (bottom sheet on phone).
@@ -1981,7 +1972,7 @@ const Sales: React.FC = () => {
         ) : null;
 
     const renderDuplicateItemPrompt = () =>
-        duplicateItemPrompt && showDuplicatePrompt ? (
+        duplicateItemPrompt ? (
             <div className="fixed inset-0 bg-[#020618]/45 flex items-center justify-center z-[2000] p-4">
                 <div className={`bg-white border border-[#dfe6fb] rounded-sm p-6 w-full max-w-sm text-center ${SHADOW_FLOAT}`}>
                     {/* Icon */}

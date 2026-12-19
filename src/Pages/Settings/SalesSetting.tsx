@@ -84,8 +84,9 @@ export interface SalesSettings {
     enableCustomerInfoToggle?: boolean;
     enableTransportDetails?: boolean;
     enableCustomerPricing?: boolean;
-    /** Same item dobara add hone par "Item already in cart" popup dikhana hai ya nahi. Default: true */
-    showDuplicateItemPrompt?: boolean;
+        showDuplicateItemPrompt?: boolean;
+    /** Used only when showDuplicateItemPrompt is OFF. Default: 'increase' */
+    duplicateItemAction?: 'increase' | 'new_line';
     /** Customer tiers: ask a WhatsApp OTP on the bill before any tier price applies (set on Party pricing → Tiers). */
     tierOtpRequired?: boolean;
     lastSavedPlan?: string;
@@ -140,7 +141,8 @@ export const getDefaultSalesSettings = (companyId: string): SalesSettings => ({
     enableTransportDetails: false,
     enableCustomerInfoToggle: true, // ✅ ON by default so POS & CALC both show it consistently
     enableCustomerPricing: false,
-    showDuplicateItemPrompt: true,
+       showDuplicateItemPrompt: true,
+    duplicateItemAction: 'increase',
 });
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -966,14 +968,39 @@ const SalesSettingsPage: React.FC = () => {
                                         onChange={(checked) => handleCheckboxChange('enableSalesmanSelection', checked)}
                                     />
 
-                                    <Opt
+                                                                        <Opt
                                         id="duplicate-item-prompt"
                                         label="Ask when item is already in cart"
-                                        description="On: adding the same item again shows a popup to increase the quantity or add a new line. Off: no popup, the quantity increases by 1 automatically."
+                                        description="On: adding the same item again shows a popup to increase the quantity or add a new line. Off: no popup, and the option below is used automatically."
                                         icon={ico(Copy)}
                                         checked={settings.showDuplicateItemPrompt ?? true}
                                         onChange={(checked) => handleCheckboxChange('showDuplicateItemPrompt', checked)}
                                     />
+
+                                    {!(settings.showDuplicateItemPrompt ?? true) && (
+                                        <Opt
+                                            label="When item is already in cart"
+                                            description="Choose what happens when the same item is added again by search or scan."
+                                            icon={ico(Copy)}
+                                        >
+                                            <SegGroup large>
+                                                <SegBtn
+                                                    large
+                                                    active={(settings.duplicateItemAction ?? 'increase') === 'increase'}
+                                                    onClick={() => handleChange('duplicateItemAction', 'increase')}
+                                                >
+                                                    Increase quantity
+                                                </SegBtn>
+                                                <SegBtn
+                                                    large
+                                                    active={settings.duplicateItemAction === 'new_line'}
+                                                    onClick={() => handleChange('duplicateItemAction', 'new_line')}
+                                                >
+                                                    Add as new line
+                                                </SegBtn>
+                                            </SegGroup>
+                                        </Opt>
+                                    )}
 
                                     {settings.salesViewType !== 'card' && (
                                         <Opt

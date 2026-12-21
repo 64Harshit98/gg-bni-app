@@ -11,6 +11,7 @@ import { db } from '../../../../lib/Firebase';
 import { clearSalesReportCache } from '../../../Reports/SalesReportComponents/salesReportCache';
 import type { Item } from '../../../../constants/models';
 import { addOnStockOf, roundQty } from '../../../../constants/models';
+import { notify, inr, notifyStockAfterSale } from '../../../../lib/notify';
 import type { User } from '../../../../Role/permission';
 import { State } from '../../../../enums';
 import { ROUTES } from '../../../../constants/routes.constants';
@@ -534,6 +535,8 @@ export const useSalesPayment = ({
                 transportDetails: completionData.transportDetails || null,
                 // Which customer's fixed pricing was applied on this bill (null when none)
                 customerPricingId: items.find(i => i.customerPricingFor)?.customerPricingFor ?? null,
+                // Only written when the user picked a date, so an edit never wipes an old one
+                ...(completionData.dueDate ? { dueDate: completionData.dueDate } : {}),
             };
             if (loyaltyField !== undefined) saleData.loyalty = loyaltyField;
             if (itemPointsTotal !== undefined) saleData.itemPointsTotal = itemPointsTotal;
@@ -736,6 +739,14 @@ export const useSalesPayment = ({
                 }));
                 addCreatedItemsLocally();
                 clearSalesReportCache(currentUser?.companyId);
+                notify({
+                    type: 'SALE_EDITED',
+                    category: 'sale',
+                    severity: 'info',
+                    title: 'Bill edited',
+                    message: `${invoiceNumber.trim()} was edited by ${currentUser.name || 'a user'}. New total ${inr(finalInvoiceTotal)}.`,
+                    dedupeKey: `${invoiceToEdit.id}_${Date.now()}`,
+                });
                 showSuccessModal("Invoice Updated", ROUTES.JOURNAL);
 
             } else {
@@ -813,6 +824,17 @@ export const useSalesPayment = ({
                             : null,
                         itemPointsTotal: itemPointsTotal ?? 0,
                     };
+
+                    // Notifications (no extra reads: uses the in-memory item list from before this sale)
+                    const soldQty = new Map<string, number>();
+                    items.forEach(i => {
+                        const pid = i.productId || i.id;
+                        if (!pid || i.isCustomAmount) return;
+                        soldQty.set(pid, (soldQty.get(pid) || 0) + (i.quantity || 1) * (i.tierQuantity || 1));
+                        addOnStockOf(i).forEach(a =>
+                            soldQty.set(a.itemId, (soldQty.get(a.itemId) || 0) + a.qty * (i.quantity || 1)));
+                    });
+                    notifyStockAfterSale(soldQty, availableItems);
 
                     setAvailableItems(prev => prev.map(item => {
                         const stockDelta = items

@@ -8,6 +8,7 @@ import { needsImageText, textToImage, installUnicodeText } from './textToImage';
 import { loyaltyBillLine } from './loyaltyBillLine';
 import { makeBillUpiQr, qrPayAmount, scanToPayLabel } from './upiQr';
 import { settleBillTotal, sumExpenses } from './billTotals';
+import { resolveThermalColumns, normalizeExtras } from '../Pages/utils/invcoiceColumns';
 
 export const generateThermalReceipt = async (
     data: InvoiceData,
@@ -20,19 +21,35 @@ export const generateThermalReceipt = async (
     const margin = 2;
     const contentWidth = paperWidth - margin * 2;
 
-    // Column x-positions as fractions of contentWidth (tuned against the
-    // original 58mm layout: Qty@32, Price@43, Amount@56, margin=2, width=54).
-    const colQty = margin + contentWidth * 0.556;
+    // x-positions used by the totals labels ("Sub Total :", taxes...), unchanged
     const colPrice = margin + contentWidth * 0.759;
     const colAmount = paperWidth - margin;
     const colTotalLabel = margin + contentWidth * 0.704;
-    // Item name wrap width and chars-per-line estimate, scaled the same way
-    // (originals: 24mm wrap / 54mm content, ~18 chars / 54mm content).
-    const nameWrapWidth = contentWidth * (24 / 54);
     const charsPerLine = contentWidth * (18 / 54);
 
     // --- 1. PRE-CALCULATE DATA & HEIGHT ---
     const isEstimate = (data as any).isEstimate === true;
+    const extras = normalizeExtras(data.pdfExtras);
+
+    // --- Column manager: which columns this customer wants on the receipt ---
+    const hasZeroMrp = data.items.some(i => !Number((i as any).mrp || i.listPrice || 0));
+    // 2-inch: Items + Qty + Amount + 1 optional. 3-inch: up to 2 optional.
+    const cols = resolveThermalColumns(data.thermalColumns, { paperWidth, hasZeroMrp });
+    const numCols = cols.filter(k => k !== 'name');
+    const showPct = data.discountDisplayFormat === 'percentage';
+    // 3-inch with two optional columns: narrower columns so the item name still has room
+    // Right-edge x-position of each number column, laid out from the right side.
+    const COL_W: Record<string, number> = numCols.length >= 4
+        ? { qty: 0.10, price: 0.17, salePrice: 0.17, discount: 0.15, amount: 0.20 }
+        : { qty: 0.14, price: 0.203, salePrice: 0.203, discount: 0.18, amount: 0.241 };
+    const colX: Record<string, number> = {};
+    let edge = 1;
+    for (let i = numCols.length - 1; i >= 0; i--) {
+        colX[numCols[i]] = margin + contentWidth * edge;
+        edge -= COL_W[numCols[i]];
+    }
+    // The item name gets whatever width is left on the left
+    const nameWrapWidth = contentWidth * (edge + 0.028);
 
     // Tax Logic calculations
     const safeScheme = (data.gstScheme && data.gstScheme.trim() !== '') ? data.gstScheme.toUpperCase() : 'NONE';
@@ -78,10 +95,15 @@ export const generateThermalReceipt = async (
         if (!hasSavedValues) allRowsSaved = false;
         taxedGrossTotal += finalAmount;
 
-        // Fallback for discount
+                // Fallback for discount
         let discountAmt = Number(item.discountAmount || (item as any).manualDiscount || (item as any).discount || 0);
         if (discountAmt === 0 && mrp > 0 && taxableAmt > 0) {
             discountAmt = (mrp * qty) - taxableAmt;
+        }
+        // Add-ons are extra charges, not part of the item's own price: compare the MRP with the base price only
+        const addOnPerUnit = splitAddOns(item).addOnList.reduce((s: number, a: any) => s + (Number(a.price) || 0), 0);
+        if (addOnPerUnit > 0 && mrp > 0 && qty > 0) {
+            discountAmt = Math.max(0, (mrp - (taxableAmt / qty - addOnPerUnit)) * qty);
         }
 
         // --- FIX FOR NEGATIVE DISCOUNT (MARKUP) ---
@@ -136,7 +158,14 @@ export const generateThermalReceipt = async (
         const nameBlockHeight = nameImg ? Math.max(3, nameImg.heightMm) : lines * 3;
         itemsAreaHeight += nameBlockHeight + (addOnLinesEst * 2.8) + 3;
 
-        return { name: baseName, nameImg, addOnText: addOnPdfText, qty, rate: displayPrice, hasMrp, amount: finalAmount };
+                return {
+            name: baseName, nameImg, addOnText: addOnPdfText, qty, rate: displayPrice, hasMrp, amount: finalAmount,
+            // Tax is listed below the items (Sub Total + CGST/SGST), so each line shows its amount before tax
+            printAmount: showTaxDetails ? taxableAmt : finalAmount,
+            saleRate: qty > 0 ? taxableAmt / qty : 0,
+            discount: discountAmt,
+            discountPct: (mrp * qty) > 0 ? (discountAmt / (mrp * qty)) * 100 : 0,
+        };
     });
 
     const billDiscount = Number(data.billDiscount) || 0;
@@ -158,13 +187,42 @@ export const generateThermalReceipt = async (
         discountInLinesByDefault: allRowsSaved,
     });
 
+    // --- Customer due (same maths as the A4 bill) ---
+    const advance = Number(data.advance) || 0;
+    const prevBal = Number(data.previousBalance) || 0;
+    let currentDue = data.due !== undefined ? Number(data.due) : Math.max(0, finalRoundTotal - advance);
+    if (isEstimate) {
+        // An estimate re-prices without GST, so derive the due from what was actually paid
+        let paid = advance;
+        const storedTotal = Number(data.finalAmount) || 0;
+        if (storedTotal > 0 && data.due !== undefined) paid = Math.max(0, storedTotal - Number(data.due));
+        currentDue = Math.max(0, finalRoundTotal - paid);
+    }
+    const dueRows: { label: string; value: number; bold?: boolean }[] = [];
+    if (extras.balance && (prevBal !== 0 || currentDue > 0)) {
+        if (prevBal !== 0) {
+            dueRows.push({ label: 'Previous Bal. :', value: prevBal });
+            if (currentDue > 0) dueRows.push({ label: 'This Bill Due :', value: currentDue });
+            dueRows.push({ label: 'Total Due :', value: prevBal + currentDue, bold: true });
+        } else {
+            dueRows.push({ label: 'Balance Due :', value: currentDue, bold: true });
+        }
+    }
+    const dueHeight = dueRows.length > 0 ? dueRows.length * 4 + 5 : 0;
+
+    // --- Total discount: item discounts + bill discount (unless it is already inside the line amounts) ---
+    const itemDiscountTotal = processedItems.reduce((s, p) => s + p.discount, 0);
+    const totalDiscount = itemDiscountTotal + (discountInLines ? 0 : billDiscount);
+    const showTotalDiscount = extras.totalDiscount && totalDiscount > 0.009;
+        const discHeight = showTotalDiscount ? 4 : 0;
+
     // Dynamic Height calculation
     const baseHeight = 75; // Headers & basic layout
     const taxLinesCount = Object.keys(taxBreakdown).length * (isIgst ? 1 : 2); // 1 IGST line, or CGST + SGST per rate
     const taxAreaHeight = 15 + (taxLinesCount * 3) + (expenseLineCount * 3.5);
     const narrationHeight = data.narration ? Math.ceil(data.narration.length / 30) * 3 + 5 : 0;
     const termsHeight = data.terms ? Math.ceil(data.terms.length / 30) * 3 + 10 : 10;
-    const loyaltyLine = isEstimate ? '' : loyaltyBillLine(data.loyalty);
+    const loyaltyLine = (isEstimate || !extras.loyalty) ? '' : loyaltyBillLine(data.loyalty);
     const loyaltyHeight = loyaltyLine ? 10 : 0;
 
     // UPI "Scan to pay" QR fixed to the unpaid amount; fully paid bill = plain QR
@@ -177,7 +235,7 @@ export const generateThermalReceipt = async (
     const qrSize = paperWidth >= 80 ? 32 : 28;
     const qrHeight = billQr ? qrSize + 8 : 0;
 
-    const calculatedHeight = baseHeight + itemsAreaHeight + taxAreaHeight + narrationHeight + termsHeight + loyaltyHeight + qrHeight;
+    const calculatedHeight = baseHeight + itemsAreaHeight + taxAreaHeight + narrationHeight + termsHeight + loyaltyHeight + qrHeight + dueHeight + discHeight;
 
     // --- 2. INITIALIZE DOCUMENT ---
     const doc = new jsPDF({
@@ -257,11 +315,10 @@ export const generateThermalReceipt = async (
     // --- ITEMS TABLE HEADER ---
     doc.setFont('helvetica', 'bold');
     doc.text('Particulars', margin, currentY);
-    doc.text('Qty', colQty, currentY, { align: 'right' });
     // Heading is "MRP" only when every row is showing its MRP; otherwise "Price"
     const priceHeading = processedItems.length > 0 && processedItems.every((p) => p.hasMrp) ? 'MRP' : 'Price';
-    doc.text(priceHeading, colPrice, currentY, { align: 'right' });
-    doc.text('Amount', colAmount, currentY, { align: 'right' });
+    const headLabel: Record<string, string> = { qty: 'Qty', price: priceHeading, salePrice: 'Rate', discount: 'Disc', amount: 'Amount' };
+    numCols.forEach(k => doc.text(headLabel[k], colX[k], currentY, { align: 'right' }));
     currentY += 2;
 
     drawDashedLine(currentY);
@@ -276,9 +333,14 @@ export const generateThermalReceipt = async (
             ? item.addOnText.split('\n').flatMap((l: string) => doc.splitTextToSize(`+ ${l}`, nameWrapWidth))
             : [];
 
-        doc.text(item.qty.toString(), colQty, currentY, { align: 'right' });
-        doc.text(item.rate.toFixed(2), colPrice, currentY, { align: 'right' });
-        doc.text(item.amount.toFixed(2), colAmount, currentY, { align: 'right' });
+        const rowCells: Record<string, string> = {
+            qty: item.qty.toString(),
+            price: item.rate.toFixed(2),
+            salePrice: item.saleRate.toFixed(2),
+            discount: showPct ? `${Number(item.discountPct.toFixed(1))}%` : item.discount.toFixed(2),
+                        amount: item.printAmount.toFixed(2),
+        };
+        numCols.forEach(k => doc.text(rowCells[k], colX[k], currentY, { align: 'right' }));
 
         let rowY: number;
         if (item.nameImg) {
@@ -302,7 +364,14 @@ export const generateThermalReceipt = async (
         currentY = rowY + 1.5;
     });
 
-    currentY += 1;
+        currentY += 1;
+
+    // --- TOTAL DISCOUNT (memo: already inside the line amounts above) ---
+    if (showTotalDiscount) {
+        doc.text('Total Disc. (incl.) :', colPrice, currentY, { align: 'right' });
+        doc.text(totalDiscount.toFixed(2), colAmount, currentY, { align: 'right' });
+        currentY += 4;
+    }
 
     // --- TAX & TOTALS SECTION ---
     if (Object.keys(taxBreakdown).length > 0 || billDiscount > 0 || expensesTotal !== 0 || Math.abs(roundOffAmt) > 0) {
@@ -369,6 +438,20 @@ export const generateThermalReceipt = async (
 
     drawDashedLine(currentY);
     currentY += 4;
+
+       // --- CUSTOMER DUE ---
+    if (dueRows.length > 0) {
+        doc.setFontSize(8);
+        dueRows.forEach((r) => {
+            doc.setFont('helvetica', r.bold ? 'bold' : 'normal');
+            doc.text(r.label, colTotalLabel, currentY, { align: 'right' });
+            doc.text(r.value.toFixed(2), colAmount, currentY, { align: 'right' });
+            currentY += 4;
+        });
+        currentY += 0.5;
+        drawDashedLine(currentY);
+        currentY += 4;
+    }
 
     // --- LOYALTY POINTS ---
     if (loyaltyLine) {

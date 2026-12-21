@@ -175,6 +175,7 @@ export const useJournalData = (companyId?: string, dateRange?: JournalDateRange 
           salesmanName: data.salesmanName || '',
           createdAt,
           dueAmount: dueAmount,
+          dueDate: typeof data.dueDate === 'string' ? data.dueDate : undefined,
           returnHistory: returnHistory,
           items: items,
           returnedItemsSnapshot: data.returnedItemsSnapshot || [],

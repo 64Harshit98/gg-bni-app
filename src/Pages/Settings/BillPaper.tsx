@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import { resolveVisibleColumns, resolveThermalColumns, normalizeExtras, A5_COLUMNS, type ColKey, type PdfColumns, type PdfExtras } from '../../Pages/utils/invcoiceColumns';
 
 // Sample bill drawn with the same layouts as the real printed bills. Used by the
 // Bill settings preview and the bill slideshow on the sign-up business details page.
@@ -15,6 +16,9 @@ export interface BillSettingsData {
     discountDisplayFormat?: 'amount' | 'percentage';
     enableItemImages?: boolean;
     enableWatermark?: boolean;
+    pdfColumns?: PdfColumns;
+    thermalColumns?: PdfColumns;
+    pdfExtras?: PdfExtras;
 }
 
 export const DEFAULT_TERMS_AND_CONDITIONS =
@@ -39,8 +43,8 @@ export interface BusinessInfoData {
 export const PAPER_W = { A4: 794, A5: 559, THERMAL80: 302, THERMAL58: 219 } as const; // px @96dpi = real mm
 
 const SAMPLE_ITEMS = [
-    { name: 'Cotton shirt', qty: 1, rate: 1000, disc: 100, pct: '10%', amount: 900 },
-    { name: 'Denim jeans', qty: 1, rate: 499, disc: 41, pct: '8%', amount: 458 },
+    { name: 'Cotton shirt', qty: 1, rate: 1000, disc: 100, pct: '10%', amount: 900, sale: 900 },
+    { name: 'Denim jeans', qty: 1, rate: 499, disc: 41, pct: '8%', amount: 458, sale: 458 },
 ];
 export const SAMPLE_TOTAL = 1358;
 
@@ -76,7 +80,7 @@ export const ScaledPaper: React.FC<{ width: number; children: React.ReactNode }>
             style={{ height: h * scale }}
         >
             <div
-                className="mx-auto bg-white border border-indigo-100 shadow-lg rounded-sm overflow-hidden"
+                               className="mx-auto bg-white border border-slate-200 shadow-lg rounded-sm overflow-hidden"
                 style={{ width: width * scale, height: h * scale }}
             >
                 <div ref={innerRef} style={{ width, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
@@ -113,6 +117,7 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
     const showPhotos = !!settings.enableItemImages;
     // Default ON: only an explicit `false` hides the watermark (matches the PDF generators).
     const showWatermark = settings.enableWatermark !== false;
+    const extras = normalizeExtras(settings.pdfExtras);
 
     const qr = upi ? (
         <div className="inline-grid justify-items-center text-[9px]">
@@ -122,18 +127,18 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
     ) : null;
     // Thermal: real PDF jaisa size (58mm → 28mm, 80mm → 32mm) @ 96dpi
     const thermalQr = upi ? (
-    <div className="relative z-10 flex flex-col items-center my-1.5 text-[9px] font-bold">
-        <div className="bg-white p-1">
-            <QRCodeSVG
-                value={buildUpiUrl(upi, name, SAMPLE_TOTAL)}
-                size={f === 'THERMAL80' ? 121 : 106}
-                bgColor="#ffffff"
-                fgColor="#000000"
-            />
+        <div className="relative z-10 flex flex-col items-center my-1.5 text-[9px] font-bold">
+            <div className="bg-white p-1">
+                <QRCodeSVG
+                    value={buildUpiUrl(upi, name, SAMPLE_TOTAL)}
+                    size={f === 'THERMAL80' ? 121 : 106}
+                    bgColor="#ffffff"
+                    fgColor="#000000"
+                />
+            </div>
+            <div className="mt-1">Scan to Pay Rs. {money(SAMPLE_TOTAL)}</div>
         </div>
-        <div className="mt-1">Scan to Pay Rs. {money(SAMPLE_TOTAL)}</div>
-    </div>
-) : null;
+    ) : null;
     const logo = business.companyLogo ? (
         <img className="max-w-[100px] max-h-[60px] object-contain ml-auto block" src={business.companyLogo} alt="" />
     ) : null;
@@ -156,30 +161,49 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
                 </div>
                 <div>Customer: Priya Sharma</div>
                 <hr className={TH_HR} />
-                <table className="[&_td]:py-0.5 [&_th]:py-0.5 [&_th]:text-left [&_td]:text-left">
-                    <thead>
-                        <tr>
-                            <th>Particulars</th>
-                            <th className="!text-right">Qty</th>
-                            <th className="!text-right">Price</th>
-                            <th className="!text-right">Amount</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {SAMPLE_ITEMS.map(i => (
-                            <tr key={i.name}>
-                                <td>{i.name}</td>
-                                <td className="!text-right">{i.qty}</td>
-                                <td className="!text-right">{money(i.rate)}</td>
-                                <td className="!text-right">{money(i.amount)}</td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
+                {(() => {
+                    const tcols = resolveThermalColumns(settings.thermalColumns, { paperWidth: f === 'THERMAL80' ? 80 : 58, hasZeroMrp: false });
+                    const HEAD: Record<string, string> = { name: 'Particulars', qty: 'Qty', price: 'MRP', salePrice: 'Rate', discount: 'Disc', amount: 'Amount' };
+                    const cell = (k: ColKey, i: (typeof SAMPLE_ITEMS)[0]): React.ReactNode => {
+                        switch (k) {
+                            case 'name': return i.name;
+                            case 'qty': return i.qty;
+                            case 'price': return money(i.rate);
+                            case 'salePrice': return money(i.sale);
+                            case 'discount': return disc(i);
+                            case 'amount': return money(i.amount);
+                            default: return '';
+                        }
+                    };
+                    return (
+                        <table className="[&_td]:py-0.5 [&_th]:py-0.5 [&_th]:text-left [&_td]:text-left">
+                            <thead>
+                                <tr>{tcols.map(k => <th key={k} className={k === 'name' ? '' : '!text-right'}>{HEAD[k]}</th>)}</tr>
+                            </thead>
+                            <tbody>
+                                {SAMPLE_ITEMS.map(i => (
+                                    <tr key={i.name}>
+                                        {tcols.map(k => <td key={k} className={k === 'name' ? '' : '!text-right'}>{cell(k, i)}</td>)}
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    );
+                })()}
                 <hr className={TH_HR} />
+                {extras.totalDiscount && (
+                    <div className="flex justify-between"><span>Total Disc. (incl.) :</span><span>{money(141)}</span></div>
+                )}
                 <div className="text-right font-bold">Total : {money(SAMPLE_TOTAL)}</div>
                 <hr className={TH_HR} />
                 {thermalQr}
+                {extras.balance && (
+                    <>
+                        <div className="flex justify-between"><span>Previous Bal. :</span><span>250.00</span></div>
+                        <div className="flex justify-between font-bold"><span>Total Due :</span><span>250.00</span></div>
+                        <hr className={TH_HR} />
+                    </>
+                )}
                 {terms && <div className="whitespace-pre-line">{terms}</div>}
                 <div className="text-center font-bold mt-1.5">THANK YOU Visit Again</div>
                 <div className="text-center">Powered by SELLAR.IN</div>
@@ -214,28 +238,47 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
                     <div><b>BILLED TO<br /><br />Priya Sharma<br />Phone : 9811024567</b></div>
                     <div><b>SHIPPED TO<br /><br />Priya Sharma<br />Phone : 9811024567</b></div>
                 </div>
-                <table className="mt-3">
-                    <thead>
-                        <tr>
-                            {['S. No.', 'Product', 'Qty.', 'Price', 'GST (%)', 'GST Amt', 'Discount', 'Amount'].map(h => (
-                                <th key={h} className={GRID_C}>{h}</th>
-                            ))}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {SAMPLE_ITEMS.map((i, n) => (
-                            <tr key={i.name}>
-                                <td className={GRID_C}>{n + 1}</td><td className={GRID_C}>{i.name}</td><td className={GRID_C}>{i.qty}</td>
-                                <td className={GRID_C}>{money(i.rate)}</td><td className={GRID_C}>0%</td><td className={GRID_C}>0.00</td>
-                                <td className={GRID_C}>{disc(i)}</td><td className={GRID_C}>{money(i.amount)}</td>
-                            </tr>
-                        ))}
-                        <tr>
-                            <td colSpan={7} className={`${GRID_R} font-bold text-sm`}>GRAND TOTAL</td>
-                            <td className={`${GRID_C} font-bold text-sm`}>{money(SAMPLE_TOTAL)}</td>
-                        </tr>
-                    </tbody>
-                </table>
+                {(() => {
+                    const cols = resolveVisibleColumns(settings.pdfColumns, { showTaxColumns: true, showImages: false, hasZeroMrp: false, allowed: A5_COLUMNS });
+                    const HEAD: Record<string, string> = {
+                        sno: 'S. No.', name: 'Product', qty: 'Qty.', price: 'Price', salePrice: 'Sale Price',
+                        discount: 'Discount', taxRate: 'GST (%)', taxAmt: 'GST Amt', amount: 'Amount',
+                    };
+                    const cell = (k: ColKey, i: (typeof SAMPLE_ITEMS)[0], n: number): React.ReactNode => {
+                        switch (k) {
+                            case 'sno': return n + 1;
+                            case 'name': return i.name;
+                            case 'qty': return i.qty;
+                            case 'price': return money(i.rate);
+                            case 'salePrice': return money(i.sale);
+                            case 'discount': return disc(i);
+                            case 'taxRate': return '0%';
+                            case 'taxAmt': return '0.00';
+                            case 'amount': return money(i.amount);
+                            default: return '';
+                        }
+                    };
+                    return (
+                        <table className="mt-3">
+                            <thead>
+                                <tr>{cols.map(k => <th key={k} className={GRID_C}>{HEAD[k]}</th>)}</tr>
+                            </thead>
+                            <tbody>
+                                {SAMPLE_ITEMS.map((i, n) => (
+                                    <tr key={i.name}>
+                                        {cols.map(k => (
+                                            <td key={k} className={k === 'name' ? GRID_L : GRID_C}>{cell(k, i, n)}</td>
+                                        ))}
+                                    </tr>
+                                ))}
+                                <tr>
+                                    <td colSpan={cols.length - 1} className={`${GRID_R} font-bold text-sm`}>GRAND TOTAL</td>
+                                    <td className={`${GRID_C} font-bold text-sm`}>{money(SAMPLE_TOTAL)}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    );
+                })()}
                 {business.bankName && (
                     <table className="!w-[55%] mt-3.5 ml-auto text-[9px]">
                         <thead><tr><th colSpan={2} className={GRID_C}>BANK DETAIL</th></tr></thead>
@@ -287,36 +330,67 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
                 <div><b>Billed to :</b><br />Priya Sharma<br />Phone.No. : 9811024567</div>
                 <div><b>Shipped to :</b><br />Priya Sharma<br />Phone.No. : 9811024567</div>
             </div>
-            <table>
-                <thead>
-                    <tr>
-                        <th className={GRID_C}>S.N.</th>
-                        {showPhotos && <th className={GRID_C}>Image</th>}
-                        {['Items', 'HSN', 'Qty', 'Unit', 'MRP', 'Discount', 'Subtotal', 'IGST', 'IGST Amt', 'Amount'].map(h => (
-                            <th key={h} className={GRID_C}>{h}</th>
-                        ))}
-                    </tr>
-                </thead>
-                <tbody>
-                    {SAMPLE_ITEMS.map((i, n) => (
-                        <tr key={i.name}>
-                            <td className={GRID_C}>{n + 1}</td>
-                            {showPhotos && (
-                                <td className={GRID_C}><span className="inline-block w-4 h-4 bg-gray-200 rounded-sm" /></td>
-                            )}
-                            <td className={GRID_C}>{i.name}</td><td className={GRID_C}>N/A</td><td className={GRID_C}>{i.qty}</td>
-                            <td className={GRID_C}>pcs</td><td className={GRID_C}>{money(i.rate)}</td>
-                            <td className={GRID_C}>{disc(i)}</td><td className={GRID_C}>{money(i.amount)}</td>
-                            <td className={GRID_C}>-</td><td className={GRID_C}>-</td><td className={GRID_R}>{money(i.amount)}</td>
-                        </tr>
-                    ))}
-                </tbody>
-            </table>
+            {(() => {
+                                const cols = resolveVisibleColumns(settings.pdfColumns, { showTaxColumns: true, showImages: showPhotos, hasZeroMrp: false, showPoints: true });
+                const HEAD: Record<ColKey, string> = {
+                    sno: 'S.N.', image: 'Image', name: 'Items', hsn: 'HSN', qty: 'Qty', unit: 'Unit', price: 'MRP',
+                    salePrice: 'Sale Price', discount: 'Discount', billDisc: 'Bill Disc.', taxable: 'Subtotal',
+                    taxRate: 'IGST', taxAmt: 'IGST Amt', points: 'Points', amount: 'Amount',
+                };
+                const cell = (k: ColKey, i: (typeof SAMPLE_ITEMS)[0], n: number): React.ReactNode => {
+                    switch (k) {
+                        case 'sno': return n + 1;
+                        case 'image': return <span className="inline-block w-4 h-4 bg-gray-200 rounded-sm" />;
+                        case 'name': return i.name;
+                        case 'hsn': return 'N/A';
+                        case 'qty': return i.qty;
+                        case 'unit': return 'pcs';
+                        case 'price': return money(i.rate);
+                        case 'salePrice': return money(i.sale);
+                        case 'discount': return disc(i);
+                        case 'billDisc': return '0.00';
+                        case 'taxable': return money(i.amount);
+                        case 'taxRate': return '-';
+                        case 'taxAmt': return '-';
+                        case 'points': return '13';
+                        case 'amount': return money(i.amount);
+                    }
+                };
+                return (
+                    <table>
+                        <thead>
+                            <tr>{cols.map(k => <th key={k} className={GRID_C}>{HEAD[k]}</th>)}</tr>
+                        </thead>
+                        <tbody>
+                            {SAMPLE_ITEMS.map((i, n) => (
+                                <tr key={i.name}>
+                                    {cols.map(k => (
+                                        <td key={k} className={k === 'name' ? GRID_L : k === 'amount' ? GRID_R : GRID_C}>{cell(k, i, n)}</td>
+                                    ))}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                );
+            })()}
             <div className={TOT}><span>Add : Rounded off (+)</span><span>0.00</span></div>
             <div className={`${TOT} font-bold`}><span>Grand Total &nbsp; 2.000 Unit</span><span>Rs. {money(SAMPLE_TOTAL)}</span></div>
-            <div className={TOT}><span>Amount Paid (-)</span><span>{money(SAMPLE_TOTAL)}</span></div>
+            <div className={TOT}>
+                <span>Amount Paid (-){extras.paymentMethods && <small className="ml-2 text-neutral-600">Paid via Cash : 1,000.00</small>}</span>
+                <span>{money(SAMPLE_TOTAL)}</span>
+            </div>
+            {extras.creditNote && <div className={TOT}><span>Paid via Credit Note</span><span>358.00</span></div>}
             <div className={`${TOT} font-bold`}><span>Balance Due</span><span>0.00</span></div>
-            <div className={`${TOT} mt-3.5`}><b>Rs. One Thousand Three Hundred and Fifty Eight Only</b><span /></div>
+            <div className={`${TOT} mt-3.5`}>
+                <b>Rs. One Thousand Three Hundred and Fifty Eight Only</b>
+                <span className="text-right">
+                    {extras.balance && <>Previous Balance : 250.00<br /></>}
+                    {extras.creditBalance && <>Credit Note Bal. : 100.00<br /></>}
+                    {extras.balance && <b>Total Balance Due : 250.00</b>}
+                </span>
+            </div>
+                        {extras.pointsTotal && <div className={`${TOT} font-bold`}><span>Total Points Earned : 15</span><span /></div>}
+            {extras.loyalty && <div className={TOT}><span>Loyalty points earned on this bill : 13 · Total points : 140</span><span /></div>}
             {business.bankName && (
                 <div className={`${TOT} font-bold !justify-start gap-5`}>
                     <span>BANK DETAIL :</span>

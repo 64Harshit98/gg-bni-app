@@ -9,6 +9,7 @@ import { Permissions, State } from '../enums';
 import ShowWrapper from '../context/ShowWrapper';
 import { useFormatNumber } from '../lib/formatNumber';
 import { PriceFlag, type PriceFlagData } from './PriceFlag';
+import SearchableSelect from './SearchableSelect';
 
 export interface CartItem extends Partial<Item> {
   id: string;
@@ -62,9 +63,13 @@ interface GenericCartListProps<T extends CartItem> {
   onPricePressEnd?: () => void;
   onPriceClick?: () => void;
   /** Quick-added (NEW) lines: edit name / MRP / GST / extra price inline. */
-  onNewItemFieldChange?: (id: string, field: 'name' | 'mrp' | 'tax' | 'extraPrice' | 'barcode', value: string) => void;
+  onNewItemFieldChange?: (id: string, field: 'name' | 'mrp' | 'tax' | 'extraPrice' | 'barcode' | 'unit' | 'itemGroupId', value: string) => void;
   /** The second price shown on NEW lines: purchase price (Sales) or sale price (Purchase). */
   newItemExtraPrice?: { key: string; label: string };
+  /** Units offered on NEW lines. Pass to show the Unit box. */
+  newItemUnits?: readonly string[];
+  /** Categories offered on NEW lines (desktop only). Pass to show the Category box. */
+  newItemGroups?: { id: string; name: string }[];
   /** Focus this line's Net Price box once (set right after a quick-add). */
   focusLineId?: string | null;
   /** NEW lines: link the line to an item already in the catalogue (name box doubles as a search). */
@@ -308,10 +313,14 @@ const NewItemStrip = ({
   suggestion,
   onAttach,
   onOpenLink,
+  units,
+  groups,
 }: {
   item: CartItem;
   extraPrice?: { key: string; label: string };
-  onChange: (field: 'name' | 'mrp' | 'tax' | 'extraPrice' | 'barcode', value: string) => void;
+  onChange: (field: 'name' | 'mrp' | 'tax' | 'extraPrice' | 'barcode' | 'unit' | 'itemGroupId', value: string) => void;
+  units?: readonly string[];
+  groups?: { id: string; name: string }[];
   matcher?: ItemMatcher;
   suggestion?: Item;
   onAttach?: (picked: Item) => void;
@@ -342,7 +351,7 @@ const NewItemStrip = ({
           aria-expanded={showMore}
           className="self-start px-0.5 text-xs font-semibold text-blue-600"
         >
-          {showMore ? '− Hide details' : `+ MRP, GST, ${extraPrice?.label ?? 'price'}, Barcode`}
+          {showMore ? '− Hide details' : `+ MRP, GST, ${extraPrice?.label ?? 'price'}, Barcode${units ? ', Unit' : ''}`}
         </button>
         <div className={`${showMore ? 'flex' : 'hidden'} items-center gap-x-2 gap-y-3 flex-wrap pt-2 pb-1 px-0.5`}>
           <div className="relative w-[78px] flex-shrink-0">
@@ -380,6 +389,18 @@ const NewItemStrip = ({
               />
             </div>
           )}
+          {units && (
+            <div className="relative w-[90px] flex-shrink-0">
+              <label className={`${label} z-20`}>Unit</label>
+              <SearchableSelect
+                options={(units.includes(item.unit || 'pcs') ? [...units] : [item.unit as string, ...units]).map(u => ({ value: u, label: u }))}
+                value={item.unit || 'pcs'}
+                onChange={(v) => onChange('unit', v || 'pcs')}
+                placeholder="pcs"
+                buttonClassName="!h-9 !px-2 !border-amber-300"
+              />
+            </div>
+          )}
           <div className="flex items-center gap-1.5 flex-1 min-w-[170px]">
             <div className="relative flex-1 min-w-0">
               <label className={label}>Barcode</label>
@@ -404,6 +425,20 @@ const NewItemStrip = ({
               <IconScanCircle width={18} height={18} />
             </button>
           </div>
+
+          {groups && (
+            <div className="relative hidden sm:block w-[150px] flex-shrink-0">
+              <label className={`${label} z-20`}>Category</label>
+              <SearchableSelect
+                options={[{ value: '', label: 'None' }, ...groups.map(g => ({ value: g.id, label: g.name }))]}
+                value={item.itemGroupId || ''}
+                onChange={(v) => onChange('itemGroupId', v)}
+                placeholder="None"
+                searchPlaceholder="Search category..."
+                buttonClassName="!h-9 !px-2 !border-amber-300"
+              />
+            </div>
+          )}
           <span className="hidden lg:inline text-[11px] text-amber-700 whitespace-nowrap">Saved to items with this bill</span>
         </div>
       </div>
@@ -488,6 +523,8 @@ export const GenericCartList = <T extends CartItem>({
   onPriceClick,
   onNewItemFieldChange,
   newItemExtraPrice,
+  newItemUnits,
+  newItemGroups,
   focusLineId,
   onAttachNewItem,
   onOpenLinkModal,
@@ -1043,6 +1080,8 @@ export const GenericCartList = <T extends CartItem>({
                 <NewItemStrip
                   item={item}
                   extraPrice={newItemExtraPrice}
+                  units={newItemUnits}
+                  groups={newItemGroups}
                   onChange={(field, value) => onNewItemFieldChange(item.id, field, value)}
                   matcher={matcher}
                   suggestion={item.scanSuggestionId ? availableItems.find(a => a.id === item.scanSuggestionId) : undefined}

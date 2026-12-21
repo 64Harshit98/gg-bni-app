@@ -26,6 +26,7 @@ import type { Item } from '../../../../constants/models';
 import { addOnStockToRestore, roundQty } from '../../../../constants/models';
 import { calcReturnReversal, readSaleLoyalty, writeLoyaltyInBatch } from '../../../../lib/loyalty';
 import { linePoints } from '../../../../lib/itemPoints';
+import { notify, inr } from '../../../../lib/notify';
 
 interface UseSaveSalesReturnParams {
     currentUser: any;
@@ -386,8 +387,24 @@ export const useSaveSalesReturn = ({
                 batch.set(customerRef, customerUpdateData, { merge: true });
             }
 
-            await batch.commit();
+                       await batch.commit();
             clearSalesReportCache(companyId);
+
+            {
+                const invNo = savedSale.invoiceNumber || selectedSale.invoiceNumber;
+                const who = finalPartyName || 'Customer';
+                const key = `${selectedSale.id}_${returnHistoryRecord.id}`;
+                if (shouldAddCredit) {
+                    notify({ type: 'CREDIT_NOTE_ISSUED', category: 'sale', severity: 'info', title: 'Credit note issued',
+                        message: `${who} received a credit note of ${inr(refundable)} against ${invNo}.`, dedupeKey: key });
+                } else if (shouldRefundCash) {
+                    notify({ type: 'CASH_REFUND_GIVEN', category: 'sale', severity: 'info', title: 'Cash refund given',
+                        message: `${who} was refunded ${inr(refundable)} against ${invNo}.`, dedupeKey: key });
+                } else {
+                    notify({ type: 'RETURN_PROCESSED', category: 'sale', severity: 'info', title: 'Return / exchange processed',
+                        message: `${who} · ${invNo}.${dueReduction > 0 ? ` Due reduced by ${inr(dueReduction)}.` : ''}`, dedupeKey: key });
+                }
+            }
 
             // Re-read the updated bill + customer so the WhatsApp invoice/credit message use fresh numbers
             let updatedInvoice: any = null;

@@ -1,18 +1,23 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { db } from "../lib/Firebase";
 import {
-  collection, updateDoc, doc, onSnapshot, setDoc,
-  query, orderBy, serverTimestamp, limit, Timestamp
+  collection, updateDoc, doc, onSnapshot, setDoc, writeBatch,
+  query, orderBy, where, serverTimestamp, limit, Timestamp
 } from "firebase/firestore";
+import { inr, notify } from "../lib/notify";
 import { useAuth } from "./auth-context"; // Adjust path if necessary
 import { safeGetJSON, safeSetJSON } from "../lib/safeStorage";
 import { subscribeOrders } from "../Catalogue/Orders/ordersSync";
 
-interface Notification {
+export interface Notification {
   id: string;
+  title?: string;
   message: string;
   read: boolean;
   status?: string;
+  category?: string;
+  severity?: 'info' | 'success' | 'warning' | 'danger';
+  link?: string;
   createdAt?: any;
 }
 
@@ -28,12 +33,14 @@ export interface RecentOrderSummary {
 interface NotificationContextType {
   notifications: Notification[];
   markAsRead: (id: string) => void;
+  markAllAsRead: () => void;
   recentOrders: RecentOrderSummary[];
 }
 
 const NotificationContext = createContext<NotificationContextType>({
   notifications: [],
   markAsRead: () => { },
+  markAllAsRead: () => { },
   recentOrders: [],
 });
 
@@ -71,13 +78,20 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     );
 
     const unsub = onSnapshot(q, (snapshot) => {
-      const loaded: Notification[] = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        message: doc.data().message,
-        read: doc.data().read ?? false,
-        status: doc.data().status,
-        createdAt: doc.data().createdAt,
-      }));
+      const loaded: Notification[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          title: data.title,
+          message: data.message,
+          read: data.read ?? false,
+          status: data.status,
+          category: data.category,
+          severity: data.severity,
+          link: data.link,
+          createdAt: data.createdAt,
+        };
+      });
       setNotifications(loaded);
     });
 
@@ -154,51 +168,137 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     });
   }, [currentUser?.companyId]);
 
+  // ------------------------------------------------------------------
+  // CUSTOMER REQUESTS (approval / notify me / bulk quote / question)
+  // Only requests created AFTER the app opened are listened to, so the
+  // old requests are never read again (no replay, no big reads).
+  // ------------------------------------------------------------------
+  useEffect(() => {
+    const companyId = currentUser?.companyId;
+    if (!companyId) return;
+    const since = Timestamp.now();
+
+    const sources: { col: string; build: (d: any) => { title: string; message: string } | null }[] = [
+      {
+        col: "AuthorizedUser",
+        build: (d) => d.status && d.status !== "pending" ? null : {
+          title: "New approval request",
+          message: `${d.customerName || "A customer"} (${d.customerNumber || "-"}) wants to view your catalogue. Approve or decline in Requests.`,
+        },
+      },
+      {
+        col: "NotifyRequests",
+        build: (d) => ({
+          title: "Customer wants stock alert",
+          message: `${d.customerName || "A customer"} asked to be notified for ${(d.items?.length || 1)} item(s)${d.items?.[0]?.name ? `, e.g. ${d.items[0].name}` : ""}.`,
+        }),
+      },
+      {
+        col: "BulkQuoteRequests",
+        build: (d) => ({
+          title: "New bulk quote request",
+          message: `${d.customerName || "A customer"} wants ${d.quantity || "bulk"} of ${d.itemName || "an item"}. Send a quote from Requests.`,
+        }),
+      },
+      {
+        col: "PersonalizationRequests",
+        build: (d) => ({
+          title: "Customer has a question",
+          message: `${d.customerName || "A customer"} asked about ${d.itemName || "an item"}. Reply from Requests.`,
+        }),
+      },
+    ];
+
+    const unsubs = sources.map(({ col, build }) =>
+      onSnapshot(
+        query(collection(db, "companies", companyId, col), where("createdAt", ">", since)),
+        (snap) => {
+          snap.docChanges().forEach((ch) => {
+            if (ch.type !== "added") return;
+            const d: any = ch.doc.data();
+            const text = build(d);
+            if (!text) return;
+            notify({
+              type: "CUSTOMER_REQUEST",
+              category: "order",
+              severity: "info",
+              title: text.title,
+              message: text.message,
+              dedupeKey: `${col}_${ch.doc.id}_${d.createdAt?.seconds || ""}`,
+              createdAt: d.createdAt?.toDate ? d.createdAt.toDate().toISOString() : undefined,
+            });
+          });
+        },
+        (err) => console.error(`Request listener failed (${col}):`, err)
+      )
+    );
+
+    return () => unsubs.forEach((u) => u());
+  }, [currentUser?.companyId]);
+
   useEffect(() => {
     if (!currentUser?.companyId) return;
 
     const handlePdc = async (e: Event) => {
       const detail = (e as CustomEvent).detail;
+      let title = "";
       let message = "";
+      let category = "payment";
+      let severity: "info" | "success" | "warning" | "danger" = "info";
+      const party = detail.partyName || "Customer";
 
-      if (detail.type === "NEW_ORDER") {
+      if (detail.custom) {
+        // Fired via notify() from anywhere in the app
+        title = detail.title;
+        message = detail.message;
+        category = detail.category;
+        severity = detail.severity;
+      } else if (detail.type === "NEW_ORDER") {
+        category = "order";
         if (detail.status === "Confirmed") {
-          message = `✅ Order confirmed for ${detail.partyName || "Customer"} (${detail.invoiceNumber || "-"}) — Amount ₹${detail.amount || 0}`;
+          title = "Order confirmed";
+          message = `${party} (${detail.invoiceNumber || "-"}) · ${inr(detail.amount)}`;
+          severity = "success";
         } else {
-          // Upcoming/draft orders don't have a real order number yet —
           // invoiceNumber here is actually "DRAFT-<phoneNumber>", so strip the prefix
           const phoneNumber = detail.invoiceNumber?.replace(/^DRAFT-/, "") || "-";
-          message = `🔔 New upcoming order from ${detail.partyName || "Customer"} (${phoneNumber}) — Amount ₹${detail.amount || 0}`;
+          title = "New upcoming order";
+          message = `${party} (${phoneNumber}) · ${inr(detail.amount)}`;
+          severity = "info";
         }
       } else if (detail.type === "PAYMENT_RECEIVED") {
-        message = `✅ Payment received from ${detail.partyName || "Customer"} (Order ${detail.invoiceNumber || "-"}) — Amount ₹${detail.amount || 0}`;
+        title = "Payment received";
+        message = `${party} paid ${inr(detail.amount)} for order ${detail.invoiceNumber || "-"}`;
+        severity = "success";
       } else if (detail.status === "OVERDUE" && detail.chequeNumber && detail.chequeDate) {
-        message = `⚠️ Overdue cheque for ${detail.partyName} (Invoice ${detail.invoiceNumber}) — Cheque #${detail.chequeNumber} of ₹${detail.amount} was due on ${detail.chequeDate}`;
+        category = "cheque"; severity = "danger";
+        title = "Cheque overdue";
+        message = `${detail.partyName} · Invoice ${detail.invoiceNumber} · Cheque #${detail.chequeNumber} of ${inr(detail.amount)} was due on ${detail.chequeDate}`;
       } else if (detail.status === "UPCOMING" && detail.chequeNumber && detail.chequeDate) {
-        message = `🔔 Cheque due soon for ${detail.partyName} (Invoice ${detail.invoiceNumber}) — Cheque #${detail.chequeNumber} of ₹${detail.amount} on ${detail.chequeDate}`;
+        category = "cheque"; severity = "warning";
+        title = "Cheque due soon";
+        message = `${detail.partyName} · Invoice ${detail.invoiceNumber} · Cheque #${detail.chequeNumber} of ${inr(detail.amount)} on ${detail.chequeDate}`;
       } else if (detail.status === "PAID") {
-        message = `✅ Payment received from ${detail.partyName} (Invoice ${detail.invoiceNumber}) — Amount ₹${detail.amount}`;
+        severity = "success";
+        title = "Payment received";
+        message = `${detail.partyName} paid ${inr(detail.amount)} for invoice ${detail.invoiceNumber}`;
       }
 
       try {
         if (!message) return;
-
         const exactTimestamp = detail.createdAt ? new Date(detail.createdAt) : null;
-
-        // 🔥 THE FIX: Create a guaranteed unique string. 
-        // We use orderDocId first. If that's missing, we fall back to the invoiceNumber (e.g., SLS-183).
-        // If BOTH are missing, only then do we use Date.now() to prevent random string clutter.
-        const uniqueIdentifier = detail.orderDocId || detail.invoiceNumber || Date.now().toString();
+        const uniqueIdentifier = detail.dedupeKey || detail.orderDocId || detail.invoiceNumber || Date.now().toString();
         const docIdToUse = `notif_${detail.type}_${uniqueIdentifier}`;
-
         const notifRef = doc(db, "companies", currentUser.companyId, "notifications", docIdToUse);
 
-        // ✅ Because we are using a predictable docIdToUse, { merge: true } will 
-        // successfully overwrite any duplicates instead of stacking them!
         await setDoc(
           notifRef,
           {
+            title,
             message,
+            category,
+            severity,
+            link: detail.link || null,
             status: detail.status || detail.type,
             read: false,
             createdAt: exactTimestamp ? Timestamp.fromDate(exactTimestamp) : serverTimestamp(),
@@ -233,8 +333,24 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     [currentUser?.companyId]
   );
 
+  // One batched write instead of one updateDoc per notification
+  const markAllAsRead = useCallback(async () => {
+    if (!currentUser?.companyId) return;
+    const unread = notifications.filter((n) => !n.read);
+    if (!unread.length) return;
+    try {
+      const batch = writeBatch(db);
+      unread.forEach((n) =>
+        batch.update(doc(db, "companies", currentUser.companyId!, "notifications", n.id), { read: true })
+      );
+      await batch.commit();
+    } catch (err) {
+      console.error("Failed to mark notifications as read:", err);
+    }
+  }, [currentUser?.companyId, notifications]);
+
   return (
-    <NotificationContext.Provider value={{ notifications, markAsRead, recentOrders }}>
+    <NotificationContext.Provider value={{ notifications, markAsRead, markAllAsRead, recentOrders }}>
       {children}
     </NotificationContext.Provider>
   );

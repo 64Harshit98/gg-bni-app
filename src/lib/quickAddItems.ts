@@ -28,6 +28,8 @@ export interface QuickAddLineBase {
     salesPrice?: unknown;
     purchasePrice?: unknown;
     barcode?: string;
+    unit?: string;
+    itemGroupId?: string;
 }
 
 /** Details typed for a NEW item (QuickItemSheet / inline NEW strip). */
@@ -42,10 +44,16 @@ export interface QuickItemDetails {
     quantity: number;
     /** Optional barcode typed / scanned for the new item. Empty = auto barcode on save. */
     barcode?: string;
+    /** Base unit of the new item. Empty = pcs. */
+    unit?: string;
+    /** Category (item group id). Empty = uncategorised. */
+    itemGroupId?: string;
 }
 
-/** Fields the inline NEW strip can change. `extraPrice` = purchase price (Sales) / sale price (Purchase). */
-export type NewItemField = 'name' | 'mrp' | 'tax' | 'extraPrice' | 'barcode';
+export type NewItemField = 'name' | 'mrp' | 'tax' | 'extraPrice' | 'barcode' | 'unit' | 'itemGroupId';
+
+/** Units a quick-added item can pick (no pack multiplier needed). */
+export const NEW_ITEM_UNITS = ['pcs', 'kg', 'gm', 'ltr', 'ml', 'mtr', 'cm'] as const;
 
 export const isNewItemLine = (line: { isNewItem?: boolean } | null | undefined): boolean =>
     !!line && line.isNewItem === true;
@@ -86,6 +94,8 @@ export interface QuickItemDoc {
     tax: number;
     /** Barcode scanned at the counter. When empty, the reserved id is used as the barcode. */
     barcode?: string;
+    unit?: string;
+    itemGroupId?: string;
 }
 
 /**
@@ -108,6 +118,8 @@ export const itemDocFromSalesLine = (line: QuickAddLineBase): QuickItemDoc => {
         ...NO_PRESET_DISCOUNTS,
         tax: num(line.tax),
         barcode: String(line.barcode || '').trim(),
+        unit: String(line.unit || '').trim(),
+        itemGroupId: String(line.itemGroupId || '').trim(),
     };
 };
 
@@ -125,6 +137,8 @@ export const itemDocFromPurchaseLine = (line: QuickAddLineBase): QuickItemDoc =>
         ...NO_PRESET_DISCOUNTS,
         tax: num(line.taxRate ?? line.tax), // purchase lines keep GST in taxRate
         barcode: String(line.barcode || '').trim(),
+        unit: String(line.unit || '').trim(),
+        itemGroupId: String(line.itemGroupId || '').trim(),
     };
 };
 
@@ -133,14 +147,14 @@ export const buildQuickItemPayload = (data: QuickItemDoc, barcode: string, compa
     ...data,
     hsnSac: '',
     description: '',
-    itemGroupId: '',
-    itemGroupIds: [] as string[],
+    itemGroupId: data.itemGroupId || '',
+    itemGroupIds: data.itemGroupId ? [data.itemGroupId] : ([] as string[]),
     stock: 0, // the bill's own stock update (−sold / +purchased) runs right after in the same transaction
     amount: 0,
     barcode: data.barcode?.trim() || barcode,   // scanned code wins; else the reserved id
     restockQuantity: 0,
     moq: 1,
-    unit: 'pcs',
+    unit: data.unit || 'pcs',
     unitMultiplier: 1,
     packetSize: null,
     imageUrl: null,
@@ -185,7 +199,7 @@ export const validateNewItemLines = <T extends QuickAddLineBase>(
     if (clash.length > 0) {
         return `Already in your items: ${clash.map(l => l.name.trim()).join(', ')}. Pick it from search instead.`;
     }
-        const takenCodes = new Set(catalogueBarcodes.map(b => String(b).trim()).filter(Boolean));
+    const takenCodes = new Set(catalogueBarcodes.map(b => String(b).trim()).filter(Boolean));
     const codeClash = newLines.filter(l => {
         const code = String(l.barcode || '').trim();
         return code && takenCodes.has(code);

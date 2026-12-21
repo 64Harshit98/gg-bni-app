@@ -177,6 +177,7 @@ export const useSalesCommunication = ({
             enableItemImages: billSettings.enableItemImages || false, // NEW
             enableWatermark: billSettings.enableWatermark ?? true,
             pdfColumns: billSettings.pdfColumns,
+            pdfColumnLabels: billSettings.pdfColumnLabels,
             thermalColumns: billSettings.thermalPdfColumns,
             pdfExtras: billSettings.pdfExtras,
             // The bill's own saved scheme / tax mode; live settings only for bills saved without them

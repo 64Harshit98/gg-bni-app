@@ -327,7 +327,8 @@ export const useSaveSalesReturn = ({
                 discountDeducted: discountDeductionAmount,
                 newDiscountApplied: newDrawerDiscount,
                 modeOfReturn: actualReturnMode,
-                partyName: finalPartyName
+                partyName: finalPartyName,
+                returnedBy: { uid: currentUser.uid, name: currentUser.name || '' }
             };
 
             const updateData: any = {
@@ -387,7 +388,7 @@ export const useSaveSalesReturn = ({
                 batch.set(customerRef, customerUpdateData, { merge: true });
             }
 
-                       await batch.commit();
+            await batch.commit();
             clearSalesReportCache(companyId);
 
             {
@@ -395,14 +396,20 @@ export const useSaveSalesReturn = ({
                 const who = finalPartyName || 'Customer';
                 const key = `${selectedSale.id}_${returnHistoryRecord.id}`;
                 if (shouldAddCredit) {
-                    notify({ type: 'CREDIT_NOTE_ISSUED', category: 'sale', severity: 'info', title: 'Credit note issued',
-                        message: `${who} received a credit note of ${inr(refundable)} against ${invNo}.`, dedupeKey: key });
+                    notify({
+                        type: 'CREDIT_NOTE_ISSUED', category: 'sale', severity: 'info', title: 'Credit note issued',
+                        message: `${who} received a credit note of ${inr(refundable)} against ${invNo}.`, dedupeKey: key
+                    });
                 } else if (shouldRefundCash) {
-                    notify({ type: 'CASH_REFUND_GIVEN', category: 'sale', severity: 'info', title: 'Cash refund given',
-                        message: `${who} was refunded ${inr(refundable)} against ${invNo}.`, dedupeKey: key });
+                    notify({
+                        type: 'CASH_REFUND_GIVEN', category: 'sale', severity: 'info', title: 'Cash refund given',
+                        message: `${who} was refunded ${inr(refundable)} against ${invNo}.`, dedupeKey: key
+                    });
                 } else {
-                    notify({ type: 'RETURN_PROCESSED', category: 'sale', severity: 'info', title: 'Return / exchange processed',
-                        message: `${who} · ${invNo}.${dueReduction > 0 ? ` Due reduced by ${inr(dueReduction)}.` : ''}`, dedupeKey: key });
+                    notify({
+                        type: 'RETURN_PROCESSED', category: 'sale', severity: 'info', title: 'Return / exchange processed',
+                        message: `${who} · ${invNo}.${dueReduction > 0 ? ` Due reduced by ${inr(dueReduction)}.` : ''}`, dedupeKey: key
+                    });
                 }
             }
 

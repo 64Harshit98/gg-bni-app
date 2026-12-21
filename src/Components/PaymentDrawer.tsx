@@ -1632,7 +1632,7 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
     const summaryRows = [
         { label: <>MRP total{totalQuantity > 0 ? ` (${totalQuantity} ${totalQuantity === 1 ? 'item' : 'items'})` : ''}</>, value: `₹${fmt(totalMrp)}` },
         { label: 'Item discounts', value: `− ₹${fmt(totalItemDiscount)}`, success: totalItemDiscount > 0 },
-        { label: 'Bill discount', value: `₹${fmt(discount)}` },
+        { label: 'Bill/Extra discount', value: `₹${fmt(discount)}` },
         ...(parsedExpense > 0 ? [{ label: 'Extra expenses', value: `+ ₹${fmt(parsedExpense)}` }] : []),
         { label: 'Sub total', value: `₹${fmt(subTotalValue)}` },
         ...(taxMode !== 'exempt' ? [{ label: `Tax · ${taxModeLabel}`, value: `₹${fmt(liveTax)}` }] : []),
@@ -1789,7 +1789,7 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
             {/* Phones: one row — "Bill discount" then the % and ₹ boxes beside it. md+: label above. */}
             <div className="block">
                 <div className="mb-1 flex shrink-0 items-center gap-1.5">
-                    <span className={`text-xs font-medium ${isDiscountLocked ? 'text-[#d5000c]' : 'text-[#155dfc]'}`}>Bill discount</span>
+                    <span className={`text-xs font-medium ${isDiscountLocked ? 'text-[#d5000c]' : 'text-[#155dfc]'}`}>Bill/Extra discount</span>
                     {isDiscountLocked && lockIcon}
                     {discountBlocked && (
                         <span className="text-[11px] font-semibold text-white bg-[#d5000c] px-1.5 py-0.5 rounded-sm">Cannot edit</span>
@@ -2001,7 +2001,7 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
                 <PopupDialog
                     tint={TINT_GREEN}
                     icon={discountTaxIcon}
-                    title="Bill discount"
+                    title="Bill/Extra discount"
                     subtitle="Applies to the whole bill"
                     onCancel={() => cancelPopup('discount')}
                     onSave={closePopups}

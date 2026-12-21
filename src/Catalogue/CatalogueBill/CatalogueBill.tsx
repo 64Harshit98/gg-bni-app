@@ -12,7 +12,7 @@ import { splitAddOns, nameWithBase, reserveAddOnSpace, drawAddOnText } from "../
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from "../../UseComponents/textToImage";
 import { loyaltyBillLine, type BillLoyalty } from "../../UseComponents/loyaltyBillLine";
 import { LOYALTY_SETTINGS_DOC, getDefaultLoyaltySettings, loyaltyForPrint, type LoyaltySettings } from "../../lib/loyalty";
-import { normalizeExtras, type PdfColumns, type PdfExtras } from "../../Pages/utils/invcoiceColumns";
+import { normalizeExtras, applyColumnLabels, type PdfColumns, type PdfExtras, type PdfColumnLabels } from "../../Pages/utils/invcoiceColumns";
 
 export interface CatalogueInvoiceData {
   companyId?: string;
@@ -40,6 +40,7 @@ export interface CatalogueInvoiceData {
   enableTriplicate?: boolean;
   enableWatermark?: boolean;
   pdfColumns?: PdfColumns;
+  pdfColumnLabels?: PdfColumnLabels;
   pdfExtras?: PdfExtras;
 
   customer: {
@@ -132,6 +133,7 @@ export const CatalogueBill = async (
       enableTriplicate: (data as any).enableTriplicate === true,
       enableWatermark: data.enableWatermark,
       pdfColumns: data.pdfColumns,
+      pdfColumnLabels: data.pdfColumnLabels,
       pdfExtras: data.pdfExtras,
       isCatalogue: true,
       msmeNumber: data.msmeNumber || "",
@@ -214,7 +216,7 @@ export const CatalogueBill = async (
           quantity: qty,
           totalPcs,
           unit: item.unit || "Pcs",
-          listPrice: rawPrice,
+                   listPrice: rawPrice,
           imageBase64: item.imageBase64 || "",
           gstPercent: effectiveTaxRate,
           gstAmount: gstAmount,
@@ -472,7 +474,7 @@ export const CatalogueBill = async (
 
     const showDiscount2 = data.enableDiscount2 === true;
 
-    const discDisplay = showDiscount2
+        const discDisplay = showDiscount2
       ? (data.discountDisplayMode === 'percentage'
         ? `${disc1Pct.toFixed(2)}% + ${disc2Pct.toFixed(2)}%`
         : `${disc1Amt.toFixed(2)} + ${disc2Amt.toFixed(2)}`)
@@ -721,14 +723,17 @@ export const CatalogueBill = async (
     let cursorY = drawHeaderAndParties(isDuplicate);
 
     // --- DYNAMIC HEADERS (FIXES COLUMN SHIFT) ---
-    const fullTaxHeaders = isIgst
-      ? ['S.N.', 'Image', 'Item', 'Qty', 'Unit', priceHeader, 'Discount', ...(hasBillDiscount ? ['Bill Disc.'] : []), 'Subtotal', 'IGST %', 'IGST Amt', 'Amount']
-      : ['S.N.', 'Image', 'Item', 'Qty', 'Unit', priceHeader, 'Discount', ...(hasBillDiscount ? ['Bill Disc.'] : []), 'Subtotal', 'GST %', 'GST Amt', 'Amount'];
+    const L = applyColumnLabels({
+      sno: 'S.N.', image: 'Image', name: 'Item', qty: 'Qty', unit: 'Unit', price: priceHeader,
+      discount: 'Discount', billDisc: 'Bill Disc.', taxable: 'Subtotal', points: 'Points', amount: 'Amount',
+    }, data.pdfColumnLabels, hasZeroMrp);
 
-    const noTaxHeaders = ['S.N.', 'Image', 'Item', 'Qty', 'Unit', priceHeader, 'Discount', ...(hasBillDiscount ? ['Bill Disc.'] : []), 'Amount'];
+    const baseHeaders = [L.sno, L.image, L.name, L.qty, L.unit, L.price, L.discount, ...(hasBillDiscount ? [L.billDisc] : [])];
+    const fullTaxHeaders = [...baseHeaders, L.taxable, isIgst ? 'IGST %' : 'GST %', isIgst ? 'IGST Amt' : 'GST Amt', L.amount];
+    const noTaxHeaders = [...baseHeaders, L.amount];
 
     // Points column goes right after "Unit" (index 4), so everything after it moves one to the right
-    const withPointsHeader = (h: string[]) => (showPoints ? [...h.slice(0, 5), 'Points', ...h.slice(5)] : h);
+    const withPointsHeader = (h: string[]) => (showPoints ? [...h.slice(0, 5), L.points, ...h.slice(5)] : h);
     const pointsShift = showPoints ? 1 : 0;
     const amountColIndexWithTax = (hasBillDiscount ? 11 : 10) + pointsShift;
     const amountColIndexNoTax = (hasBillDiscount ? 8 : 7) + pointsShift;
@@ -981,7 +986,7 @@ export const CatalogueBill = async (
     finalY += wordsH;
 
     // Total of the points column
-       const billPointsTotal = showPoints && extras.pointsTotal
+    const billPointsTotal = showPoints && extras.pointsTotal
       ? data.items.reduce((s, i) => s + (Math.round(Number(i.itemPoints)) || 0), 0)
       : 0;
     if (billPointsTotal > 0) {
@@ -1298,6 +1303,7 @@ export const prepareCatalogueBillData = async (invoiceData: any) => {
     enableTriplicate: billSettings.enableTriplicate || false,
     enableWatermark: billSettings.enableWatermark ?? true,
     pdfColumns: billSettings.cataloguePdfColumns,
+    pdfColumnLabels: billSettings.cataloguePdfColumnLabels,
     pdfExtras: billSettings.cataloguePdfExtras,
     discountDisplayMode: billSettings.discountDisplayFormat || invoiceData.discountDisplayFormat || 'amount',
     enableDiscount2: salesSettings?.enableDiscount2 || false,

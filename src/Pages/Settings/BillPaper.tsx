@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { resolveVisibleColumns, resolveThermalColumns, normalizeExtras, A5_COLUMNS, type ColKey, type PdfColumns, type PdfExtras } from '../../Pages/utils/invcoiceColumns';
+import { resolveVisibleColumns, resolveThermalColumns, normalizeExtras, applyColumnLabels, normalizeLabels, A5_COLUMNS, type ColKey, type PdfColumns, type PdfExtras, type PdfColumnLabels } from '../../Pages/utils/invcoiceColumns';
 
 // Sample bill drawn with the same layouts as the real printed bills. Used by the
 // Bill settings preview and the bill slideshow on the sign-up business details page.
@@ -17,6 +17,7 @@ export interface BillSettingsData {
     enableItemImages?: boolean;
     enableWatermark?: boolean;
     pdfColumns?: PdfColumns;
+    columnLabels?: PdfColumnLabels;
     thermalColumns?: PdfColumns;
     pdfExtras?: PdfExtras;
 }
@@ -80,7 +81,7 @@ export const ScaledPaper: React.FC<{ width: number; children: React.ReactNode }>
             style={{ height: h * scale }}
         >
             <div
-                               className="mx-auto bg-white border border-slate-200 shadow-lg rounded-sm overflow-hidden"
+                className="mx-auto bg-white border border-slate-200 shadow-lg rounded-sm overflow-hidden"
                 style={{ width: width * scale, height: h * scale }}
             >
                 <div ref={innerRef} style={{ width, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
@@ -163,7 +164,15 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
                 <hr className={TH_HR} />
                 {(() => {
                     const tcols = resolveThermalColumns(settings.thermalColumns, { paperWidth: f === 'THERMAL80' ? 80 : 58, hasZeroMrp: false });
-                    const HEAD: Record<string, string> = { name: 'Particulars', qty: 'Qty', price: 'MRP', salePrice: 'Rate', discount: 'Disc', amount: 'Amount' };
+                    const custom = normalizeLabels(settings.columnLabels);
+                    const HEAD: Record<string, string> = {
+                        name: custom.name || 'Particulars',
+                        qty: custom.qty?.slice(0, 5) || 'Qty',
+                        price: custom.price?.slice(0, 8) || 'MRP',
+                        salePrice: custom.salePrice?.slice(0, 8) || 'Rate',
+                        discount: custom.discount?.slice(0, 8) || 'Disc',
+                        amount: custom.amount?.slice(0, 8) || 'Amount',
+                    };
                     const cell = (k: ColKey, i: (typeof SAMPLE_ITEMS)[0]): React.ReactNode => {
                         switch (k) {
                             case 'name': return i.name;
@@ -240,10 +249,10 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
                 </div>
                 {(() => {
                     const cols = resolveVisibleColumns(settings.pdfColumns, { showTaxColumns: true, showImages: false, hasZeroMrp: false, allowed: A5_COLUMNS });
-                    const HEAD: Record<string, string> = {
+                    const HEAD = applyColumnLabels({
                         sno: 'S. No.', name: 'Product', qty: 'Qty.', price: 'Price', salePrice: 'Sale Price',
                         discount: 'Discount', taxRate: 'GST (%)', taxAmt: 'GST Amt', amount: 'Amount',
-                    };
+                    }, settings.columnLabels);
                     const cell = (k: ColKey, i: (typeof SAMPLE_ITEMS)[0], n: number): React.ReactNode => {
                         switch (k) {
                             case 'sno': return n + 1;
@@ -331,12 +340,12 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
                 <div><b>Shipped to :</b><br />Priya Sharma<br />Phone.No. : 9811024567</div>
             </div>
             {(() => {
-                                const cols = resolveVisibleColumns(settings.pdfColumns, { showTaxColumns: true, showImages: showPhotos, hasZeroMrp: false, showPoints: true });
-                const HEAD: Record<ColKey, string> = {
+                const cols = resolveVisibleColumns(settings.pdfColumns, { showTaxColumns: true, showImages: showPhotos, hasZeroMrp: false, showPoints: true });
+                const HEAD = applyColumnLabels({
                     sno: 'S.N.', image: 'Image', name: 'Items', hsn: 'HSN', qty: 'Qty', unit: 'Unit', price: 'MRP',
                     salePrice: 'Sale Price', discount: 'Discount', billDisc: 'Bill Disc.', taxable: 'Subtotal',
                     taxRate: 'IGST', taxAmt: 'IGST Amt', points: 'Points', amount: 'Amount',
-                };
+                }, settings.columnLabels);
                 const cell = (k: ColKey, i: (typeof SAMPLE_ITEMS)[0], n: number): React.ReactNode => {
                     switch (k) {
                         case 'sno': return n + 1;
@@ -389,7 +398,7 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
                     {extras.balance && <b>Total Balance Due : 250.00</b>}
                 </span>
             </div>
-                        {extras.pointsTotal && <div className={`${TOT} font-bold`}><span>Total Points Earned : 15</span><span /></div>}
+            {extras.pointsTotal && <div className={`${TOT} font-bold`}><span>Total Points Earned : 15</span><span /></div>}
             {extras.loyalty && <div className={TOT}><span>Loyalty points earned on this bill : 13 · Total points : 140</span><span /></div>}
             {business.bankName && (
                 <div className={`${TOT} font-bold !justify-start gap-5`}>

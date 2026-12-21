@@ -262,7 +262,9 @@ const PurchasePage: React.FC = () => {
   // List view: typed in the search box, details filled in the cart row.
   // Card view / summary panel: details filled in QuickItemSheet (bottom sheet on phone).
   const [quickSheet, setQuickSheet] = useState<{ mode: 'create'; name: string } | { mode: 'edit'; lineId: string } | null>(null);
-  const [focusLineId, setFocusLineId] = useState<string | null>(null);
+    const [focusLineId, setFocusLineId] = useState<string | null>(null);
+  // Scanned barcode that was not found: prefilled in the new-item sheet
+  const [pendingBarcode, setPendingBarcode] = useState('');
   const catalogueNameSet = useMemo(() => new Set(availableItems.map(a => normalizeItemName(a.name))), [availableItems]);
   const isCatalogueName = (name: string) => catalogueNameSet.has(normalizeItemName(name));
   const gridQuickAddName = gridSearchQuery.trim();
@@ -305,6 +307,7 @@ const PurchasePage: React.FC = () => {
       const lineId = handleQuickAddItem(d.name, d);
       if (lineId) setItems(prev => prev.map(l => (l.id === lineId ? { ...l, ...(code ? { barcode: code } : {}), ...extra } : l)));
     }
+       setPendingBarcode('');
     setQuickSheet(null);
   };
   const renderQuickItemSheet = () => (
@@ -323,13 +326,13 @@ const PurchasePage: React.FC = () => {
           unit: (quickSheetLine as any).unit || 'pcs',
           itemGroupId: (quickSheetLine as any).itemGroupId || '',
         }
-        : { name: quickSheet?.mode === 'create' ? quickSheet.name : '', tax: 0, quantity: 1, barcode: '', unit: 'pcs', itemGroupId: '' }}
+             : { name: quickSheet?.mode === 'create' ? quickSheet.name : '', tax: 0, quantity: 1, barcode: quickSheet?.mode === 'create' ? pendingBarcode : '', unit: 'pcs', itemGroupId: '' }}
       groups={newItemGroupOptions}
       priceLabel="Purchase rate"
       extraLabel="Sale price"
       isNameTaken={isCatalogueName}
       onSubmit={handleQuickSheetSubmit}
-      onClose={() => setQuickSheet(null)}
+            onClose={() => { setPendingBarcode(''); setQuickSheet(null); }}
     />
   );
   // Card view: "add as new item" tile, first in the grid while searching
@@ -402,8 +405,12 @@ const PurchasePage: React.FC = () => {
     items,
     setItems,
     addItemToCart,
-    setModal,
+        setModal,
     companyId: currentUser?.companyId,
+    onUnknownBarcode: (barcode: string) => {
+      setPendingBarcode(barcode);
+      setQuickSheet({ mode: 'create', name: '' });
+    },
   });
   const scanLinkedCount = scanResolutions.filter(r => r.linked).length;
 

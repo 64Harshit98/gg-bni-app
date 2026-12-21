@@ -33,6 +33,10 @@ interface RawSale {
   createdAt: number; // millis
   items: SaleItem[];
   salesmanId?: string; // UID of the cashier who made the sale
+  discount: number;
+  invoiceNumber: string;
+  partyName: string;
+  returnHistory: any[];
 }
 
 interface RawAttendance {
@@ -76,7 +80,7 @@ export interface AppliedFilters {
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
 const formatDateForInput = (date: Date): string =>
-  date.toISOString().split('T')[0];
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 const secondsToHm = (totalSeconds: number): string => {
   if (totalSeconds <= 0) return '0s';
@@ -190,7 +194,11 @@ export default function useUserReport() {
                 ? data.createdAt.toMillis()
                 : Number(data.createdAt) || Date.now(),
             items: data.items || [],
-            salesmanId: data.salesmanId || '',
+                      salesmanId: data.salesmanId || '',
+            discount: Number(data.discount) || 0,
+            invoiceNumber: data.invoiceNumber || '',
+            partyName: data.partyName || '',
+            returnHistory: data.returnHistory || [],
           };
         });
         setAllSales(fetched);
@@ -271,6 +279,51 @@ export default function useUserReport() {
     fetchAttendance();
   }, [currentUser, selectedUserId, appliedFilters]);
 
+   // ── Discounts (seller) + returns/refunds (jisne return kiya) ──────────────
+  const adjustments = useMemo(() => {
+    const details: {
+      key: string; type: 'Discount' | 'Return'; invoiceNumber: string;
+      customer: string; amount: number; qty: number; info: string;
+    }[] = [];
+    const inRange = (ms: number) =>
+      !!appliedFilters && ms >= appliedFilters.start && ms <= appliedFilters.end;
+
+    allSales.forEach((s) => {
+      const customer = s.partyName || 'Cash customer';
+
+      if (s.salesmanId === selectedUserId && inRange(s.createdAt) && s.discount > 0) {
+        details.push({
+          key: `${s.id}-discount`, type: 'Discount', invoiceNumber: s.invoiceNumber,
+          customer, amount: s.discount, qty: 0, info: '',
+        });
+      }
+
+      // return ki date se filter hoga, sale ki date se nahi
+      s.returnHistory.forEach((r) => {
+        if (r.returnedBy?.uid !== selectedUserId) return;
+        if (!inRange(r.returnedAt?.toMillis?.() ?? 0)) return;
+        const items: any[] = r.returnedItems || [];
+        details.push({
+          key: r.id, type: 'Return', invoiceNumber: s.invoiceNumber,
+          customer: r.partyName || customer,
+          amount: Number(r.refunded) || 0,
+          qty: items.reduce((a, i) => a + (Number(i.quantity) || 0), 0),
+          info: `${items.map((i) => `${i.name} ×${i.quantity}`).join(', ')} · ${r.modeOfReturn}`,
+        });
+      });
+    });
+
+    const sum = (type: 'Discount' | 'Return', field: 'amount' | 'qty') =>
+      details.filter((d) => d.type === type).reduce((a, d) => a + d[field], 0);
+
+    return {
+      discounts: sum('Discount', 'amount'),
+      refunds: sum('Return', 'amount'),
+      returns: Math.round(sum('Return', 'qty') * 1000) / 1000,
+      details,
+    };
+  }, [allSales, appliedFilters, selectedUserId]);
+
   // ── 4. Compute summary from filtered sales + attendance ───────────────────
   const summary = useMemo((): UserReportSummary | null => {
     if (!appliedFilters) return null;
@@ -310,9 +363,7 @@ export default function useUserReport() {
     const paymentTotal = payments.cash + payments.upi + payments.card;
 
     // Discounts / refunds / returns — extend if your schema stores these
-    const discounts = 0;
-    const refunds = 0;
-    const returns = 0;
+       const { discounts, refunds, returns } = adjustments;
 
     // Attendance
     let clockIn = '—';
@@ -424,7 +475,7 @@ export default function useUserReport() {
       efficiencyScore,
       efficiencyPct,
     };
-  }, [allSales, appliedFilters, selectedUserId, attendance]);
+   }, [allSales, appliedFilters, selectedUserId, attendance, adjustments]);
 
   // ── 5. Top items from filtered sales ─────────────────────────────────────
   const topItems = useMemo(() => {
@@ -477,7 +528,8 @@ export default function useUserReport() {
     setAppliedFilters,
 
     // Data
-    summary,
+      summary,
+    adjustments,
     topItems,
     isLoading: dataLoading || staffLoading,
     error,

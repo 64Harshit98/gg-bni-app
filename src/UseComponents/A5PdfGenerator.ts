@@ -9,7 +9,7 @@ import { splitAddOns, reserveAddOnSpace, nameWithBase, drawAddOnText } from './a
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from './textToImage';
 import { loyaltyBillLine } from './loyaltyBillLine';
 import { settleBillTotal, sumExpenses } from './billTotals';
-import { resolveVisibleColumns, normalizeExtras, A5_COLUMNS, type ColKey } from '../Pages/utils/invcoiceColumns';
+import { resolveVisibleColumns, normalizeExtras, applyColumnLabels, A5_COLUMNS, type ColKey } from '../Pages/utils/invcoiceColumns';
 
 const compressBase64Image = (
     base64: string,
@@ -534,12 +534,12 @@ export const generateA5Invoice = async (
         const nameCol = cols.indexOf('name');
         const imageCol = cols.indexOf('image');
         const fmt2 = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        const headLabel: Record<string, string> = {
+        const headLabel = applyColumnLabels({
             sno: 'S. No.', image: 'Image', name: 'Product', qty: 'Qty.', price: 'Price',
             salePrice: 'Sale Price', discount: 'Discount',
             taxRate: isIgst ? 'IGST (%)' : 'GST (%)', taxAmt: isIgst ? 'IGST Amt' : 'GST Amt',
             amount: 'Amount',
-        };
+        }, data.pdfColumnLabels, data.items.some((i: any) => !Number(i.listPrice)));
         const columnStyles: Record<number, any> = {};
         cols.forEach((k, i) => {
             if (k === 'sno') columnStyles[i] = { cellWidth: 11 };
@@ -560,12 +560,12 @@ export const generateA5Invoice = async (
         });
 
         // Item points earned on this bill (lines already reflect returns). Never on a real estimate.
-                const billPointsTotal = (isExplicitEstimate || !normalizeExtras(data.pdfExtras).pointsTotal)
+        const billPointsTotal = (isExplicitEstimate || !normalizeExtras(data.pdfExtras).pointsTotal)
             ? 0
             : processedItems.reduce((s, p) => s + (Math.round(Number(p.itemPoints)) || 0), 0);
         const footSpan = resolvedIsEstimate ? (hasImages ? 6 : 5) : (hasImages ? 8 : 7);
         // Loyalty line (same text as before) now sits in the table as a thin row too
-                const loyaltyFootText = (isExplicitEstimate || !normalizeExtras(data.pdfExtras).loyalty)
+        const loyaltyFootText = (isExplicitEstimate || !normalizeExtras(data.pdfExtras).loyalty)
             ? ''
             : loyaltyBillLine(data.loyalty);
         const thinRowStyles = {

@@ -155,6 +155,32 @@ function parseAdvice(body) {
         amount: body.amount != null ? String(body.amount) : null,
     };
 }
+/** The payer's UPI ID and name, if ICICI sent them (field names vary by payment mode). */
+function payerFrom(body) {
+    const pick = (...keys) => {
+        for (const k of keys) {
+            const v = body[k];
+            if (typeof v === "string" && v.trim())
+                return v.trim().slice(0, 120);
+        }
+        return null;
+    };
+    return {
+        upiId: pick("payerVPA", "payerVpa", "vpa", "customerVPA", "upiId"),
+        name: pick("payerName", "customerName", "accountHolderName", "nameOnCard"),
+    };
+}
+function withoutHash(body) {
+    const out = {};
+    for (const [k, v] of Object.entries(body)) {
+        if (k.toLowerCase() === "securehash")
+            continue;
+        if (v === undefined || typeof v === "function")
+            continue;
+        out[k] = typeof v === "string" ? v.slice(0, 500) : v;
+    }
+    return out;
+}
 // Fallback quotas for WhatsApp orders created before createIciciOrder began
 // stamping planQuota on the order. Must match WHATSAPP_PLANS in lib/index.js.
 const WHATSAPP_PLAN_QUOTA = {
@@ -312,13 +338,18 @@ exports.paymentWebhook = (0, https_1.onRequest)({ secrets: [ICICI_SECRET_KEY], r
             tx.set(orderRef, {
                 status: advice.status === "success" ? "paid" : "failed",
                 ...(advice.status === "success" ? { paidAt: admin.firestore.FieldValue.serverTimestamp() } : {}),
+                // Kept for partner fraud checks (payer UPI ID / name), without the hash.
+                payer: payerFrom(body),
+                rawAdvice: withoutHash(body),
             }, { merge: true });
             if (shouldActivate && targetSnap && order.planId) {
                 const companyData = targetSnap.data() || {};
                 const currentExpiry = companyData.expiryDate && companyData.expiryDate.toDate ?
                     companyData.expiryDate.toDate() :
                     new Date();
-                const baseDate = currentExpiry > new Date() ? currentExpiry : new Date();
+                // A renewal adds to what's left; an upgrade starts the new plan today.
+                const baseDate = order.kind !== "upgrade" &&
+                    currentExpiry > new Date() ? currentExpiry : new Date();
                 const newExpiryDate = istEndOfDay(baseDate, order.planDays || 365);
                 tx.set(targetRef, {
                     expiryDate: admin.firestore.Timestamp.fromDate(newExpiryDate),

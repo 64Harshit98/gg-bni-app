@@ -421,7 +421,7 @@ const SuperAdminDashboard: React.FC = () => {
                     <td className="py-3"><Chip cls="bg-blue-50 text-blue-700">{a.role.toUpperCase()}</Chip><p className="font-mono text-xs text-gray-500 mt-1">{a.ownReferralCode || '—'}</p></td>
                     <td className="py-3">
                       <select value={a.tier} onChange={e => changeTier(a, e.target.value)} className="text-sm border border-gray-300 rounded-lg px-2 py-1.5 bg-white">
-                        {['Bronze', 'Silver', 'Gold', 'Platinum'].map(t => <option key={t} value={t}>{t}</option>)}
+                        {['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond'].map(t => <option key={t} value={t}>{t}</option>)}
                       </select>
                     </td>
                     <td className="py-3 text-right font-semibold">{signups}</td>

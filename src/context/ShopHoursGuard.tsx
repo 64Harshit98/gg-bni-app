@@ -5,17 +5,18 @@ import { useAuth } from './auth-context';
 import { useShopHours } from '../Pages/hooks/useShopHours';
 import { ROLES } from '../enums';
 import ShopClosedScreen from '../Pages/ShopClosed/ShopClosedScreen';
+import { hasShop } from '../constants/accounts';
 
 export const ShopHoursGuard: React.FC<{ children: ReactNode }> = ({ children }) => {
   const { currentUser, loading: authLoading } = useAuth();
   const { settings, isWithinShopHours, loading: hoursLoading } = useShopHours(
-    currentUser?.companyId !== 'PARTNER_ACCOUNT' ? currentUser?.companyId : undefined
+    hasShop(currentUser?.companyId) ? currentUser?.companyId : undefined
   );
   const [forcedClosed, setForcedClosed] = useState(false);
 
   const isRestrictedRole =
     !!currentUser &&
-    currentUser.companyId !== 'PARTNER_ACCOUNT' &&
+    hasShop(currentUser.companyId) &&
     (currentUser.role === ROLES.SALESMAN || currentUser.role === ROLES.MANAGER);
 
   useEffect(() => {

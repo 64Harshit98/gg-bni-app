@@ -20,6 +20,7 @@ import { authRetryDelayMs, isTransientAuthError } from '../lib/authErrors';
 import { rememberPartnerDevice } from '../lib/deviceId';
 import { setMeterActor } from '../lib/firestoreMeter/meter';
 import { isSuperAdmin } from '../constants/superAdmin';
+import { SELLAR_STAFF_ACCOUNT } from '../constants/accounts';
 
 const AUTH_RESOLUTION_TIMEOUT_MS = 8000;
 
@@ -238,6 +239,34 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             // aren't allowed to read the agents collection. That is perfectly fine!
             // We swallow the error so they can continue to the logic below.
           }
+        }
+
+        // 3a. Sellar's own sales team: a CRM-only login (no shop) made on the Sales team page.
+        const sellarRole = idTokenResult.claims.sellarRole;
+        if (!companyId && !isPartner && (sellarRole === 'caller' || sellarRole === 'admin')) {
+          const staffSnap = await getDoc(doc(db, 'sellarStaff', firebaseUser.uid));
+          const staff = staffSnap.data();
+          if (!staff || staff.active === false) {
+            console.error('AUTH_ERROR: Sellar team access is switched off.');
+            commit({ status: 'unauthenticated', user: null });
+            return;
+          }
+          const staffUser: User = {
+            uid: firebaseUser.uid,
+            name: staff.name || firebaseUser.displayName || 'Sellar team',
+            role: ROLES.SALESMAN,
+            // Placeholder like 'PARTNER_ACCOUNT': no shop stands behind this login.
+            companyId: SELLAR_STAFF_ACCOUNT,
+            plan: PLANS.POS_BASIC,
+            isFirstLogin: false,
+            permissions: [],
+            corePermissions: [],
+            cataloguePermissions: [],
+            Subscription: { pack: 'Sellar team', isActive: true, expiryDate: new Date('2099-01-01') },
+          };
+          setDbOperations(null);
+          commit({ status: 'authenticated', user: staffUser });
+          return;
         }
 
         // 3. Safely reject users with no clear home

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { collection, query, getDocs, doc, updateDoc } from 'firebase/firestore';
+import { collection, query, getDocs, getDoc, doc, updateDoc } from 'firebase/firestore';
 import { db } from '../../lib/Firebase';
 import { useAuth } from '../../context/auth-context';
 import { Spinner } from '../../constants/Spinner';
@@ -169,6 +169,7 @@ const CatalogueUserSetting: React.FC = () => {
     const [editingUserId, setEditingUserId] = useState<string | null>(null);
     const [editFormData, setEditFormData] = useState<EditFormData>({});
     const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
+    const [primaryOwnerUid, setPrimaryOwnerUid] = useState<string | null>(null);
 
     // UI-only state (filters / search / ⋯ menu)
     const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
@@ -214,7 +215,12 @@ const CatalogueUserSetting: React.FC = () => {
             // --- FIX: No 'where' clause for companyId is needed ---
             const q = query(usersCollectionRef);
 
-            const querySnapshot = await getDocs(q);
+            // Company doc holds ownerUID (the primary owner). Fetched in parallel, 1 extra read.
+            const [querySnapshot, companySnap] = await Promise.all([
+                getDocs(q),
+                getDoc(doc(db, 'companies', currentUser.companyId)),
+            ]);
+            setPrimaryOwnerUid(companySnap.exists() ? (companySnap.data().ownerUID ?? null) : null);
             const fetchedUsers: AppUser[] = [];
             querySnapshot.forEach((doc) => {
                 const data = doc.data();
@@ -242,6 +248,15 @@ const CatalogueUserSetting: React.FC = () => {
         }
     };
 
+    const isPrimaryOwner = !!primaryOwnerUid && currentUser?.uid === primaryOwnerUid;
+
+    // Primary owner can never be deleted. Other owners can be deleted only by the primary owner.
+    const canDeleteUser = (target: AppUser): boolean => {
+        if (target.uid === primaryOwnerUid) return false;
+        if (target.role === ROLES.OWNER) return isPrimaryOwner;
+        return true;
+    };
+
     const handleAddUser = () => {
         setIsAddUserModalOpen(true);
     };
@@ -249,6 +264,16 @@ const CatalogueUserSetting: React.FC = () => {
         // 1. Prevent deleting the currently logged-in owner
         if (userToDelete.uid === currentUser?.uid) {
             setModal({ message: "You cannot delete your own account from this screen.", type: State.ERROR });
+            return;
+        }
+
+        if (!canDeleteUser(userToDelete)) {
+            setModal({
+                message: userToDelete.uid === primaryOwnerUid
+                    ? 'The primary owner cannot be deleted.'
+                    : 'Only the primary owner can delete another owner.',
+                type: State.ERROR,
+            });
             return;
         }
 
@@ -277,7 +302,13 @@ const CatalogueUserSetting: React.FC = () => {
             setModal({ message: 'User deleted successfully.', type: State.SUCCESS });
         } catch (err) {
             console.error("Error deleting user:", err);
-            setModal({ message: 'Failed to delete user. Ensure you have the right permissions.', type: State.ERROR });
+            const e = err as { code?: string; message?: string };
+            setModal({
+                message: e.code === 'functions/permission-denied' && e.message
+                    ? e.message
+                    : 'Failed to delete user. Ensure you have the right permissions.',
+                type: State.ERROR,
+            });
         } finally {
             setIsSaving(false);
         }
@@ -403,7 +434,7 @@ const CatalogueUserSetting: React.FC = () => {
     );
 
     const renderMenu = (user: AppUser, includeEdit: boolean) => {
-        const canDelete = user.role !== ROLES.OWNER;
+        const canDelete = canDeleteUser(user);
         if (!includeEdit && !canDelete) return null;
         const isOpen = openMenuId === user.uid;
         return (
@@ -602,7 +633,7 @@ const CatalogueUserSetting: React.FC = () => {
                                         </button>
                                     </div>
                                     {/* Remove user → existing handleDeleteUser */}
-                                    {!isOwnerUser && (
+                                    {canDeleteUser(user) && (
                                         <div className="flex items-center gap-3 p-3">
                                             <IconTrash className="w-[18px] h-[18px] text-[#d5000c]" />
                                             <div className="flex-1 min-w-0">

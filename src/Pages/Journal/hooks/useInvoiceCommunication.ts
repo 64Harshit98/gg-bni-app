@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import { db, storage } from '../../../lib/Firebase';
@@ -14,6 +14,10 @@ import type { Invoice, PdfData } from '../journal.types';
 import { useOptionalLoyaltySettings } from '../../../context/SettingsContext';
 import { loyaltyForPrint } from '../../../lib/loyalty';
 import { fetchPosPreviousBalance } from '../../../lib/partyBalance';
+import { creditNoteUsedOf, creditNoteIssuedOf } from '../../../lib/creditNote';
+import { isMobilePrintDevice, preparePrint, warmUpMobilePrint, type PreparedPrint } from '../../../lib/print/pdfPreviewPrint';
+import type { PrinterRoute } from '../../../lib/print/bluetoothPrinter';
+import { useBluetoothPrint } from '../../../lib/print/useBluetoothPrint';
 
 interface UseInvoiceCommunicationParams {
   currentUser: any;
@@ -166,8 +170,9 @@ export const useInvoiceCommunication = ({
 
       return {
         sno: index + 1,
-        name: item.name,
+               name: item.name,
         addOnLines: item.addOnLines,
+        itemPoints: Number(item.itemPoints) || 0,
         quantity: qty,
         unit: fullItem.unit || item.unit || "Pcs",
         hsn: fullItem.hsnSac || item.hsnSac || "N/A",
@@ -271,6 +276,15 @@ export const useInvoiceCommunication = ({
       due: invoice.dueAmount || 0,
       previousBalance,
       creditNoteBalance,
+            creditNoteUsed: isPurchase ? 0 : creditNoteUsedOf(invoice.paymentMethods),
+      // Credit note ki apni row hai, isliye yahan sirf baaki methods
+      paymentBreakdown: Object.entries(invoice.paymentMethods || {})
+        .filter(([key, val]) => key !== 'due' && !/credit/i.test(key) && Number(val) > 0)
+        .map(([key, val]) => ({
+          label: key.toLowerCase() === 'upi' ? 'UPI' : key.charAt(0).toUpperCase() + key.slice(1),
+          amount: Number(val),
+        })),
+      creditNoteIssued: isPurchase ? 0 : creditNoteIssuedOf(invoice),
       // Sales only; purchases never carry loyalty
       loyalty: invoice.type === 'Credit'
         ? await loyaltyForPrint(db, currentUser.companyId, invoice, loyaltySettings)
@@ -292,8 +306,83 @@ export const useInvoiceCommunication = ({
     };
   };
 
+  // Phones: build the bill's print pages while the action sheet is open, so
+  // tapping Print opens the print dialog in that same tap (a print started
+  // after an await is ignored or blocked on mobile browsers). Kept for the
+  // last opened bill only, one entry per Bill/Estimate + duplicate choice.
+  const readyPrints = useRef(new Map<string, PreparedPrint>());
+  const pendingPrints = useRef(new Set<string>());
+  const preparedForId = useRef<string | null>(null);
+  const printKey = (id: string, type: 'estimate' | 'bill', withDuplicate: boolean) =>
+    `${id}|${type}|${withDuplicate ? 'dup' : 'single'}`;
+
+  const disposePreparedPrints = () => {
+    readyPrints.current.forEach(p => p.dispose());
+    readyPrints.current.clear();
+    pendingPrints.current.clear();
+  };
+
+  useEffect(() => {
+    warmUpMobilePrint();
+    return () => disposePreparedPrints();
+  }, []);
+
+  useEffect(() => {
+    if (!invoiceToPrint || !currentUser?.companyId || !isMobilePrintDevice()) return;
+    const invoice = invoiceToPrint;
+    const invoiceId = invoice.id;
+    if (preparedForId.current !== invoiceId) {
+      disposePreparedPrints();
+      preparedForId.current = invoiceId;
+    }
+    const type = billType;
+    // Same choices the sheet offers: a Print button, or Bill only / Bill + Duplicate.
+    const variants = isPosBasicPlan || !enableDuplicate ? [false] : [false, true];
+    const todo = variants.filter(d => {
+      const key = printKey(invoiceId, type, d);
+      return !readyPrints.current.has(key) && !pendingPrints.current.has(key);
+    });
+    if (todo.length === 0) return;
+    todo.forEach(d => pendingPrints.current.add(printKey(invoiceId, type, d)));
+    const stale = () => preparedForId.current !== invoiceId;
+
+    (async () => {
+      try {
+        const billOrEstimate: Invoice & { isEstimate: boolean } = { ...invoice, isEstimate: type === 'estimate' };
+        const data = await preparePdfData(billOrEstimate, isPosBasicPlan);
+        if (!data) return;
+        for (const withDuplicate of todo) {
+          if (stale()) return;
+          const blob = await generatePdf({ ...data }, ACTION.BLOB, withDuplicate);
+          if (!(blob instanceof Blob)) continue;
+          const prepared = await preparePrint(blob, stale);
+          if (!prepared) continue;
+          if (stale()) { prepared.dispose(); return; }
+          readyPrints.current.set(printKey(invoiceId, type, withDuplicate), prepared);
+        }
+      } catch (err) {
+        // Print still works: it falls back to the print preview.
+        console.warn('Could not prepare print pages:', err);
+      } finally {
+        todo.forEach(d => pendingPrints.current.delete(printKey(invoiceId, type, d)));
+      }
+    })();
+    // preparePdfData is recreated every render; the inputs that change the bill are listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invoiceToPrint, billType, enableDuplicate, isPosBasicPlan, currentUser?.companyId]);
+
   const handlePdfAction = async (invoice: Invoice, action: ACTION.DOWNLOAD | ACTION.PRINT, withDuplicate: boolean = false) => {
     setInvoiceToPrint(null);
+
+    // Pages already built: print now, inside the tap. Must stay before any await.
+    if (action === ACTION.PRINT) {
+      const ready = readyPrints.current.get(printKey(invoice.id, billType, withDuplicate));
+      if (ready) {
+        ready.print();
+        return;
+      }
+    }
+
     setPdfGenerating(invoice.id);
 
     if (!currentUser?.companyId) {
@@ -318,6 +407,18 @@ export const useInvoiceCommunication = ({
     } finally {
       setPdfGenerating(null);
     }
+  };
+
+  const { bluetoothPrintStatus, printOverBluetooth, forgetBuiltBill } = useBluetoothPrint(setModal);
+  useEffect(() => {
+    if (!invoiceToPrint) forgetBuiltBill();
+  }, [invoiceToPrint, forgetBuiltBill]);
+
+  const handleBluetoothPrint = async (invoice: Invoice, route: PrinterRoute) => {
+    const billOrEstimate: Invoice & { isEstimate: boolean } = { ...invoice, isEstimate: billType === 'estimate' };
+    const printed = await printOverBluetooth(route, [invoice, billType], () => preparePdfData(billOrEstimate, true));
+    // Close the sheet, unless another bill was opened meanwhile
+    if (printed) setInvoiceToPrint(open => (open?.id === invoice.id ? null : open));
   };
 
   const handleSendWhatsapp = async (invoice: Invoice, extraMessage?: string) => {
@@ -686,6 +787,8 @@ export const useInvoiceCommunication = ({
     billType, setBillType,
     preparePdfData,
     handlePdfAction,
+    bluetoothPrintStatus,
+    handleBluetoothPrint,
     handleSendWhatsapp,
     handleSendWhatsappSnapto,
     handleSendReminder,

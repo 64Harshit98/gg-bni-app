@@ -26,6 +26,8 @@ export interface InvoiceItem {
   salesPrice?: number;
   discountPercentage?: number;
   addOnLines?: { name: string; price?: number }[];
+  /** Item-specific points this line earns for the customer. */
+  itemPoints?: number;
 }
 
 export interface Invoice {
@@ -74,8 +76,10 @@ export interface Invoice {
     stationFrom?: string;
     pinCode?: string;
   };
-    /** What this bill did to the customer's loyalty points (see lib/loyalty.ts). */
+  /** What this bill did to the customer's loyalty points (see lib/loyalty.ts). */
   loyalty?: import('../../lib/loyalty').SaleLoyalty | null;
+  /** Total item-specific points this bill gives the customer. */
+  itemPointsTotal?: number;
   /** Set when the bill came from an Excel/CSV import. */
   isImported?: boolean;
   /** True for item-wise imported bills (they never moved stock). */
@@ -141,7 +145,13 @@ export interface PdfData {
   advance?: number;
   due?: number;
   previousBalance?: number;
-  creditNoteBalance?: number;
+   creditNoteBalance?: number;
+    /** Is bill ke payment me credit note se kitna adjust hua */
+  creditNoteUsed?: number;
+  /** Baaki payment methods (Cash, Card, UPI...) jo is bill me use hue, credit note aur due ke bina */
+  paymentBreakdown?: { label: string; amount: number }[];
+  /** Return ke baad is bill par kitna credit note issue hua */
+  creditNoteIssued?: number;
   loyalty?: import('../../UseComponents/loyaltyBillLine').BillLoyalty | null;
   isEstimate?: boolean;
   bankDetails: {

@@ -19,11 +19,17 @@ export const mapReturnHistory = (raw: any): ReturnEntry[] =>
       quantity: Number(r?.quantity) || Number(r?.qty) || 0,
       amount: Number(r?.amount) || 0,
     }));
+        const exchangedItems = (h?.exchangeItems || []).map((r: any) => ({
+      name: r?.name || 'Item',
+      quantity: Number(r?.quantity) || Number(r?.qty) || 0,
+      amount: Number(r?.amount) || 0,
+    }));
     return {
       modeOfReturn: h?.modeOfReturn || 'Return',
       returnedAt: toMillis(h?.returnedAt),
       amount: items.reduce((s: number, i: { amount: number }) => s + i.amount, 0),
       items,
+      exchangedItems,
     };
   });
 
@@ -35,20 +41,22 @@ const mapSale = (snap: QueryDocumentSnapshot): SaleRecord => {
     partyNumber: data.partyNumber || '',
     invoiceNumber: data.invoiceNumber || 'N/A',
     totalAmount: data.totalAmount || 0,
-        paymentMethods: data.paymentMethods || {},
+    paymentMethods: data.paymentMethods || {},
     dueAmount: Number(data.dueAmount) || 0,
     salesmanId: data.salesmanId || '',
     salesmanName: data.salesmanName || '',
     createdAt:
       data.createdAt instanceof Timestamp ? data.createdAt.toMillis() : Date.now(),
-                items: toPlain(data.items || []),
+    items: toPlain(data.items || []),
     returnHistory: mapReturnHistory(data.returnHistory),
     isImported: data.isImported === true,
+    // Item-specific points of this bill (used by the Customer report)
+    itemPointsTotal: Number(data.itemPointsTotal) || 0,
   };
 };
 
 const salesCache = createRangeCache<SaleRecord>({
-  name: 'salesReportCacheV3', // V3: records now carry returnHistory
+  name: 'salesReportCacheV4', // V4: records now carry itemPointsTotal
   collectionName: 'sales',
   mapDoc: mapSale,
 });

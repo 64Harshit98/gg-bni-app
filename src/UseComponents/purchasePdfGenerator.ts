@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { ACTION } from '../enums';
+import { printPdf } from '../lib/print/pdfPreviewPrint';
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from './textToImage';
 
 // Purchase bill ka apna PDF generator. Sales wale A4/A5/Thermal generators se
@@ -19,6 +20,14 @@ export interface PurchasePdfData {
   companyLogoBase64?: string;
   supplier: { name: string; address?: string; phone?: string; gstin?: string };
   invoice: { number: string; date: string };
+  transportDetails?: {
+    transportName?: string;
+    grRrNo?: string;
+    grRrDate?: string;
+    vehicleNo?: string;
+    stationFrom?: string;
+    pinCode?: string;
+  };
   items: {
     sno: number;
     name: string;
@@ -41,6 +50,8 @@ export interface PurchasePdfData {
     gstInputCredit: number;
     roundOff: number;
     billDiscount: number;
+    expenses?: number;
+    narration?: string;
     total: number;
     savings: number;
   };
@@ -61,8 +72,7 @@ const priceHeading = (items: PdfItem[]) => (items.some(i => !(i.mrp > 0)) ? 'Pri
 
 const output = (doc: jsPDF, action: PdfAction, fileName: string): Blob | void => {
   if (action === ACTION.PRINT) {
-    doc.autoPrint();
-    window.open(doc.output('bloburl'), '_blank');
+    printPdf(doc, { fileName, title: fileName.replace(/\.pdf$/i, '') });
   } else if (action === ACTION.DOWNLOAD) {
     doc.save(fileName);
   } else {
@@ -151,15 +161,37 @@ const generateBoxed = (data: PurchasePdfData, action: PdfAction, size: 'a4' | 'a
   );
   y += partyH;
 
+  // ---- Transport details row (optional, sales bill jaisa) ----
+  const td = data.transportDetails;
+  const hasTransport = !!(td && (td.transportName || td.grRrNo || td.vehicleNo || td.stationFrom || td.grRrDate || td.pinCode));
+  if (hasTransport && td) {
+    const trH = 10;
+    const colW = cw / 3;
+    doc.rect(startX, y, cw, trH);
+    doc.setFontSize(7);
+    const tCell = (label: string, value: string | undefined, x: number, yy: number, off: number) => {
+      doc.setFont('helvetica', 'bold'); doc.text(label, x, yy);
+      doc.setFont('helvetica', 'normal'); doc.text(value || '-', x + off, yy);
+    };
+    tCell('Transport :', td.transportName, startX + 2, y + 3.5, 22);
+    tCell('GR/RR No :', td.grRrNo, startX + 2, y + 8, 22);
+    tCell('GR/RR Date :', td.grRrDate, startX + colW + 2, y + 3.5, 24);
+    tCell('Vehicle No :', td.vehicleNo, startX + colW + 2, y + 8, 24);
+    tCell('Station From :', td.stationFrom, startX + colW * 2 + 2, y + 3.5, 27);
+    tCell('PIN Code :', td.pinCode, startX + colW * 2 + 2, y + 8, 27);
+    doc.setFont('helvetica', 'normal');
+    y += trH;
+  }
+
   // ---- Items table ----
   const nameImgs = data.items.map(it => (needsImageText(it.name) ? textToImage(it.name, NAME_IMG_W, 8, true) : null));
 
-    const ph = priceHeading(data.items);
+  const ph = priceHeading(data.items);
   // Sequence sales bill jaisa: ... MRP, Discount, Subtotal, GST, GST Amt, Amount
   const head = isA5
     ? ['S.N.', 'Product', 'Qty.', ph, 'Discount', ...(showTax ? ['GST (%)', 'GST Amt'] : []), 'Amount']
     : ['S.N.', 'Items', 'HSN', 'Qty', 'Unit', ph, 'Discount',
-       ...(showTax ? ['Subtotal', 'GST', 'GST Amt'] : []), 'Amount'];
+      ...(showTax ? ['Subtotal', 'GST', 'GST Amt'] : []), 'Amount'];
 
   const body = data.items.map((it, i) => {
     const nameCell = nameImgs[i] ? '' : it.name;
@@ -168,9 +200,9 @@ const generateBoxed = (data: PurchasePdfData, action: PdfAction, size: 'a4' | 'a
     const gst = `${it.gstPercent || 0}%`;
     return isA5
       ? [it.sno, nameCell, it.quantity, fmt(unitPrice(it)), disc,
-         ...(showTax ? [gst, fmt(it.taxAmount)] : []), amount]
+      ...(showTax ? [gst, fmt(it.taxAmount)] : []), amount]
       : [it.sno, nameCell, it.hsn || '', it.quantity, it.unit || 'Pcs', fmt(unitPrice(it)), disc,
-         ...(showTax ? [fmt(it.taxableAmount), gst, fmt(it.taxAmount)] : []), amount];
+      ...(showTax ? [fmt(it.taxableAmount), gst, fmt(it.taxAmount)] : []), amount];
   });
 
   autoTable(doc, {
@@ -207,14 +239,50 @@ const generateBoxed = (data: PurchasePdfData, action: PdfAction, size: 'a4' | 'a
   // @ts-ignore
   let finalY: number = (doc as any).lastAutoTable.finalY;
 
+  // ---- Totals row: Qty | MRP Value | Savings ----
+  doc.rect(startX, finalY, cw, 6);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(isA5 ? 7 : 8);
+  doc.text(`Total Qty : ${data.totalQuantity}`, startX + 2, finalY + 4.2);
+  if (data.totalMrp > 0) {
+    doc.text(`MRP Value : Rs. ${fmt(data.totalMrp)}`, pageW / 2, finalY + 4.2, { align: 'center' });
+  }
+  if (data.summary.savings > 0) {
+    doc.text(`Savings (MRP - cost) : Rs. ${fmt(data.summary.savings)}`, endX - 2, finalY + 4.2, { align: 'right' });
+  }
+  doc.setFont('helvetica', 'normal');
+  finalY += 6;
+
+  // ---- Remarks box (Total Qty row ke turant neeche, full width) ----
+  const narr = (data.summary.narration || '').trim();
+  if (narr) {
+    const narrImg = needsImageText(narr) ? textToImage(narr, cw - 18, 8) : null;
+    const nLines: string[] = narrImg ? [] : doc.splitTextToSize(narr, cw - 18);
+    const nH = narrImg ? narrImg.heightMm + 4 : nLines.length * 4 + 4;
+
+    if (finalY + nH > pageH - margin) { doc.addPage(); finalY = margin; }
+    doc.rect(startX, finalY, cw, nH);
+    doc.setFontSize(isA5 ? 7 : 8);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Remarks:', startX + 2, finalY + 4);
+    doc.setFont('helvetica', 'normal');
+    if (narrImg) {
+      doc.addImage(narrImg.dataUrl, 'PNG', startX + 16, finalY + 2, narrImg.widthMm, narrImg.heightMm);
+    } else {
+      doc.text(nLines, startX + 16, finalY + 4);
+    }
+    finalY += nH;
+  }
+
   // ---- Summary (right) ----
   const s = data.summary;
   const rows: { label: string; value: string; bold?: boolean }[] = [];
   if (showTax) {
     rows.push({ label: 'Taxable Amount', value: fmt(s.taxable) });
-    rows.push({ label: 'GST Input Credit (+)', value: fmt(s.gstInputCredit) });
+    rows.push({ label: 'GST (+)', value: fmt(s.gstInputCredit) });
   }
   if (s.billDiscount > 0) rows.push({ label: 'Bill Discount (-)', value: fmt(s.billDiscount) });
+  if ((s.expenses || 0) > 0) rows.push({ label: 'Extra Expense (+)', value: fmt(s.expenses!) });
   if (Math.abs(s.roundOff) > 0.009) rows.push({ label: 'Round Off', value: fmt(s.roundOff) });
   rows.push({ label: 'TOTAL', value: fmt(data.finalAmount), bold: true });
   if (data.paid > 0 || data.due > 0) {
@@ -238,15 +306,6 @@ const generateBoxed = (data: PurchasePdfData, action: PdfAction, size: 'a4' | 'a
     sy += rowH;
   });
 
-  // ---- Left of summary: qty / MRP value / savings ----
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(isA5 ? 7 : 8);
-  let ly = finalY + 6;
-  doc.text(`Total Qty : ${data.totalQuantity}`, startX, ly); ly += lh;
-  if (data.totalMrp > 0) { doc.text(`MRP Value : Rs. ${fmt(data.totalMrp)}`, startX, ly); ly += lh; }
-  if (s.savings > 0) { doc.text(`Savings (MRP - cost) : Rs. ${fmt(s.savings)}`, startX, ly); }
-
-   // ---- Signatures: hamesha page ke neeche (last page par) ----
   const contentBottom = Math.max(sy, finalY + 20);
   const footerTop = pageH - margin - 12;          // signature line ki fixed position
   if (contentBottom + 4 > footerTop) doc.addPage(); // content neeche tak aa gaya to naye page par
@@ -316,7 +375,7 @@ const generateThermal = (data: PurchasePdfData, action: PdfAction, paperW: 58 | 
     doc.setFont('helvetica', 'bold');
     doc.text('Particulars', margin, y);
     doc.text('Qty', colQty, y, { align: 'right' });
-        doc.text(priceHeading(data.items), colRate, y, { align: 'right' });
+    doc.text(priceHeading(data.items), colRate, y, { align: 'right' });
     doc.text('Amount', colAmt, y, { align: 'right' });
     y += 2; dash(y); y += 4;
 
@@ -326,7 +385,7 @@ const generateThermal = (data: PurchasePdfData, action: PdfAction, paperW: 58 | 
       const nameLines = doc.splitTextToSize(it.name, nameW);
 
       doc.text(String(it.quantity), colQty, y, { align: 'right' });
-            doc.text(fmt(unitPrice(it)), colRate, y, { align: 'right' });
+      doc.text(fmt(unitPrice(it)), colRate, y, { align: 'right' });
       doc.text(fmt(showTax ? it.amount : it.taxableAmount), colAmt, y, { align: 'right' });
 
       let rowY: number;
@@ -339,7 +398,7 @@ const generateThermal = (data: PurchasePdfData, action: PdfAction, paperW: 58 | 
         rowY = y + nameLines.length * 3;
       }
 
-            // chhoti detail line: Disc (₹) | GST
+      // chhoti detail line: Disc (₹) | GST
       const parts: string[] = [];
       if (discAmt(it) > 0) parts.push(`Disc ${fmt(discAmt(it))}`);
       if (showTax && (it.gstPercent || 0) > 0) parts.push(`GST ${it.gstPercent}%`);
@@ -362,7 +421,7 @@ const generateThermal = (data: PurchasePdfData, action: PdfAction, paperW: 58 | 
     const s = data.summary;
     doc.text(`Total Qty: ${data.totalQuantity}`, margin, y);
     if (showTax) line('Taxable :', fmt(s.taxable)); else y += 3.5;
-    if (showTax) line('GST Input (+) :', fmt(s.gstInputCredit));
+    if (showTax) line('GST (+) :', fmt(s.gstInputCredit));
     if (s.billDiscount > 0) line('Discount (-) :', fmt(s.billDiscount));
     if (Math.abs(s.roundOff) > 0.009) line('Round Off :', fmt(s.roundOff));
     y += 0.5; dash(y); y += 4.5;

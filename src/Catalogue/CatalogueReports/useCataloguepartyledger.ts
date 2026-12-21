@@ -3,9 +3,11 @@ import { useLocation } from 'react-router';
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   increment,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -21,6 +23,9 @@ import { mapReturnHistory } from '../../Pages/Reports/SalesReportComponents/sale
 import { loadAliases, resolvePhone, groupPhones, type AliasMap } from '../../Pages/Reports/CustomerReportComponents/customerAliases';
 // Deleting orders changes what the catalogue P&L cache holds.
 import { clearCatalogueOrdersRangeCache } from './useCataloguepnlreport';
+import { clearOpeningBalanceCache } from '../../Pages/Reports/CustomerReportComponents/customerReportCache';
+import { loyaltyAccountRef, loyaltyLedgerCol } from '../../lib/loyalty';
+import { CUSTOMER_REMARKS_COLLECTION, CUSTOMER_PRICING_COLLECTION } from '../../constants/customerSource';
 
 export const normalizePartyNumber = (num?: string): string => {
   if (!num) return '';
@@ -740,8 +745,159 @@ export default function useCataloguePartyLedger() {
     });
   };
 
+    // Corrects a wrong phone number: orders + catalogue opening balances + loyalty + customer master.
+  // Reads are limited to orders and catalogue opening balances. Resumable: master doc is moved last.
+  const changePartyNumber = async (
+    party: Pick<PartySummary, 'partyNumber' | 'partyName'>,
+    newNumberRaw: string,
+  ): Promise<{ updated: number }> => {
+    if (!companyId) throw new Error('Company ID not found.');
+    const oldNum = normalizePartyNumber(party.partyNumber);
+    const newNum = normalizePartyNumber(newNumberRaw);
+    if (oldNum.length !== 10) throw new Error('This party has no valid number to correct.');
+    if (newNum.length !== 10) throw new Error('Enter a valid 10-digit number.');
+    if (oldNum === newNum) throw new Error('New number is the same as the old one.');
+    if ([...Object.keys(aliases), ...Object.values(aliases)].some((p) => p === oldNum || p === newNum)) {
+      throw new Error('A merged number is involved. Unmerge it in the Customer report first.');
+    }
+
+    const custRef = (n: string) => doc(db, 'companies', companyId, 'customers', n);
+
+    // The new number must not belong to a different party.
+    const targetSnap = await getDoc(custRef(newNum));
+    const targetName = String(targetSnap.data()?.name || '').trim().toLowerCase();
+    if (targetSnap.exists() && targetName && targetName !== party.partyName.trim().toLowerCase()) {
+      throw new Error(`${newNum} already belongs to "${targetSnap.data()?.name}".`);
+    }
+
+    const commitUpdates = async (
+      docs: QueryDocumentSnapshot[],
+      patchFor: (d: QueryDocumentSnapshot) => Record<string, any>,
+    ) => {
+      for (let i = 0; i < docs.length; i += 450) {
+        const batch = writeBatch(db);
+        docs.slice(i, i + 450).forEach((d) => batch.update(d.ref, patchFor(d)));
+        await batch.commit();
+      }
+    };
+
+    // 1. Orders. The party number is the first non-empty of these three fields (same as mapOrder).
+    const ordersSnap = await getDocs(collection(db, 'companies', companyId, 'Orders'));
+    const orderMatches = ordersSnap.docs.filter((d) => {
+      const data = d.data();
+      return normalizePartyNumber(data.userLoginPhone || data.billingDetails?.phone || data.shippingDetails?.phone || '') === oldNum;
+    });
+    await commitUpdates(orderMatches, (d) => {
+      const data = d.data();
+      const patch: Record<string, any> = {
+        previousPartyNumber: data.userLoginPhone || data.billingDetails?.phone || data.shippingDetails?.phone || oldNum,
+        numberCorrectedAt: serverTimestamp(),
+      };
+      if (normalizePartyNumber(data.userLoginPhone) === oldNum) patch.userLoginPhone = newNum;
+      if (normalizePartyNumber(data.billingDetails?.phone) === oldNum) patch['billingDetails.phone'] = newNum;
+      // Shipping follows only when it was the same as the old number.
+      if (normalizePartyNumber(data.shippingDetails?.phone) === oldNum) patch['shippingDetails.phone'] = newNum;
+      if (data.loyalty && normalizePartyNumber(data.loyalty.phone) === oldNum) patch['loyalty.phone'] = newNum;
+      return patch;
+    });
+
+    // 2. Catalogue opening balances only.
+    const obSnap = await getDocs(
+      query(collection(db, 'companies', companyId, 'openingBalances'), where('source', '==', 'catalogue')),
+    );
+    const obMatches = obSnap.docs.filter((d) => normalizePartyNumber(d.data().partyNumber) === oldNum);
+    await commitUpdates(obMatches, (d) => ({
+      partyNumber: newNum,
+      previousPartyNumber: d.data().partyNumber || oldNum,
+      numberCorrectedAt: serverTimestamp(),
+    }));
+
+    clearCatalogueOrdersRangeCache(companyId);
+    clearOpeningBalanceCache(companyId);
+
+    // 3. Loyalty: ledger rows first, then the account (merge + delete in one transaction).
+    const ledgerSnap = await getDocs(query(loyaltyLedgerCol(db, companyId), where('phone', '==', oldNum)));
+    await commitUpdates(ledgerSnap.docs, () => ({ phone: newNum }));
+    const oldAccRef = loyaltyAccountRef(db, companyId, oldNum);
+    const newAccRef = loyaltyAccountRef(db, companyId, newNum);
+    await runTransaction(db, async (tx) => {
+      const [oldAcc, newAcc] = await Promise.all([tx.get(oldAccRef), tx.get(newAccRef)]);
+      if (!oldAcc.exists()) return;
+      const o = oldAcc.data();
+      const n = newAcc.exists() ? newAcc.data() : {};
+      tx.set(newAccRef, {
+        phone: newNum,
+        name: n.name || o.name || '',
+        balance: (Number(n.balance) || 0) + (Number(o.balance) || 0),
+        lifetimeEarned: (Number(n.lifetimeEarned) || 0) + (Number(o.lifetimeEarned) || 0),
+        lifetimeRedeemed: (Number(n.lifetimeRedeemed) || 0) + (Number(o.lifetimeRedeemed) || 0),
+        updatedAt: serverTimestamp(),
+        ...(newAcc.exists() ? {} : { createdAt: o.createdAt ?? serverTimestamp() }),
+      }, { merge: true });
+      tx.delete(oldAccRef);
+    });
+
+    // 4. Customer master doc (doc ID = phone): new doc, balances added, old doc removed.
+    const oldCustSnap = await getDoc(custRef(oldNum));
+    if (oldCustSnap.exists()) {
+      const { creditBalance, debitBalance, dueBalance, createdAt, ...rest } = oldCustSnap.data();
+      const payload: Record<string, any> = {
+        ...rest,
+        number: newNum,
+        ...(normalizePartyNumber(rest.shippingNumber) === oldNum ? { shippingNumber: newNum } : {}),
+      };
+      if (creditBalance) payload.creditBalance = increment(Number(creditBalance));
+      if (debitBalance) payload.debitBalance = increment(Number(debitBalance));
+      if (dueBalance) payload.dueBalance = increment(Number(dueBalance));
+      if (!targetSnap.exists() && createdAt) payload.createdAt = createdAt;
+      const batch = writeBatch(db);
+      batch.set(custRef(newNum), payload, { merge: true });
+      batch.delete(custRef(oldNum));
+      await batch.commit();
+    }
+
+    // 5. Personal remark (doc ID = phone). If the new number already has one, keep both texts.
+    const oldRemarkRef = doc(db, 'companies', companyId, CUSTOMER_REMARKS_COLLECTION, oldNum);
+    const oldRemark = await getDoc(oldRemarkRef);
+    if (oldRemark.exists()) {
+      const newRemarkRef = doc(db, 'companies', companyId, CUSTOMER_REMARKS_COLLECTION, newNum);
+      const newRemark = await getDoc(newRemarkRef);
+      const o = oldRemark.data();
+      const n = newRemark.exists() ? newRemark.data() : {};
+      const oldText = String(o.remark || '').trim();
+      const newText = String(n.remark || '').trim();
+      const merged = !newText ? oldText : (!oldText || newText.includes(oldText)) ? newText : `${newText} · ${oldText}`;
+      const batch = writeBatch(db);
+      batch.set(newRemarkRef, { ...o, ...n, number: newNum, remark: merged }, { merge: true });
+      batch.delete(oldRemarkRef);
+      await batch.commit();
+    }
+
+    // 6. Customer pricing (discounts / tier). Moved only if the new number has none yet.
+    const oldPricingRef = doc(db, 'companies', companyId, CUSTOMER_PRICING_COLLECTION, oldNum);
+    const oldPricing = await getDoc(oldPricingRef);
+    if (oldPricing.exists()) {
+      const newPricingRef = doc(db, 'companies', companyId, CUSTOMER_PRICING_COLLECTION, newNum);
+      if (!(await getDoc(newPricingRef)).exists()) {
+        const batch = writeBatch(db);
+        batch.set(newPricingRef, oldPricing.data());
+        batch.delete(oldPricingRef);
+        await batch.commit();
+      }
+    }
+
+    // Local state, so the UI updates without a reload
+    setOrders((prev) => prev.map((t) => (normalizePartyNumber(t.partyNumber) === oldNum ? { ...t, partyNumber: newNum } : t)));
+    setOpeningBalances((prev) => prev.map((ob) => (normalizePartyNumber(ob.partyNumber) === oldNum ? { ...ob, partyNumber: newNum } : ob)));
+    setCustomersMaster((prev) => prev.map((m) => (normalizePartyNumber(m.number) === oldNum ? { ...m, number: newNum } : m)));
+    setSelectedPartyName((prev) => (prev && normalizePartyNumber(prev) === oldNum ? newNum : prev));
+
+    return { updated: orderMatches.length + obMatches.length };
+  };
+
   return {
     updatePartyDetails,
+    changePartyNumber,
     isLoading,
     authLoading,
     error,

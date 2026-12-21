@@ -75,8 +75,17 @@ export interface PurchaseDocumentData {
   manualDiscount?: number;
   updatedAt?: any;
   extraExpenseAmount?: number;
+  expenses?: { name: string; amount: number }[];
+  narration?: string;
+  transportDetails?: {
+    transportName: string;
+    grRrNo: string;
+    grRrDate: string;
+    vehicleNo: string;
+    stationFrom: string;
+    pinCode: string;
+  };
 }
-
 export type Purchase = PurchaseDocumentData & { id: string };
 
 // Moved verbatim from Purchase.tsx (was defined inline around L87).

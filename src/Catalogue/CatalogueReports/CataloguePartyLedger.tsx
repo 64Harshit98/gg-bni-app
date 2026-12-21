@@ -15,7 +15,6 @@ import {
     Scale,
     Search,
     Trash2,
-    Undo2,
     Upload,
     UserPlus,
     Users,
@@ -39,7 +38,7 @@ import {
     parseInputDate,
 } from '../../Pages/Reports/SalesReportComponents/salesReport.utils';
 import CustomRangePanel from '../../Pages/Reports/SalesReportComponents/CustomRangePanel';
-import DetailPanel, { DetailItems, DetailRows, DetailSection } from '../../Pages/Reports/SalesReportComponents/DetailPanel';
+import DetailPanel, { DetailItems, DetailSection } from '../../Pages/Reports/SalesReportComponents/DetailPanel';
 import useCataloguePartyLedger, {
     normalizePartyNumber,
     type BulkImportFailure,
@@ -148,7 +147,8 @@ const CataloguePartyLedger: React.FC = () => {
         addBulkOpeningBalances,
         deleteParty,
         deleteAllParties,
-        updatePartyDetails,
+              updatePartyDetails,
+        changePartyNumber,
         aliases,
     } = useCataloguePartyLedger();
 
@@ -227,7 +227,11 @@ const CataloguePartyLedger: React.FC = () => {
     const [partyToEdit, setPartyToEdit] = useState<PartySummary | null>(null);
     const [editForm, setEditForm] = useState({ name: '', gstNumber: '', address: '' });
     const [editFocus, setEditFocus] = useState<'name' | 'gstNumber' | 'address'>('name');
-    const [isSavingParty, setIsSavingParty] = useState(false);
+        const [isSavingParty, setIsSavingParty] = useState(false);
+    // Correcting a wrong phone number (inside the Edit party modal)
+    const [newNumber, setNewNumber] = useState('');
+    const [confirmNumberChange, setConfirmNumberChange] = useState(false);
+    const [isChangingNumber, setIsChangingNumber] = useState(false);
     // The opening-balance dialog doubles as "Add party" (editable name/number, amount optional).
     const [obMode, setObMode] = useState<'opening' | 'newParty'>('opening');
     const [searchQuery, setSearchQuery] = useState('');
@@ -979,6 +983,8 @@ const CataloguePartyLedger: React.FC = () => {
         /** Return / exchange / credit note against an order. Info only: effect is 0. */
         isReturn?: boolean;
         amount?: number;
+        /** Exchange only: the new items the customer took, e.g. "Rice × 2". */
+        exchangedText?: string;
         txn: LedgerTransaction;
     }
 
@@ -999,8 +1005,9 @@ const CataloguePartyLedger: React.FC = () => {
             });
             if (!t.isOpeningBalance) {
                 (t.returnHistory || []).forEach((r, i) => {
-                    const isExchange = r.modeOfReturn.trim().toLowerCase() === 'exchange';
+                    const isExchange = r.modeOfReturn.trim().toLowerCase().startsWith('exchange');
                     const itemsText = r.items.map((it) => `${it.name} × ${it.quantity}`).join(', ');
+                    const exchangedText = (r.exchangedItems || []).map((it) => `${it.name} × ${it.quantity}`).join(', ');
                     entries.push({
                         key: `r-${t.id}-${i}`,
                         date: r.returnedAt || t.createdAt,
@@ -1011,6 +1018,7 @@ const CataloguePartyLedger: React.FC = () => {
                         isPayment: false,
                         isReturn: true,
                         amount: r.amount,
+                        exchangedText: exchangedText || undefined,
                         txn: t,
                     });
                 });
@@ -1056,6 +1064,63 @@ const CataloguePartyLedger: React.FC = () => {
             receivable,
         };
     }, [selectedPartyLedger]);
+
+    // One card per order: the order + its payments + its returns together,
+    // so nothing shows up as a separate "action" row.
+    const billGroups = useMemo(() => {
+        if (!statement) return [];
+        const map = new Map<string, {
+            key: string; txn: LedgerTransaction; date: number; title: string; sub: string;
+            effect: number; paid: number; returned: number;
+            lines: (typeof statement.rows)[number][];
+        }>();
+        statement.rows.forEach((r) => {
+            let g = map.get(r.txn.id);
+            if (!g) {
+                g = { key: r.txn.id, txn: r.txn, date: r.txn.createdAt, title: '', sub: '', effect: 0, paid: 0, returned: 0, lines: [] };
+                map.set(r.txn.id, g);
+            }
+            if (r.isPayment || r.isReturn) {
+                g.lines.push(r);
+                if (r.isPayment) g.paid += Math.abs(r.effect);
+                else g.returned += r.amount || 0;
+            } else {
+                g.title = r.title;
+                g.sub = r.sub;
+                g.effect = r.effect;
+            }
+        });
+        let running = 0;
+        return [...map.values()]
+            .sort((a, b) => a.date - b.date)
+            .map((g) => {
+                running += g.effect + g.lines.reduce((s, l) => s + l.effect, 0);
+                return { ...g, balance: running };
+            });
+    }, [statement]);
+
+    // Small lines under an order: "PAID ₹650 CASH 04 Dec" / "RETURN ₹250 CREDIT NOTE 04 Dec"
+    const groupLines = (g: (typeof billGroups)[number]) =>
+        g.lines.length > 0 && (
+            <ul className="mt-2 space-y-1 border-l-2 border-orange-100 pl-3">
+                {g.lines.map((l) => (
+                    <li key={l.key} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600">
+                        <span className={`rounded-sm px-1.5 py-0.5 text-[10px] font-semibold uppercase ${l.isReturn ? 'bg-yellow-50 text-yellow-700' : 'bg-green-50 text-green-700'}`}>
+                            {l.isReturn ? l.title : 'Paid'}
+                        </span>
+                        <span className="font-medium text-slate-800">{inr(l.isReturn ? l.amount || 0 : l.effect)}</span>
+                        {l.mode && <span className="rounded-sm bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">{l.mode}</span>}
+                        <span className="text-slate-400">{formatDayMonth(l.date)}</span>
+                        {l.isReturn && (
+                            <span className="basis-full text-slate-500">
+                                Returned: {l.sub.replace(/^against [^·]*·?\s*/, '')}
+                                {l.exchangedText && <span className="block">Exchanged for: {l.exchangedText}</span>}
+                            </span>
+                        )}
+                    </li>
+                ))}
+            </ul>
+        );
 
     const balanceWords = (net: number) =>
         net > 0 ? { label: 'They owe you', value: inr(net), cls: 'text-green-700' }
@@ -1442,7 +1507,9 @@ const CataloguePartyLedger: React.FC = () => {
 
     const openEditParty = (party: PartySummary, focus: 'name' | 'gstNumber' | 'address' = 'name') => {
         setRowMenuKey(null);
-        setPartyToEdit(party);
+             setPartyToEdit(party);
+        setNewNumber('');
+        setConfirmNumberChange(false);
         setEditFocus(focus);
         setEditForm({ name: hasRealName(party) ? party.partyName : '', gstNumber: party.gstNumber || '', address: party.address || '' });
     };
@@ -1463,7 +1530,29 @@ const CataloguePartyLedger: React.FC = () => {
         }
     };
 
-    const chipClass = (active: boolean) =>
+        const handleChangeNumber = async () => {
+        if (!partyToEdit) return;
+        const gst = editForm.gstNumber.trim();
+        if (gst && !/^[0-9]{2}[A-Z0-9]{13}$/i.test(gst)) {
+            setConfirmNumberChange(false);
+            return showToast('GSTIN should be 15 characters, e.g. 09ABCDE1234F1Z5.', 'error');
+        }
+        setIsChangingNumber(true);
+        try {
+            // Save name / GSTIN / address first (on the old number); the master doc then moves with them.
+            await updatePartyDetails(partyToEdit, editForm);
+            const { updated } = await changePartyNumber(partyToEdit, newNumber);
+            showToast(`Number corrected. ${updated} records updated.`, 'success');
+            setPartyToEdit(null);
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Could not change the number. Try again.', 'error');
+        } finally {
+            setConfirmNumberChange(false);
+            setIsChangingNumber(false);
+        }
+    };
+
+        const chipClass = (active: boolean) =>
         `shrink-0 whitespace-nowrap rounded-sm border px-3 py-1.5 text-sm font-medium transition ${active
             ? 'border-orange-700 bg-orange-700 text-white'
             : 'border-slate-300 bg-white text-slate-700 hover:border-orange-300'
@@ -1613,7 +1702,44 @@ const CataloguePartyLedger: React.FC = () => {
                                 Address <span className="font-normal text-slate-400">· optional</span>
                                 <textarea value={editForm.address} autoFocus={editFocus === 'address'} rows={2} onChange={(e) => setEditForm((f) => ({ ...f, address: e.target.value }))} placeholder="Shop no., street, city" className={`${inputClass} resize-none`} />
                             </label>
-                            <p className="text-xs text-slate-500">The phone number can't be changed here — every order is filed under it.</p>
+                                                        <div className="rounded-sm border border-orange-100 bg-orange-50 p-3">
+                                <p className="text-xs font-medium text-slate-600">Wrong phone number?</p>
+                                <div className="mt-2 flex gap-2">
+                                    <input
+                                        value={newNumber}
+                                        inputMode="numeric"
+                                        maxLength={10}
+                                        disabled={isChangingNumber}
+                                        onChange={(e) => { setNewNumber(e.target.value.replace(/\D/g, '')); setConfirmNumberChange(false); }}
+                                        onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                                        placeholder="Correct 10-digit number"
+                                        className="w-full rounded-sm border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+                                    />
+                                    <button
+                                        type="button"
+                                        disabled={newNumber.length !== 10 || isChangingNumber}
+                                        onClick={() => setConfirmNumberChange(true)}
+                                        className="shrink-0 rounded-sm border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:border-orange-300 disabled:opacity-40"
+                                    >
+                                        Change
+                                    </button>
+                                </div>
+                                {confirmNumberChange && (
+                                    <div className="mt-3 rounded-sm border border-yellow-200 bg-yellow-50 p-3 text-xs text-yellow-900">
+                                        <p>
+                                            All orders and opening balances (from any period) of{' '}
+                                            <strong>{formatPhone(partyToEdit.partyNumber)}</strong> will be moved to{' '}
+                                            <strong>{formatPhone(newNumber)}</strong>. The name, GSTIN and address entered above will be saved too.
+                                        </p>
+                                        <div className="mt-2 flex justify-end gap-2">
+                                            <button type="button" disabled={isChangingNumber} onClick={() => setConfirmNumberChange(false)} className="rounded-sm px-3 py-1.5 font-medium text-slate-600 hover:bg-yellow-100">Cancel</button>
+                                            <button type="button" disabled={isChangingNumber} onClick={handleChangeNumber} className="rounded-sm bg-yellow-700 px-3 py-1.5 font-semibold text-white hover:bg-yellow-800 disabled:opacity-50">
+                                                {isChangingNumber ? 'Updating…' : 'Yes, change number'}
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                         <div className="flex gap-2 border-t border-orange-100 px-5 py-4 md:justify-end">
                             <button type="button" onClick={() => setPartyToEdit(null)} className="hidden rounded-sm px-3.5 py-2 text-sm font-medium text-slate-600 hover:bg-orange-50 md:block">Cancel</button>
@@ -1825,6 +1951,9 @@ const CataloguePartyLedger: React.FC = () => {
             const paid = Math.max(billTotal - t.dueAmount, 0);
             const time = new Date(t.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
             const paidVia = Object.entries(t.paymentMethods || {}).filter(([k, v]) => k !== 'due' && Number(v) > 0);
+            // This order's payments + returns, already in date order (from billGroups)
+            const lines = billGroups.find((g) => g.key === t.id)?.lines || [];
+            const returned = returnedOf(t);
             return (
                 <DetailPanel
                     open
@@ -1855,6 +1984,29 @@ const CataloguePartyLedger: React.FC = () => {
                 >
                     {t.note && <p className="rounded-sm bg-orange-50 px-3 py-2.5 text-sm text-slate-600">Note: {t.note}</p>}
 
+                    {/* Summary first: how much was billed, received and is still pending */}
+                    <div className="grid grid-cols-3 gap-2">
+                        <div className="rounded-sm bg-orange-50 px-3 py-2.5">
+                            <p className="text-[11px] text-slate-500">{t.isOpeningBalance ? 'Amount' : 'Order total'}</p>
+                            <p className="text-base font-bold text-slate-900">{inr(billTotal)}</p>
+                        </div>
+                        <div className="rounded-sm bg-green-50 px-3 py-2.5">
+                            <p className="text-[11px] text-green-700">{advance ? 'Adjusted' : 'Received'}</p>
+                            <p className="text-base font-bold text-green-700">{inr(paid)}</p>
+                        </div>
+                        <div className={`rounded-sm px-3 py-2.5 ${canSettle ? 'bg-yellow-50' : 'bg-green-50'}`}>
+                            <p className={`text-[11px] ${canSettle ? 'text-yellow-700' : 'text-green-700'}`}>Pending</p>
+                            <p className={`text-base font-bold ${canSettle ? 'text-yellow-700' : 'text-green-700'}`}>
+                                {t.dueAmount > 0 ? inr(t.dueAmount) : 'Settled ✓'}
+                            </p>
+                        </div>
+                    </div>
+                    {returned > 0 && (
+                        <p className="rounded-sm bg-yellow-50 px-3 py-2 text-xs text-yellow-800">
+                            {inr(returned)} returned against this order (return / credit note / exchange). See details below.
+                        </p>
+                    )}
+
                     {!t.isOpeningBalance && (
                         <DetailSection title={`Items · ${(t.items || []).length}`}>
                             <DetailItems
@@ -1872,26 +2024,36 @@ const CataloguePartyLedger: React.FC = () => {
                         </DetailSection>
                     )}
 
-                    <DetailSection title="Payments">
-                        {(t.paymentHistory || []).length === 0 ? (
-                            <p className="rounded-sm bg-orange-50 px-3 py-2.5 text-sm text-slate-500">No payments recorded against this yet.</p>
+                    <DetailSection title={`Payments & returns · ${lines.length}`}>
+                        {lines.length === 0 ? (
+                            <p className="rounded-sm bg-orange-50 px-3 py-2.5 text-sm text-slate-500">No payments or returns recorded against this yet.</p>
                         ) : (
                             <ul className="divide-y divide-orange-100 rounded-sm border border-orange-100">
-                                {(t.paymentHistory || []).map((p, i) => {
-                                    const when = p.timestamp || Date.parse(p.date) || t.createdAt;
-                                    return (
-                                        <li key={i} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
-                                            <div>
-                                                <p className="font-medium text-slate-800">{formatFullDate(when)}</p>
-                                                <p className="text-xs text-slate-500">
-                                                    {new Date(when).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}
-                                                    {p.method ? ` · ${modeLabel(p.method)}` : ''}
-                                                </p>
+                                {lines.map((l) => (
+                                    <li key={l.key} className="flex items-start justify-between gap-3 px-3 py-2.5 text-sm">
+                                        <div className="min-w-0">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className={`rounded-sm px-1.5 py-0.5 text-[10px] font-semibold uppercase ${l.isReturn ? 'bg-yellow-50 text-yellow-700' : 'bg-green-50 text-green-700'}`}>
+                                                    {l.isReturn ? l.title : advance ? 'Adjusted' : 'Received'}
+                                                </span>
+                                                {l.mode && <span className="rounded-sm bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">{l.mode}</span>}
                                             </div>
-                                            <span className="font-semibold text-green-700">{inr(p.amount)}</span>
-                                        </li>
-                                    );
-                                })}
+                                            <p className="mt-1 text-xs text-slate-500">
+                                                {formatFullDate(l.date)}
+                                                {!l.isReturn && `, ${new Date(l.date).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}`}
+                                            </p>
+                                            {l.isReturn && l.sub.replace(/^against [^·]*·?\s*/, '') && (
+                                                <p className="text-xs text-slate-500">Returned: {l.sub.replace(/^against [^·]*·?\s*/, '')}</p>
+                                            )}
+                                            {l.exchangedText && (
+                                                <p className="text-xs text-slate-500">Exchanged for: {l.exchangedText}</p>
+                                            )}
+                                        </div>
+                                        <span className={`shrink-0 font-semibold ${l.isReturn ? 'text-yellow-700' : 'text-green-700'}`}>
+                                            {inr(l.isReturn ? l.amount || 0 : l.effect)}
+                                        </span>
+                                    </li>
+                                ))}
                             </ul>
                         )}
                         {paidVia.length > 0 && (
@@ -1901,44 +2063,6 @@ const CataloguePartyLedger: React.FC = () => {
                         )}
                     </DetailSection>
 
-                    {!t.isOpeningBalance && (t.returnHistory || []).length > 0 && (
-                        <DetailSection title={`Returns · ${(t.returnHistory || []).length}`}>
-                            <ul className="divide-y divide-orange-100 rounded-sm border border-orange-100">
-                                {[...(t.returnHistory || [])].sort((a, b) => a.returnedAt - b.returnedAt).map((r, i) => {
-                                    const isExchange = r.modeOfReturn.trim().toLowerCase() === 'exchange';
-                                    return (
-                                        <li key={i} className="flex items-start justify-between gap-3 px-3 py-2.5 text-sm">
-                                            <div className="min-w-0">
-                                                <span className={`rounded-sm px-1.5 py-0.5 text-[10px] font-semibold uppercase ${isExchange ? 'bg-orange-100 text-orange-700' : 'bg-yellow-50 text-yellow-700'}`}>
-                                                    {r.modeOfReturn}
-                                                </span>
-                                                <span className="ml-1.5 text-xs text-slate-500">
-                                                    {r.returnedAt ? formatFullDate(r.returnedAt) : '—'}
-                                                </span>
-                                                {r.items.length > 0 && (
-                                                    <p className="mt-0.5 truncate text-xs text-slate-500">
-                                                        {r.items.map((it) => `${it.name} × ${it.quantity}`).join(', ')}
-                                                    </p>
-                                                )}
-                                            </div>
-                                            <span className="shrink-0 font-semibold text-slate-800">{inr(r.amount)}</span>
-                                        </li>
-                                    );
-                                })}
-                            </ul>
-                        </DetailSection>
-                    )}
-
-                    <DetailSection title="Total">
-                        <DetailRows
-                            rows={[
-                                { label: t.isOpeningBalance ? 'Amount' : 'Order total', value: inr(billTotal) },
-                                { label: advance ? 'Adjusted' : 'Received', value: inr(paid), tone: 'text-green-700' },
-                                ...(returnedOf(t) > 0 ? [{ label: 'Returned', value: inr(returnedOf(t)), tone: 'text-slate-700' }] : []),
-                                { label: 'Pending', value: t.dueAmount > 0 ? inr(t.dueAmount) : 'Settled ✓', tone: t.dueAmount > 0 ? 'text-green-700' : 'text-slate-500', strong: true },
-                            ]}
-                        />
-                    </DetailSection>
                 </DetailPanel>
             );
         })();
@@ -2069,13 +2193,12 @@ const CataloguePartyLedger: React.FC = () => {
 
                             {/* Desktop table */}
                             {statement.rows.length > 0 && (
-                                <div className="hidden overflow-x-auto md:block">
+                                <div className="hidden max-h-[70vh] overflow-auto md:block">
                                     <table className="w-full text-sm">
-                                        <thead className="bg-orange-50 text-[11px] uppercase tracking-wide text-orange-800">
+                                        <thead className="sticky top-0 z-10 bg-orange-50 text-[11px] uppercase tracking-wide text-orange-800 shadow-[0_1px_0_#ffedd5]">
                                             <tr>
                                                 <th className="px-4 py-3 text-left font-semibold">Date</th>
                                                 <th className="px-4 py-3 text-left font-semibold">Entry</th>
-                                                <th className="px-4 py-3 text-left font-semibold">Mode</th>
                                                 <th className="px-4 py-3 text-right font-semibold">Billed</th>
                                                 <th className="px-4 py-3 text-right font-semibold">Paid</th>
                                                 <th className="px-4 py-3 text-right font-semibold">Balance</th>
@@ -2083,38 +2206,30 @@ const CataloguePartyLedger: React.FC = () => {
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {statement.rows.map((r) => {
-                                                const t = r.txn;
-                                                const canSettle = !r.isPayment && t.dueAmount > 0 && !isAdvance(t);
+                                            {billGroups.map((g) => {
+                                                const t = g.txn;
+                                                const canSettle = t.dueAmount > 0 && !isAdvance(t);
                                                 return (
-                                                    <tr key={r.key} onClick={() => setExpandedBillId(t.id)} className={`cursor-pointer border-t border-orange-100 ${expandedBillId === t.id ? 'bg-orange-100' : 'hover:bg-orange-50'}`}>
-                                                        <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                                                            {formatFullDate(r.date)}
-                                                            {r.isPayment && <span className="block text-xs text-slate-400">{new Date(r.date).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</span>}
-                                                        </td>
+                                                    <tr key={g.key} onClick={() => setExpandedBillId(t.id)} className={`cursor-pointer border-t border-orange-100 align-top ${expandedBillId === t.id ? 'bg-orange-100' : 'hover:bg-orange-50'}`}>
+                                                        <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatFullDate(g.date)}</td>
                                                         <td className="px-4 py-3">
-                                                            <span className={`font-medium ${r.isPayment ? 'text-slate-700' : 'text-slate-900'}`}>{r.title}</span>
-                                                            {t.isOpeningBalance && !r.isPayment && (
+                                                            <span className="font-medium text-slate-900">{g.title}</span>
+                                                            {t.isOpeningBalance && (
                                                                 <span className="ml-2 rounded-sm bg-yellow-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-yellow-700">{isAdvance(t) ? 'Advance' : 'Opening'}</span>
                                                             )}
-                                                            {r.sub && <span className="block text-xs text-slate-500">{r.sub}</span>}
-                                                        </td>
-                                                        <td className="px-4 py-3">
-                                                            {r.mode ? <span className="rounded-sm bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">{r.mode}</span> : <span className="text-slate-400">—</span>}
+                                                            {g.sub && <span className="block text-xs text-slate-500">{g.sub}</span>}
+                                                            {groupLines(g)}
                                                         </td>
                                                         <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700">
-                                                            {r.isPayment || r.isReturn ? <span className="text-slate-400">—</span> : `${r.effect < 0 ? '− ' : ''}${inr(r.effect)}`}
+                                                            {g.effect < 0 ? '− ' : ''}{inr(g.effect)}
+                                                            {g.returned > 0 && <span className="block text-[11px] text-yellow-700">{inr(g.returned)} returned</span>}
                                                         </td>
-                                                        <td className={`whitespace-nowrap px-4 py-3 text-right ${r.effect < 0 ? 'text-green-700' : 'text-slate-700'}`}>
-                                                            {r.isPayment
-                                                                ? `${r.effect < 0 ? '+ ' : '− '}${inr(r.effect)}`
-                                                                : r.isReturn
-                                                                    ? <span className="text-yellow-700">{inr(r.amount || 0)}</span>
-                                                                    : <span className="text-slate-400">—</span>}
+                                                        <td className="whitespace-nowrap px-4 py-3 text-right">
+                                                            {g.paid > 0 ? <span className="text-green-700">{inr(g.paid)}</span> : <span className="text-slate-400">—</span>}
                                                         </td>
                                                         <td className="whitespace-nowrap px-4 py-3 text-right font-semibold text-slate-900">
-                                                            {inr(r.balance)}
-                                                            {r.balance !== 0 && <span className="block text-[11px] font-normal text-slate-500">{r.balance > 0 ? 'they owe' : 'you owe'}</span>}
+                                                            {inr(g.balance)}
+                                                            {g.balance !== 0 && <span className="block text-[11px] font-normal text-slate-500">{g.balance > 0 ? 'they owe' : 'you owe'}</span>}
                                                         </td>
                                                         <td className="px-3 py-3 text-right">
                                                             {canSettle && (
@@ -2127,9 +2242,9 @@ const CataloguePartyLedger: React.FC = () => {
                                                 );
                                             })}
                                         </tbody>
-                                        <tfoot className="border-t border-orange-100 bg-orange-50 text-sm font-semibold text-slate-900">
+                                        <tfoot className="sticky bottom-0 z-10 bg-orange-50 text-sm font-semibold text-slate-900 shadow-[0_-1px_0_#ffedd5]">
                                             <tr>
-                                                <td colSpan={3} className="px-4 py-3">Closing balance · {statement.closing > 0 ? 'they owe you' : statement.closing < 0 ? 'you owe' : 'settled'}</td>
+                                                <td colSpan={2} className="px-4 py-3">Closing balance · {statement.closing > 0 ? 'they owe you' : statement.closing < 0 ? 'you owe' : 'settled'}</td>
                                                 <td className="px-4 py-3 text-right">{inr(statement.receivableBilled)}</td>
                                                 <td className="px-4 py-3 text-right">{inr(statement.received)}</td>
                                                 <td className={`px-4 py-3 text-right ${statement.closing > 0 ? 'text-green-700' : 'text-slate-500'}`}>{statement.closing === 0 ? 'Settled ✓' : inr(statement.closing)}</td>
@@ -2143,31 +2258,25 @@ const CataloguePartyLedger: React.FC = () => {
                             {/* Mobile rows */}
                             {statement.rows.length > 0 && (
                                 <ul className="md:hidden">
-                                    {statement.rows.map((r, idx) => {
-                                        const t = r.txn;
-                                        const canSettle = !r.isPayment && t.dueAmount > 0 && !isAdvance(t);
+                                    {billGroups.map((g, idx) => {
+                                        const t = g.txn;
+                                        const canSettle = t.dueAmount > 0 && !isAdvance(t);
                                         return (
-                                            <li key={r.key} onClick={() => setExpandedBillId(t.id)} className={`flex cursor-pointer items-center gap-3 px-4 py-3 active:bg-orange-50 ${idx > 0 ? 'border-t border-orange-100' : ''}`}>
-                                                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-sm ${r.isPayment ? 'bg-green-50 text-green-600' : r.isReturn || t.isOpeningBalance ? 'bg-yellow-50 text-yellow-700' : 'bg-orange-100 text-orange-700'}`}>
-                                                    {r.isPayment ? <Wallet size={16} /> : r.isReturn ? <Undo2 size={16} /> : <FileText size={16} />}
-                                                </span>
-                                                <div className="min-w-0 flex-1">
-                                                    <p className="truncate text-sm font-medium text-slate-900">{r.title}</p>
-                                                    <p className="truncate text-xs text-slate-500">
-                                                        {formatDayMonth(r.date)}{r.isPayment ? ` · ${new Date(r.date).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` : ''}{r.mode ? ` · ${r.mode}` : ''}{!r.isPayment && r.sub ? ` · ${r.sub}` : ''}
-                                                    </p>
-                                                    {canSettle && (
-                                                        <button onClick={(e) => { e.stopPropagation(); openSettleForTxn(party, t); }} className="mt-1 text-xs font-semibold text-orange-700">Settle this</button>
-                                                    )}
+                                            <li key={g.key} onClick={() => setExpandedBillId(t.id)} className={`cursor-pointer px-4 py-3 active:bg-orange-50 ${idx > 0 ? 'border-t border-orange-100' : ''}`}>
+                                                <div className="flex items-start justify-between gap-3">
+                                                    <div className="min-w-0">
+                                                        <p className="truncate text-sm font-medium text-slate-900">{g.title}</p>
+                                                        <p className="truncate text-xs text-slate-500">{formatDayMonth(g.date)}{g.sub ? ` · ${g.sub}` : ''}</p>
+                                                    </div>
+                                                    <div className="shrink-0 text-right">
+                                                        <p className="text-sm font-semibold text-slate-900">{g.effect < 0 ? '− ' : ''}{inr(g.effect)}</p>
+                                                        <p className="text-[11px] text-slate-500">bal {inr(g.balance)}</p>
+                                                    </div>
                                                 </div>
-                                                <div className="shrink-0 text-right">
-                                                    <p className={`text-sm font-semibold ${r.isReturn ? 'text-yellow-700' : r.isPayment && r.effect < 0 ? 'text-green-700' : 'text-slate-900'}`}>
-                                                        {r.isReturn
-                                                            ? inr(r.amount || 0)
-                                                            : r.isPayment ? `${r.effect < 0 ? '+ ' : '− '}${inr(r.effect)}` : `${r.effect < 0 ? '− ' : ''}${inr(r.effect)}`}
-                                                    </p>
-                                                    <p className="text-[11px] text-slate-500">bal {inr(r.balance)}</p>
-                                                </div>
+                                                {groupLines(g)}
+                                                {canSettle && (
+                                                    <button onClick={(e) => { e.stopPropagation(); openSettleForTxn(party, t); }} className="mt-2 text-xs font-semibold text-orange-700">Settle this</button>
+                                                )}
                                             </li>
                                         );
                                     })}

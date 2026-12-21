@@ -301,7 +301,8 @@ export const usePurchasePayment = ({
 
         try {
             const manualDiscount = completionData.discount || 0;
-            const finalTotalAmount = Math.max(0, finalAmount - manualDiscount);
+            const expensesTotal = (completionData.expenses ?? []).reduce((s, e) => s + (Number(e.amount) || 0), 0);
+            const finalTotalAmount = Math.max(0, finalAmount - manualDiscount + expensesTotal);
             let finalInvoiceNumber = '';
             let quickIdMap = new Map<string, string>();
             let createdItems: Item[] = [];
@@ -412,6 +413,10 @@ export const usePurchasePayment = ({
                     taxType: finalTaxType,
                     roundingOff: roundingOffAmount,
                     manualDiscount: manualDiscount,
+                    expenses: completionData.expenses ?? [],
+                    extraExpenseAmount: expensesTotal,
+                    narration: completionData.narration || '',
+                    transportDetails: completionData.transportDetails,
                     totalAmount: finalTotalAmount,
                     paymentMethods: completionData.paymentDetails,
                     createdAt: purchaseDate,
@@ -628,7 +633,8 @@ export const usePurchasePayment = ({
 
         try {
             const manualDiscount = completionData.discount || 0;
-            const finalTotalAmount = Math.max(0, finalAmount - manualDiscount);
+            const expensesTotal = (completionData.expenses ?? []).reduce((s, e) => s + (Number(e.amount) || 0), 0);
+            const finalTotalAmount = Math.max(0, finalAmount - manualDiscount + expensesTotal);
             let editCreatedItems: Item[] = [];
             let editDbLines: PurchaseItem[] = formattedItemsForDB;
 
@@ -709,6 +715,10 @@ export const usePurchasePayment = ({
                     taxType: finalTaxType,
                     roundingOff: roundingOffAmount,
                     manualDiscount: manualDiscount,
+                    expenses: completionData.expenses ?? [],
+                    extraExpenseAmount: expensesTotal,
+                    narration: completionData.narration || '',
+                    transportDetails: completionData.transportDetails,
                     totalAmount: finalTotalAmount,
                     paymentMethods: completionData.paymentDetails,
                     updatedAt: serverTimestamp(),

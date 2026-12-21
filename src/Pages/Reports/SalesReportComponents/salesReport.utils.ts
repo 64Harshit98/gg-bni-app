@@ -32,8 +32,10 @@ export interface ReturnEntry {
   /** ms, 0 if the date is missing. */
   returnedAt: number;
   /** Sum of the returned items' amount. */
-  amount: number;
+   amount: number;
   items: { name: string; quantity: number; amount: number }[];
+  /** New items the customer took in an exchange (empty for plain returns). */
+  exchangedItems?: { name: string; quantity: number; amount: number }[];
 }
 
 export interface SaleRecord {

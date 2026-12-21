@@ -9,8 +9,10 @@ export interface Sale {
   partyNumber: string;
   totalAmount: number;
   dueAmount?: number;
-   creditNoteAmount?: number;
+  creditNoteAmount?: number;
   createdAt: Date;
+  /** Item-specific points this order gives the customer (0 for cancelled orders). */
+  itemPointsTotal?: number;
   /** Returns / exchanges against this order (catalogue). */
   returnHistory?: ReturnEntry[];
 }
@@ -42,12 +44,14 @@ export interface CustomerBill {
   due: number;
   /** Returns / exchanges (credit notes) made against this bill. */
   returns: ReturnEntry[];
+  /** Item-specific points this bill gives the customer (already net of returns). */
+  itemPoints: number;
 }
 
 export interface CustomerSummaryRow {
   key: string;
   /** Real customer name, or '' when the bills carry only a phone number. */
-   name: string;
+  name: string;
   /** Main (primary) number. Merged customer me primary hi row ki key hai. */
   phone: string;
   /** Primary + uske saare merged numbers. Merge nahi hai to sirf [phone]. */
@@ -61,6 +65,8 @@ export interface CustomerSummaryRow {
   lastVisit: number;
   creditNote: number;
   recentBills: CustomerBill[];
+  /** Item-specific points earned in this period (sum of the bills' itemPointsTotal). */
+  itemPoints: number;
   /** Personal remark from the payment drawer, '' when there is none. */
   remark: string;
 }
@@ -98,7 +104,7 @@ export const buildCustomerRows = ({
   sales,
   openingBalances,
   newCustomers,
-    credits,
+  credits,
   remarks = [],
   aliases = {},
 }: {
@@ -106,12 +112,12 @@ export const buildCustomerRows = ({
   openingBalances: OpeningBalanceRecord[];
   newCustomers: NewCustomerRecord[];
   credits: { name: string; number: string; creditBalance: number }[];
-    remarks?: CustomerRemark[];
+  remarks?: CustomerRemark[];
   aliases?: AliasMap;
 }): CustomerSummaryRow[] => {
   const map = new Map<string, CustomerSummaryRow>();
 
-    const rowFor = (name: string, number: string) => {
+  const rowFor = (name: string, number: string) => {
     const phone = resolvePhone(aliases, phoneDigits(number));
     const key = customerKey(name, phone);
     let row = map.get(key);
@@ -129,6 +135,7 @@ export const buildCustomerRows = ({
         lastVisit: 0,
         creditNote: 0,
         recentBills: [],
+        itemPoints: 0,
         remark: '',
       };
       map.set(key, row);
@@ -150,16 +157,20 @@ export const buildCustomerRows = ({
   sales.forEach((sale) => {
     const row = rowFor(sale.partyName, sale.partyNumber || '');
     const due = saleDue(sale);
+    // Item points saved on the bill (0 for bills made before the feature or with it off)
+    const itemPoints = Math.max(0, Number((sale as any).itemPointsTotal) || 0);
     row.bills += 1;
     row.sales += sale.totalAmount;
+    row.itemPoints += itemPoints;
     row.lastVisit = Math.max(row.lastVisit, sale.createdAt);
-       row.recentBills.push({
+    row.recentBills.push({
       id: sale.id,
       invoiceNumber: sale.invoiceNumber,
       date: sale.createdAt,
       amount: sale.totalAmount,
       due,
       returns: [...(sale.returnHistory || [])].sort((a, b) => a.returnedAt - b.returnedAt),
+      itemPoints,
     });
     if (due > 0) {
       row.due += due;
@@ -177,7 +188,7 @@ export const buildCustomerRows = ({
       row.dueEntries.push({ label: 'Opening Due', amount: ob.dueAmount, date: ob.createdAt, isOpeningBalance: true });
     });
 
-    const creditByKey = new Map<string, number>();
+  const creditByKey = new Map<string, number>();
   credits.forEach((c) => {
     const digits = resolvePhone(aliases, phoneDigits(c.number));
     // Merged numbers ka credit add hota hai (overwrite nahi)

@@ -7,6 +7,7 @@ import ShowWrapper from '../../../context/ShowWrapper';
 import { Permissions } from '../../../enums/permissions.enum';
 import { formatDayTime } from '../../../lib/format';
 import { splitAddOns } from '../../../UseComponents/addOnText';
+import { creditNoteIssuedOf } from '../../../lib/creditNote';
 import type { Invoice } from '../journal.types';
 import {
   BADGE,
@@ -88,6 +89,10 @@ export const BillDetail: React.FC<BillDetailProps> = ({
     !!(invoice as any).transportDetails && Object.values((invoice as any).transportDetails).some(Boolean);
   const isSale = invoice.type === 'Credit';
   const dueAmount = invoice.dueAmount || 0;
+  // Item points of this bill (sum of the lines, so returns are already reflected)
+  const billPoints = isSale
+    ? (invoice.items || []).reduce((s, i: any) => s + (Number(i.itemPoints) || 0), 0)
+    : 0;
   const lineCount = invoice.items?.length || 0;
   const partyPhone = (invoice.partyNumber || '').replace(/\D/g, '');
   const paidVia = activeModes
@@ -98,6 +103,9 @@ export const BillDetail: React.FC<BillDetailProps> = ({
   const pdcEntries = (invoice.paymentHistory || [])
     .map((payment: any, paymentIndex: number) => ({ payment, paymentIndex }))
     .filter(({ payment }) => payment?.method === 'PDC');
+
+  // Credit note issued after returns: same helper the PDF uses, so both always show the same figure
+  const creditNoteAmount = isSale ? creditNoteIssuedOf(invoice) : 0;
 
   const query = itemQuery.trim().toLowerCase();
   const matchesQuery = (name?: string) => !query || (name || '').toLowerCase().includes(query);
@@ -455,6 +463,9 @@ export const BillDetail: React.FC<BillDetailProps> = ({
                         </p>
                       ))}
                       <p className="text-xs text-[#5b6b86]">{priceLabel}</p>
+                      {Number((item as any).itemPoints) > 0 && (
+                        <p className="text-xs font-medium text-[#155dfc] tabular-nums">{Number((item as any).itemPoints)} pts</p>
+                      )}
                     </div>
                   </div>
                   <p className="text-right tabular-nums whitespace-nowrap">
@@ -527,6 +538,27 @@ export const BillDetail: React.FC<BillDetailProps> = ({
 
         <dt className="pt-2 mt-1 border-t border-[#dfe6fb] text-base font-semibold text-[#0f172b]">Total</dt>
         <dd className="pt-2 mt-1 border-t border-[#dfe6fb] text-right text-base font-semibold text-[#0f172b] tabular-nums" title={fmt(invoice.amount)}>{fmtTotal(invoice.amount)}</dd>
+
+        {creditNoteAmount > 0 && (
+          <>
+            <dt className="text-[#45556c]">Credit note issued</dt>
+            <dd className="text-right tabular-nums font-medium text-[#bb4d00]" title={fmt(creditNoteAmount)}>{fmtTotal(creditNoteAmount)}</dd>
+          </>
+        )}
+
+        {/* {billPoints > 0 && (
+          <>
+            <dt className="text-[#155dfc]">Points earned</dt>
+            <dd className="text-right tabular-nums font-medium text-[#155dfc]">{billPoints} pts</dd>
+          </>
+        )} */}
+
+        {billPoints > 0 && (
+          <>
+            <dt className="text-[#155dfc]">Points earned</dt>
+            <dd className="text-right tabular-nums font-medium text-[#155dfc]">{billPoints} pts</dd>
+          </>
+        )}
 
         {activeModes.map(([key, val]) => (
           <React.Fragment key={key}>

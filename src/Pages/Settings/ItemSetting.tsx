@@ -31,9 +31,10 @@ export interface ItemSettings {
     requireBarcode: boolean;
     autoGenerateBarcode: boolean;
     enablePriceTiers: boolean;
-        enableQuantitySlabs: boolean;
+    enableQuantitySlabs: boolean;
     enableAddOns: boolean;
     enableCustomFields: boolean;
+    enableItemPoints: boolean;
 }
 
 export const getDefaultItemSettings = (companyId: string): ItemSettings => ({
@@ -54,9 +55,10 @@ export const getDefaultItemSettings = (companyId: string): ItemSettings => ({
     requireBarcode: false,
     autoGenerateBarcode: true,
     enablePriceTiers: false,
-        enableQuantitySlabs: false,
+    enableQuantitySlabs: false,
     enableAddOns: false,
     enableCustomFields: false,
+    enableItemPoints: false,
 });
 
 // --- UI only: theme classes (full strings so Tailwind can detect them) ---
@@ -180,8 +182,9 @@ const CHANGE_LABELS: { key: keyof ItemSettings; label: string }[] = [
     { key: 'requireBarcode', label: 'Manual barcode input' },
     { key: 'enablePriceTiers', label: 'Multiple pricing options' },
     { key: 'enableQuantitySlabs', label: 'Quantity pricing' },
-        { key: 'enableAddOns', label: 'Item add-ons' },
+    { key: 'enableAddOns', label: 'Item add-ons' },
     { key: 'enableCustomFields', label: 'Custom fields' },
+    { key: 'enableItemPoints', label: 'Item points' },
 ];
 // --- UI only: search (filters which rows are shown on screen) ---
 const SearchContext = React.createContext<string>('');
@@ -710,7 +713,7 @@ const SharedItemSettings: React.FC<SharedItemSettingsProps> = ({ theme = 'blue' 
                                 checked={settings.enableAddOns}
                                 onChange={(checked: boolean) => handleCheckboxChange('enableAddOns', checked)}
                             />
-                             <ToggleRow
+                            <ToggleRow
                                 t={t}
                                 id="enable-custom-fields"
                                 icon="tag"
@@ -718,6 +721,15 @@ const SharedItemSettings: React.FC<SharedItemSettingsProps> = ({ theme = 'blue' 
                                 description="Add your own fields to an item, e.g. IMEI Number, Warranty, Batch No. Works in Add/Edit item and Excel import."
                                 checked={settings.enableCustomFields}
                                 onChange={(checked: boolean) => handleCheckboxChange('enableCustomFields', checked)}
+                            />
+                            <ToggleRow
+                                t={t}
+                                id="enable-item-points"
+                                icon="plus"
+                                label="Item points"
+                                description="Set fixed points on an item. The customer earns them on every sale of that item. Shown on the bill and in the customer report."
+                                checked={settings.enableItemPoints}
+                                onChange={(checked: boolean) => handleCheckboxChange('enableItemPoints', checked)}
                             />
                         </Section>
                     </form>

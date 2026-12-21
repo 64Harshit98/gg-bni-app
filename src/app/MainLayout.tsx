@@ -276,8 +276,8 @@ const MainLayout = () => {
   ];
 
   const shortcutKeys = [...sidebarNavItems, ...quickActions]
-    .map((a) => a.shortcut)
-    .filter((k): k is string => !!k);
+  .map((a) => a.shortcut)
+  .filter((k): k is string => !!k);
   useKeyboardShortcuts(
     shortcutKeys.map((keys) => ({
       keys,
@@ -356,7 +356,8 @@ const MainLayout = () => {
             onSkip={handleSwitcherSkip}
           >
             <div>
-              <PosCataSwitcher current="POS" showCompany forceOpen={!isMobileView && switcherStep === 1} />            </div>
+              <PosCataSwitcher current="POS" showCompany forceOpen={!isMobileView && switcherStep === 1} />
+            </div>
           </TutorialStep>
         }
       />

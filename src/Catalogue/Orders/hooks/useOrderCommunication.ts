@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import { fetchCataloguePreviousBalance } from '../../../lib/partyBalance';
+import { creditNoteUsedOf, creditNoteIssuedOf } from '../../../lib/creditNote';
 import { db } from '../../../lib/Firebase';
 import { storage } from '../../../lib/Firebase'; // Ensure 'storage' is exported from your Firebase config
 import { getFirestoreOperations } from '../../../lib/ItemsFirebase';
@@ -14,6 +15,7 @@ import { ACTION } from '../../../enums/action.enum';
 import type { Item } from '../../../constants/models';
 import type { Order } from '../orders.types';
 import { CatalogueBill, prepareCatalogueBillData } from '../../CatalogueBill/CatalogueBill';
+import { warmUpMobilePrint } from '../../../lib/print/pdfPreviewPrint';
 
 interface UseOrderCommunicationParams {
     currentUser: any;
@@ -43,6 +45,7 @@ interface BillItem {
     discount: number;
     discount2: number;
     addOnLines?: { name: string; price?: number }[];
+    itemPoints?: number;
 }
 
 // Builds the per-item array (with base64 images + discount-display math) used
@@ -98,6 +101,7 @@ const buildBillItems = async (
             discount: Number(effectiveDiscount1.toFixed(2)),
             discount2: Number(item.discount2 ?? 0),
             addOnLines: item.addOnLines,
+            itemPoints: Number(item.itemPoints) || 0,
         };
     }));
 };
@@ -261,6 +265,16 @@ const buildRawBillData = ({
         paidAmount,
         advancePaid,
         dueAmount,
+        // Settle-drawer se credit note se hua payment, aur return par issue hua credit note
+        creditNoteUsed: creditNoteUsedOf((order as any).paymentMethods),
+        creditNoteIssued: creditNoteIssuedOf(order),
+        // Credit note ki apni row hai, isliye yahan sirf baaki methods
+        paymentBreakdown: Object.entries((order as any).paymentMethods || {})
+            .filter(([key, val]) => key !== 'due' && !/credit/i.test(key) && Number(val) > 0)
+            .map(([key, val]) => ({
+                label: key.toLowerCase() === 'upi' ? 'UPI' : key.charAt(0).toUpperCase() + key.slice(1),
+                amount: Number(val),
+            })),
     };
 
     if (previousBalance !== undefined) {
@@ -322,6 +336,9 @@ export const useOrderCommunication = ({
         };
         fetchBillSettings();
     }, [currentUser?.companyId]);
+
+    // Phones: load the print helper in the background so Print opens faster.
+    useEffect(() => warmUpMobilePrint(), []);
 
     const blobToBase64 = (blob: Blob): Promise<string> => {
         return new Promise((resolve, reject) => {
@@ -449,6 +466,10 @@ export const useOrderCommunication = ({
 
             const itemsWithBase64 = await buildBillItems(Order.items, convertImageUrlToBase64, availableItems);
             const { paidAmount, advancePaid, dueAmount } = computeStatusAwareAmounts(Order);
+            const creditNoteBalance = await fetchCreditNoteBalance(
+                currentUser?.companyId,
+                (Order.billingDetails?.phone || Order.userLoginPhone || '').toString().trim()
+            );
 
             const rawBillData = buildRawBillData({
                 order: Order,
@@ -460,6 +481,7 @@ export const useOrderCommunication = ({
                 paidAmount,
                 advancePaid,
                 dueAmount,
+                creditNoteBalance,
             });
 
             const preparedData = await prepareCatalogueBillData({
@@ -540,6 +562,10 @@ export const useOrderCommunication = ({
 
             const itemsWithBase64 = await buildBillItems(Order.items, convertImageUrlToBase64, availableItems);
             const { paidAmount, advancePaid, dueAmount } = computeStatusAwareAmounts(Order);
+            const creditNoteBalance = await fetchCreditNoteBalance(
+                currentUser?.companyId,
+                (Order.billingDetails?.phone || Order.userLoginPhone || '').toString().trim()
+            );
 
             const rawBillData = buildRawBillData({
                 order: Order,
@@ -551,6 +577,7 @@ export const useOrderCommunication = ({
                 paidAmount,
                 advancePaid,
                 dueAmount,
+                creditNoteBalance,
             });
 
             const preparedData = await prepareCatalogueBillData({

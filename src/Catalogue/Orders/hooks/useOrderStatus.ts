@@ -120,8 +120,14 @@ export const useOrderStatus = ({ currentUser }: UseOrderStatusParams) => {
                     const ctx = deriveTaxContext(settingsSnap.exists() ? (settingsSnap.data() as any) : null);
                     const ids = Array.from(new Set((draft.items || []).map((l: any) => String(l.itemId || l.docId || l.id)).filter(Boolean))) as string[];
                     const itemSnaps = await Promise.all(ids.map((id) => getDoc(doc(db, 'companies', companyId, 'items', id))));
-                    const rateById = new Map(itemSnaps.filter((s) => s.exists()).map((s) => [s.id, Number(s.data()!.tax ?? 0) || 0]));
-                    const retaxed = retaxDraftOrder(draft, ctx, (l) => rateById.get(String(l.itemId || l.docId || l.id)));
+                                        const rateById = new Map(itemSnaps.filter((s) => s.exists()).map((s) => [s.id, Number(s.data()!.tax ?? 0) || 0]));
+                    const pointsById = new Map(itemSnaps.filter((s) => s.exists()).map((s) => [s.id, Math.max(0, Number(s.data()!.salePoints) || 0)]));
+                    const retaxed = retaxDraftOrder(
+                        draft,
+                        ctx,
+                        (l) => rateById.get(String(l.itemId || l.docId || l.id)),
+                        (l) => pointsById.get(String(l.itemId || l.docId || l.id)) ?? 0,
+                    );
                     await updateDoc(OrderRef, { ...retaxed, updatedAt: serverTimestamp() });
                 } catch (err) {
                     console.error('Could not add GST to the confirmed draft:', err);

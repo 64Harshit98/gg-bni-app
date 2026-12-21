@@ -14,6 +14,10 @@ import type { SalesItem } from '../sales.types';
 import { useOptionalLoyaltySettings } from '../../../../context/SettingsContext';
 import { loyaltyForPrint } from '../../../../lib/loyalty';
 import { fetchPosPreviousBalance } from '../../../../lib/partyBalance';
+import { creditNoteUsedOf, creditNoteIssuedOf } from '../../../../lib/creditNote';
+import { warmUpMobilePrint } from '../../../../lib/print/pdfPreviewPrint';
+import type { PrinterRoute } from '../../../../lib/print/bluetoothPrinter';
+import { useBluetoothPrint } from '../../../../lib/print/useBluetoothPrint';
 
 interface UseSalesCommunicationParams {
     currentUser: any;
@@ -82,14 +86,34 @@ export const useSalesCommunication = ({
         fetchBillSettings();
     }, [currentUser?.companyId]);
 
-    const preparePdfData = async (invoice: any) => {
+    // Phones: load the print helper in the background so Print opens faster.
+    useEffect(() => warmUpMobilePrint(), []);
+
+    // skipPhotos: receipt printers never print item photos, so don't download them
+    const preparePdfData = async (invoice: any, skipPhotos: boolean = false) => {
         if (!currentUser?.companyId) return null;
         const dbOps = getFirestoreOperations(currentUser.companyId);
+        const companyId = currentUser.companyId;
+        // PERF: previous balance, credit note and loyalty used to be awaited one
+        // after another inside the return object below, each starting only after
+        // everything before it had finished. None depends on the others, so all
+        // of them now start together with the bill data (same as Journal).
+        const previousBalancePromise = fetchPosPreviousBalance(companyId, invoice.partyNumber, { id: invoice.id, kind: 'sale' });
+        const creditNotePromise = (async (): Promise<number> => {
+            if (!invoice.partyNumber) return 0;
+            try {
+                const phone = String(invoice.partyNumber).replace(/\D/g, '').slice(-10);
+                if (!phone) return 0;
+                const snap = await getDoc(doc(db, 'companies', companyId, 'customers', phone));
+                return snap.exists() ? Number(snap.data().creditBalance || 0) : 0;
+            } catch { return 0; }
+        })();
+        const loyaltyPromise = loyaltyForPrint(db, companyId, invoice, loyaltySettings);
         const [businessInfo, fetchedItems, billSettingsSnap, companyLogoBase64] = await Promise.all([
             dbOps.getBusinessInfo(),
             dbOps.syncItems(),
-            getDoc(doc(db, 'companies', currentUser.companyId, 'settings', 'bill')),
-            resolveCompanyLogoBase64(currentUser.companyId)
+            getDoc(doc(db, 'companies', companyId, 'settings', 'bill')),
+            resolveCompanyLogoBase64(companyId)
         ]);
         const billSettings = billSettingsSnap.exists() ? billSettingsSnap.data() : {};
 
@@ -98,7 +122,7 @@ export const useSalesCommunication = ({
             const finalTaxRate = item.taxRate || item.tax || fullItem?.tax || 0;
             // NEW: POS-Photos — sirf A4 format ke liye item image fetch + compress karo
             let imageBase64: string | undefined = undefined;
-            if (billSettings.enableItemImages && (billSettings.posPrintFormat || 'A4') === 'A4') {
+            if (!skipPhotos && billSettings.enableItemImages && (billSettings.posPrintFormat || 'A4') === 'A4') {
                 const imageUrl = (fullItem as any)?.image || (fullItem as any)?.imageUrl || (fullItem as any)?.thumbnail || (fullItem as any)?.imageURL;
                 if (imageUrl) {
                     try {
@@ -129,6 +153,7 @@ export const useSalesCommunication = ({
                 sno: index + 1,
                 name: item.name,
                 addOnLines: item.addOnLines,
+                itemPoints: Number(item.itemPoints) || 0,
                 quantity: item.quantity,
                 unit: fullItem?.unit || item.unit || "Pcs",
                 listPrice: item.mrp,
@@ -200,19 +225,20 @@ export const useSalesCommunication = ({
                 return total > 0 ? total : 0;
             })(),
             due: invoice.dueAmount || 0,
+                        creditNoteUsed: creditNoteUsedOf(invoice.paymentMethods),
+            creditNoteIssued: creditNoteIssuedOf(invoice),
+            // Credit note ki apni row hai, isliye yahan sirf baaki methods
+            paymentBreakdown: Object.entries(invoice.paymentMethods || {})
+                .filter(([key, val]) => key !== 'due' && !/credit/i.test(key) && Number(val) > 0)
+                .map(([key, val]) => ({
+                    label: key.toLowerCase() === 'upi' ? 'UPI' : key.charAt(0).toUpperCase() + key.slice(1),
+                    amount: Number(val),
+                })),
             // Same figure the Party Ledger shows (net of purchase dues, merged numbers)
-            previousBalance: await fetchPosPreviousBalance(currentUser?.companyId, invoice.partyNumber, { id: invoice.id, kind: 'sale' }),
+            previousBalance: await previousBalancePromise,
             // Credit note balance (informational row on A4 bill)
-            creditNoteBalance: await (async () => {
-                if (!currentUser?.companyId || !invoice.partyNumber) return 0;
-                try {
-                    const phone = String(invoice.partyNumber).replace(/\D/g, '').slice(-10);
-                    if (!phone) return 0;
-                    const snap = await getDoc(doc(db, 'companies', currentUser.companyId, 'customers', phone));
-                    return snap.exists() ? Number(snap.data().creditBalance || 0) : 0;
-                } catch { return 0; }
-            })(),
-            loyalty: await loyaltyForPrint(db, currentUser.companyId, invoice, loyaltySettings),
+            creditNoteBalance: await creditNotePromise,
+            loyalty: await loyaltyPromise,
             bankDetails: {
                 accountName: billSettings.accountName || businessInfo?.accountHolderName,
                 accountNumber: billSettings.accountNumber || businessInfo?.accountNumber,
@@ -350,6 +376,14 @@ export const useSalesCommunication = ({
         }
     };
 
+    const { bluetoothPrintStatus, connectAhead, printOverBluetooth, forgetBuiltBill } = useBluetoothPrint(setModal);
+    useEffect(() => {
+        if (!savedBillData) forgetBuiltBill();
+    }, [savedBillData, forgetBuiltBill]);
+
+    const handleBluetoothPrint = (invoice: Parameters<typeof preparePdfData>[0], route: PrinterRoute, connecting?: Promise<void>) =>
+        printOverBluetooth(route, [invoice], () => preparePdfData(invoice, true), connecting);
+
     // Opens the OS share sheet with the bill PDF attached (same as Journal's handleSharePdf).
     const handleSharePdf = async (invoice: any) => {
         if (!currentUser?.companyId) return;
@@ -414,6 +448,9 @@ export const useSalesCommunication = ({
         handleSendWhatsapp,
         handleSendWhatsappSnapto,
         handlePrintAction,
+        bluetoothPrintStatus,
+        connectAhead,
+        handleBluetoothPrint,
         handleSharePdf,
         showSuccessModal,
         handleCloseQrModal,

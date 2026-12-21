@@ -4,6 +4,7 @@ import { makeBillUpiQr, qrPayAmount, scanToPayLabel } from "./upiQr";
 import { ACTION } from "../enums";
 import type { InvoiceData } from "./pdfGenerator";
 import { drawWatermark } from "../Components/pdfWatermark";
+import { printPdf } from "../lib/print/pdfPreviewPrint";
 import { splitAddOns, reserveAddOnSpace, nameWithBase, drawAddOnText } from './addOnText';
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from './textToImage';
 import { loyaltyBillLine } from './loyaltyBillLine';
@@ -512,6 +513,7 @@ export const generateA5Invoice = async (
                 discountAmt: rowDiscountAmt,
                 discountPct,
                 finalRowTotal,
+                itemPoints: Number(item.itemPoints) || 0,
                 imageBase64: item.imageBase64
             };
         });
@@ -532,6 +534,39 @@ export const generateA5Invoice = async (
             // catalogue orders take the discount off after tax, never inside the lines
             discountInLinesByDefault: allRowsSaved && (data as any).isCatalogue !== true,
         });
+
+        // Item points earned on this bill (lines already reflect returns). Never on a real estimate.
+        const billPointsTotal = isExplicitEstimate
+            ? 0
+            : processedItems.reduce((s, p) => s + (Math.round(Number(p.itemPoints)) || 0), 0);
+        const footSpan = resolvedIsEstimate ? (hasImages ? 6 : 5) : (hasImages ? 8 : 7);
+        // Loyalty line (same text as before) now sits in the table as a thin row too
+        const loyaltyFootText = isExplicitEstimate ? '' : loyaltyBillLine(data.loyalty);
+        const thinRowStyles = {
+            halign: "left",
+            textColor: [0, 0, 0],
+            fontSize: 7,
+            lineWidth: 0.2,
+            lineColor: [0, 0, 0],
+            minCellHeight: 5,
+            cellPadding: { top: 1, bottom: 1, left: 2, right: 2 }
+        };
+        const pointsFootRow: any[] = [
+            ...(billPointsTotal > 0
+                ? [[{
+                    content: `Total Points Earned : ${billPointsTotal}`,
+                    colSpan: footSpan + 1,
+                    styles: { ...thinRowStyles, fontStyle: "bold" }
+                }]]
+                : []),
+            ...(loyaltyFootText
+                ? [[{
+                    content: loyaltyFootText,
+                    colSpan: footSpan + 1,
+                    styles: { ...thinRowStyles, fontStyle: "normal" }
+                }]]
+                : []),
+        ];
         // ================= ITEMS TABLE =================
         autoTable(doc, {
             startY: tableStartY,
@@ -639,7 +674,7 @@ export const generateA5Invoice = async (
                         lineColor: [0, 0, 0]
                     }
                 }
-            ]],
+            ], ...pointsFootRow],
 
             showFoot: "lastPage",
 
@@ -863,16 +898,16 @@ export const generateA5Invoice = async (
                 ) + 4;
         }
 
-        // --- LOYALTY POINTS --- every bill except a real estimate, same as A4 / thermal
-        const loyaltyLine = isExplicitEstimate ? '' : loyaltyBillLine(data.loyalty);
-        if (loyaltyLine) {
-            doc.setFontSize(7);
-            doc.setFont("helvetica", "normal");
-            doc.setTextColor(0, 0, 0);
-            const loyaltyLines = doc.splitTextToSize(loyaltyLine, pageWidth - 10);
-            doc.text(loyaltyLines, 5, finalY);
-            finalY += 4 + (loyaltyLines.length - 1) * 3;
-        }
+        // // --- LOYALTY POINTS --- every bill except a real estimate, same as A4 / thermal
+        // const loyaltyLine = isExplicitEstimate ? '' : loyaltyBillLine(data.loyalty);
+        // if (loyaltyLine) {
+        //     doc.setFontSize(7);
+        //     doc.setFont("helvetica", "normal");
+        //     doc.setTextColor(0, 0, 0);
+        //     const loyaltyLines = doc.splitTextToSize(loyaltyLine, pageWidth - 10);
+        //     doc.text(loyaltyLines, 5, finalY);
+        //     finalY += 4 + (loyaltyLines.length - 1) * 3;
+        // }
 
         // --- 5 & 6. TERMS & CONDITIONS (left) + AUTHORISED SIGNATURE (right) — side by side ---
         if (!printAsEstimate) {
@@ -994,8 +1029,7 @@ export const generateA5Invoice = async (
 
     // --- PRINT / DOWNLOAD / BLOB ---
     if (action === ACTION.PRINT) {
-        doc.autoPrint();
-        window.open(doc.output("bloburl"), "_blank");
+        printPdf(doc, { fileName: `Invoice_${data.invoice.number}.pdf`, title: `Bill ${data.invoice.number}` });
     } else if (action === ACTION.BLOB) {
         return doc.output("blob");
     } else {

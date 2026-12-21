@@ -7,6 +7,7 @@ import { generateA5Invoice } from "../../UseComponents/A5PdfGenerator";
 import { ACTION } from "../../enums/index";
 import { makeBillUpiQr, qrPayAmount, scanToPayLabel } from '../../UseComponents/upiQr';
 import { drawWatermark } from "../../Components/pdfWatermark";
+import { printPdf } from "../../lib/print/pdfPreviewPrint";
 import { splitAddOns, nameWithBase, reserveAddOnSpace, drawAddOnText } from "../../UseComponents/addOnText";
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from "../../UseComponents/textToImage";
 import { loyaltyBillLine, type BillLoyalty } from "../../UseComponents/loyaltyBillLine";
@@ -79,6 +80,8 @@ export interface CatalogueInvoiceData {
     unit?: string;
     compressedImageBase64?: string;
     addOnLines?: { name: string; price?: number }[];
+    /** Item-specific points this line earns for the customer (0 / missing = none). */
+    itemPoints?: number;
   }[];
 
   specialInstruction?: string;
@@ -86,7 +89,11 @@ export interface CatalogueInvoiceData {
   advancePaid?: number;
   previousBalance?: number;
   creditNoteBalance?: number;
-  /** Loyalty points line for the bill (null = don't print). Filled by prepareCatalogueBillData. */
+  creditNoteUsed?: number;
+  creditNoteIssued?: number;
+  /** Other payment methods used on this order (Cash, Card, UPI...), without credit note and due. */
+  paymentBreakdown?: { label: string; amount: number }[];
+  /** Loyalty points line for the bill  (null = don't print). Filled by prepareCatalogueBillData. */
   printLoyalty?: BillLoyalty | null;
   billDiscount?: number;
   transportDetails?: {
@@ -212,9 +219,10 @@ export const CatalogueBill = async (
           amount: finalRowTotal,
           // Pre-tax value + tax of the row, so A5 prints them instead of adding tax
           // on top of `amount` again (which is already tax-inclusive for exclusive rows)
-          taxableAmount: subtotal,
+                    taxableAmount: subtotal,
           taxAmount: gstAmount,
           taxType: rowTaxType,
+          itemPoints: Number(item.itemPoints) || 0,
         };
       }),
       // Bill discount + expenses, so an estimate's recomputed total matches the catalogue A4
@@ -343,6 +351,8 @@ export const CatalogueBill = async (
 
   const totalBillDiscount = Number(data.billDiscount) || 0;
   const hasBillDiscount = totalBillDiscount > 0;
+  // Item points column: only when at least one line earns points (never on an estimate)
+  const showPoints = !isEstimate && data.items.some(i => Number(i.itemPoints) > 0);
   const sumPostDiscountAmounts = data.items.reduce((sum, item) => sum + ((item.price || item.mrp || 0) * (item.qty || 0)), 0);
 
   const addOnTexts: string[] = [];
@@ -463,16 +473,21 @@ export const CatalogueBill = async (
         : `${disc1Amt.toFixed(2)} + ${disc2Amt.toFixed(2)}`)
       : (data.discountDisplayMode === 'percentage'
         ? `${disc1Pct.toFixed(2)}%`
-        : `${disc1Amt.toFixed(2)}`);
+        : `${itemDisc.toFixed(2)}`);
+
+    // Item points of this line ('-' when it earns none); the column sits right after Unit
+    const pointsCells = showPoints
+      ? [Number(item.itemPoints) > 0 ? String(Math.round(Number(item.itemPoints))) : '-']
+      : [];
 
     if (!showTaxColumns) {
       return [
-        index + 1, "", itemNameCell, qty, unitText, mrp.toFixed(2), discDisplay, ...(hasBillDiscount ? [billDisc.toFixed(2)] : []), rowAmountAfterDiscount.toFixed(2)
+        index + 1, "", itemNameCell, qty, unitText, ...pointsCells, mrp.toFixed(2), discDisplay, ...(hasBillDiscount ? [billDisc.toFixed(2)] : []), rowAmountAfterDiscount.toFixed(2)
       ];
     }
 
     return [
-      index + 1, "", itemNameCell, qty, unitText, mrp.toFixed(2), discDisplay, ...(hasBillDiscount ? [billDisc.toFixed(2)] : []), taxableAmt.toFixed(2),
+      index + 1, "", itemNameCell, qty, unitText, ...pointsCells, mrp.toFixed(2), discDisplay, ...(hasBillDiscount ? [billDisc.toFixed(2)] : []), taxableAmt.toFixed(2),
       printTaxRate, printTaxAmt, rowAmountAfterDiscount.toFixed(2)
     ];
   });
@@ -511,8 +526,11 @@ export const CatalogueBill = async (
   const hasCreditNote = creditNoteBal > 0;
   const totalDue = prevBal + currentDue;
   const hasPrevOrDue = prevBal > 0 || currentDue > 0;
-  const wordsH = hasPrevOrDue ? (hasCreditNote ? 18 : 12) : 8;
-  const leftColW = contentWidth - (hasPrevOrDue ? 70 : 0);
+  const showBalanceBox = hasPrevOrDue || hasCreditNote;
+  const creditNoteUsed = Number(data.creditNoteUsed) || 0;
+  const creditNoteIssued = Number(data.creditNoteIssued) || 0;
+  const wordsH = showBalanceBox ? (hasCreditNote ? 18 : 12) : 8;
+  const leftColW = contentWidth - (showBalanceBox ? 70 : 0);
 
   // Emoji / non-Latin special instruction -> pre-rendered once as an image
   const noteImg = data.specialInstruction && needsImageText(data.specialInstruction)
@@ -699,8 +717,11 @@ export const CatalogueBill = async (
 
     const noTaxHeaders = ['S.N.', 'Image', 'Item', 'Qty', 'Unit', priceHeader, 'Discount', ...(hasBillDiscount ? ['Bill Disc.'] : []), 'Amount'];
 
-    const amountColIndexWithTax = hasBillDiscount ? 11 : 10;
-    const amountColIndexNoTax = hasBillDiscount ? 8 : 7;
+    // Points column goes right after "Unit" (index 4), so everything after it moves one to the right
+    const withPointsHeader = (h: string[]) => (showPoints ? [...h.slice(0, 5), 'Points', ...h.slice(5)] : h);
+    const pointsShift = showPoints ? 1 : 0;
+    const amountColIndexWithTax = (hasBillDiscount ? 11 : 10) + pointsShift;
+    const amountColIndexNoTax = (hasBillDiscount ? 8 : 7) + pointsShift;
 
     const activeColumnStyles = showTaxColumns
       ? { 0: { cellWidth: 8 }, 1: { cellWidth: 15 }, 2: { cellWidth: 'auto', minCellWidth: 45, halign: 'left' }, [amountColIndexWithTax]: { cellWidth: 18, halign: 'right' } }
@@ -708,13 +729,16 @@ export const CatalogueBill = async (
 
     autoTable(doc, {
       startY: cursorY,
-      head: [showTaxColumns ? fullTaxHeaders : noTaxHeaders],
+      head: [withPointsHeader(showTaxColumns ? fullTaxHeaders : noTaxHeaders)],
       body: tableBody,
       theme: 'grid',
       styles: { fontSize: 8, cellPadding: 2, textColor, lineColor, lineWidth: 0.1, halign: 'center', valign: 'middle', minCellHeight: 18, fillColor: false },
       headStyles: { fillColor: false, textColor, fontStyle: 'bold', lineWidth: 0.1, lineColor },
       // @ts-ignore
-      columnStyles: activeColumnStyles as any,
+      columnStyles: {
+        ...activeColumnStyles,
+        ...(showPoints ? { 5: { cellWidth: 13, fontSize: 7, cellPadding: 0.5 } } : {}),
+      } as any,
       margin: { left: margin, right: margin, top: cursorY + 2 },
       // NEW: autoTable jab bhi khud naya page banaye, header+party dobara draw karo
       didDrawPage: (hookData) => {
@@ -816,6 +840,11 @@ export const CatalogueBill = async (
     // Shown on estimates too: currentDue below subtracts the advance, so hiding it
     // would make Total Balance Due not add up on the printed estimate.
     if (advance > 0) {
+      const paidBlockTop = finalY;
+      const methods = (data.paymentBreakdown || []).filter(m => Number(m.amount) > 0);
+      // Advance Paid + (Credit Note) + Balance Due
+      const rowsInBlock = 2 + (creditNoteUsed > 0 ? 1 : 0);
+
       // Advance Paid row — no bottom border (so it joins visually with Balance Due below)
       doc.line(startX, finalY, startX, finalY + 6);       // left
       doc.line(endX, finalY, endX, finalY + 6);           // right
@@ -825,6 +854,25 @@ export const CatalogueBill = async (
       doc.text('Advance Paid (-)', vBoxX - 2, finalY + 4, { align: 'right' });
       doc.text(advance.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 4, { align: 'right' });
       finalY += 6;
+
+      if (creditNoteUsed > 0) {
+        doc.line(startX, finalY, startX, finalY + 6);
+        doc.line(endX, finalY, endX, finalY + 6);
+        doc.line(vBoxX, finalY, vBoxX, finalY + 6);
+        doc.setFontSize(9); doc.setFont('helvetica', 'normal');
+        doc.text('Paid via Credit Note', vBoxX - 2, finalY + 4, { align: 'right' });
+        doc.text(Math.min(creditNoteUsed, advance).toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 4, { align: 'right' });
+        finalY += 6;
+      }
+
+      // More methods than rows: add empty rows (only side borders) so every method gets its own line
+      const extraRows = Math.max(0, methods.length - rowsInBlock);
+      for (let i = 0; i < extraRows; i++) {
+        doc.line(startX, finalY, startX, finalY + 6);
+        doc.line(endX, finalY, endX, finalY + 6);
+        doc.line(vBoxX, finalY, vBoxX, finalY + 6);
+        finalY += 6;
+      }
 
       // Balance Due row — no top border (removes the line between the two rows)
       doc.setFontSize(9); doc.setFont('helvetica', 'bold');
@@ -836,6 +884,27 @@ export const CatalogueBill = async (
       doc.line(vBoxX, finalY + 8, endX, finalY + 8);         // amount box bottom
       doc.text(settledAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 5.5, { align: 'right' });
       finalY += 8;
+
+      // Left blank area: one line per payment method
+      doc.setFontSize(8); doc.setFont('helvetica', 'normal');
+      methods.forEach((m, i) => {
+        doc.text(
+          `Paid via ${m.label} : ${Number(m.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+          startX + 2,
+          paidBlockTop + i * 6 + 4
+        );
+      });
+
+      if (creditNoteIssued > 0) {
+        doc.line(startX, finalY, startX, finalY + 6);
+        doc.line(endX, finalY, endX, finalY + 6);
+        doc.line(vBoxX, finalY, vBoxX, finalY + 6);
+        doc.line(startX, finalY + 6, endX, finalY + 6);
+        doc.setFontSize(9); doc.setFont('helvetica', 'normal');
+        doc.text('Credit Note Issued (Return)', vBoxX - 2, finalY + 4, { align: 'right' });
+        doc.text(creditNoteIssued.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 4, { align: 'right' });
+        finalY += 6;
+      }
     }
 
     // TAX BREAKDOWN TABLE - Hidden if composition or exempt
@@ -888,8 +957,8 @@ export const CatalogueBill = async (
 
     doc.rect(startX, finalY, contentWidth, wordsH);
     doc.setFontSize(8); doc.setFont('helvetica', 'bold');
-    doc.text(`Rs. ${convertNumberToWords(invoiceTotal)}`, startX + 2, finalY + (hasPrevOrDue ? 7 : 5.5));
-    if (hasPrevOrDue) {
+    doc.text(`Rs. ${convertNumberToWords(invoiceTotal)}`, startX + 2, finalY + (showBalanceBox ? 7 : 5.5));
+    if (showBalanceBox) {
       const divX = startX + leftColW;
       const totalRowY = hasCreditNote ? 16.5 : 10;
       doc.line(divX, finalY, divX, finalY + wordsH); doc.line(divX, finalY + 6, endX, finalY + 6);
@@ -897,13 +966,24 @@ export const CatalogueBill = async (
       doc.setFont('helvetica', 'normal'); doc.text('Previous Balance :', divX + 2, finalY + 4.5);
       doc.text(prevBal.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 4.5, { align: 'right' });
       if (hasCreditNote) {
-        doc.text('Credit Note :', divX + 2, finalY + 10.5);
+        doc.text('Credit Note Bal. :', divX + 2, finalY + 10.5);
         doc.text(creditNoteBal.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + 10.5, { align: 'right' });
       }
       doc.setFont('helvetica', 'bold'); doc.text('Total Balance Due :', divX + 2, finalY + totalRowY);
       doc.text(totalDue.toLocaleString('en-IN', { minimumFractionDigits: 2 }), endX - 2, finalY + totalRowY, { align: 'right' });
     }
     finalY += wordsH;
+
+    // Total of the points column
+    const billPointsTotal = showPoints
+      ? data.items.reduce((s, i) => s + (Math.round(Number(i.itemPoints)) || 0), 0)
+      : 0;
+    if (billPointsTotal > 0) {
+      doc.rect(startX, finalY, contentWidth, 6);
+      doc.setFontSize(8); doc.setFont('helvetica', 'bold');
+      doc.text(`Total Points Earned : ${billPointsTotal}`, startX + 2, finalY + 4.2);
+      finalY += 6;
+    }
 
     const loyaltyLine = isEstimate ? '' : loyaltyBillLine(data.printLoyalty);
     if (loyaltyLine) {
@@ -980,8 +1060,10 @@ export const CatalogueBill = async (
     }
   }
   if (action === "print") {
-    doc.autoPrint();
-    window.open(doc.output("bloburl"), "_blank");
+    printPdf(doc, {
+      fileName: `${isEstimate ? "Estimate" : "Invoice"}_${data.order.orderId}.pdf`,
+      title: `${isEstimate ? "Estimate" : "Bill"} ${data.order.orderId}`,
+    });
   } else if (action === "download") {
     doc.save(`${isEstimate ? "Estimate" : "Invoice"}_${data.order.orderId}.pdf`);
   } else {

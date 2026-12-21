@@ -700,13 +700,43 @@ exports.fetchInvoiceData = functions.https.onCall(async (data, context) => {
 });
 
 exports.deleteUserAccount = functions.https.onCall(async (data, context) => {
-    if (!context.auth) throw new functions.https.HttpsError('unauthenticated', 'Must be logged in.');
-    const { targetUid, companyId } = data;
+    if (!context.auth || !context.auth.token.companyId) {
+        throw new functions.https.HttpsError('unauthenticated', 'Must be logged in.');
+    }
+    // companyId comes from the caller's own token, never from the client payload.
+    const companyId = context.auth.token.companyId;
+    const targetUid = data && data.targetUid;
+    if (!targetUid || typeof targetUid !== 'string') {
+        throw new functions.https.HttpsError('invalid-argument', 'Missing user.');
+    }
+    if (targetUid === context.auth.uid) {
+        throw new functions.https.HttpsError('failed-precondition', 'You cannot delete your own account.');
+    }
+
     try {
+        const [companySnap, targetSnap] = await Promise.all([
+            db.doc(`companies/${companyId}`).get(),
+            db.doc(`companies/${companyId}/users/${targetUid}`).get(),
+        ]);
+        if (!companySnap.exists || !targetSnap.exists) {
+            throw new functions.https.HttpsError('not-found', 'User not found in your company.');
+        }
+
+        const primaryOwnerUid = companySnap.data().ownerUID;
+        const targetIsOwner = String(targetSnap.data().role || '').toLowerCase() === 'owner';
+
+        if (targetUid === primaryOwnerUid) {
+            throw new functions.https.HttpsError('permission-denied', 'The primary owner cannot be deleted.');
+        }
+        if (targetIsOwner && context.auth.uid !== primaryOwnerUid) {
+            throw new functions.https.HttpsError('permission-denied', 'Only the primary owner can delete another owner.');
+        }
+
         await admin.auth().deleteUser(targetUid);
-        await db.collection('companies').doc(companyId).collection('users').doc(targetUid).delete();
+        await targetSnap.ref.delete();
         return { success: true, message: 'User completely deleted.' };
     } catch (error) {
+        if (error instanceof functions.https.HttpsError) throw error; // keep the real message
         console.error("Error deleting user:", error);
         throw new functions.https.HttpsError('internal', 'Failed to delete user.');
     }

@@ -19,6 +19,8 @@ module.exports = {
     "/node_modules/**/*",
     "/scripts/**/*",
     ".eslintrc.js",
+    "**/*.test.ts",
+    "**/testing/**",
   ],
   plugins: [
     "@typescript-eslint",

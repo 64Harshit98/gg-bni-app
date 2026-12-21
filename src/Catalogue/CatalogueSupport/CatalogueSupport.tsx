@@ -17,6 +17,7 @@ import BackButton from '../../Components/BackButton';
 import PlanLockNote from '../../Components/plan/PlanLockNote';
 import { useAuth } from '../../context/auth-context';
 import { isLitePlan } from '../../constants/freePlan';
+import YourPartner from '../../Components/YourPartner';
 
 interface FaqEntry {
   id: string;
@@ -332,6 +333,7 @@ const CatalogueSupport: React.FC = () => {
                 </div>
               </div>
             )}
+            <YourPartner tone="orange" />
           </ContactCard>
 
           <ContactCard

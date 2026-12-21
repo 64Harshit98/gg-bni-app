@@ -65,8 +65,13 @@ const PosCataSwitcher = ({ current, showCompany = false, forceOpen = false }: Po
   const wrapperRef = useRef<HTMLDivElement>(null);
   const companyName = useCompanyName(showCompany);
 
+  // When the tutorial releases the menu, close it rather than leave it hanging open.
+  useEffect(() => {
+    if (!forceOpen) setIsMenuOpen(false);
+  }, [forceOpen]);
+
   // Close the dropdown on outside click / tap or Escape.
-  // Listener is attached only while the menu is open.
+  // Listener is attached only while the user opened the menu (the tutorial controls a forced one).
   useEffect(() => {
     if (!isMenuOpen) return;
 

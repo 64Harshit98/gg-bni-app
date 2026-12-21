@@ -38,6 +38,7 @@ import { OrderLimitsHost } from '../Catalogue/Settings/OrderLimitsHost';
 import { useKeyboardShortcuts } from '../Pages/Master/Purchase/hooks/useKeyboardShortcuts';
 import { useCatalogueLayout } from '../Catalogue/hooks/useCatalogueLayout';
 import { DueReminderHost } from '../Components/DueReminderHost';
+import { hasShop } from '../constants/accounts';
 
 // Matched by CatItems label; adjust to your real labels
 // Alt + letter. Letter label ka pehla akshar rakho taaki yaad rahe.
@@ -137,7 +138,7 @@ const CatalogueLayout = () => {
     const { settings: shopSettings, isClosingSoon, shouldAutoClose, needsReset } = useShopHours(currentUser?.companyId);
     const isOwner =
         !!currentUser &&
-        currentUser.companyId !== 'PARTNER_ACCOUNT' &&
+        hasShop(currentUser.companyId) &&
         currentUser.role !== ROLES.SALESMAN &&
         currentUser.role !== ROLES.MANAGER;
 

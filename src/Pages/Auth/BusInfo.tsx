@@ -8,8 +8,10 @@ import {
   SignupError,
   checkSignupDetails,
   clearOnboardingDraft,
+  readDraftPassword,
   registerUserWithDetails,
 } from '../../lib/AuthOperations';
+import { previewCode } from '../../lib/saathi/api';
 import { saveLeadProgress } from '../../lib/Lead';
 import { auth } from '../../lib/Firebase';
 import RegistrationLoading from '../Loading/BusinessInfoPage';
@@ -134,16 +136,22 @@ const PIN_NOTES: Record<PinStatus, React.ReactNode> = {
 };
 
 // 'unknown' = the check couldn't run (offline, etc.); the server still checks on submit.
-type ReferralStatus = 'idle' | 'checking' | 'valid' | 'invalid' | 'unknown';
+// 'not_applied' = the code exists but this number is already with Sellar or another partner:
+// a neutral note, never who has it, and sign-up carries on.
+type ReferralStatus = 'idle' | 'checking' | 'valid' | 'not_applied' | 'invalid' | 'unknown';
 const REFERRAL_INVALID = "This code doesn't exist. Check it with your partner, or leave it empty.";
-const REFERRAL_NOTES: Partial<Record<ReferralStatus, React.ReactNode>> = {
-  checking: 'Checking code…',
-  valid: (
-    <span className="flex items-center gap-1 text-green-700">
-      <Check size={14} strokeWidth={2.25} aria-hidden="true" />
-      Code found
-    </span>
-  ),
+const referralNote = (status: ReferralStatus, partner: { name: string; city: string } | null): React.ReactNode => {
+  if (status === 'checking') return 'Checking code…';
+  if (status === 'valid') {
+    return (
+      <span className="flex items-center gap-1 text-green-700">
+        <Check size={14} strokeWidth={2.25} aria-hidden="true" />
+        {partner?.name ? `Partner: ${partner.name}${partner.city ? `, ${partner.city}` : ''}` : 'Code found'}
+      </span>
+    );
+  }
+  if (status === 'not_applied') return 'This account is already with Sellar. You can still continue.';
+  return undefined;
 };
 
 // ─── Bill slideshow panel ──────────────────────────────────────────────────
@@ -167,7 +175,10 @@ const BusinessInfoPage: React.FC = () => {
   const location = useLocation();
   const { currentUser, loading: authLoading } = useAuth();
 
-  const [referralCode, setReferralCode] = useState('');
+  const [referralCode, setReferralCode] = useState<string>(() => {
+    try { return String(JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '{}').referralCode || ''); } catch { return ''; }
+  });
+  const [partner, setPartner] = useState<{ name: string; city: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -185,7 +196,12 @@ const BusinessInfoPage: React.FC = () => {
 
   // Read once: the draft is cleared from storage as soon as the company is created,
   // and that must not send the page back to step 1 while setup finishes.
-  const [previousData] = useState(() => location.state || JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '{}'));
+  // The password comes in router state, or from this tab's sessionStorage after a refresh; never from localStorage.
+  const [previousData] = useState(() => {
+    const stored = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '{}');
+    const fromNav = (location.state || {}) as Record<string, string>;
+    return { ...stored, ...fromNav, password: fromNav.password || readDraftPassword() };
+  });
 
   useEffect(() => {
     const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
@@ -228,23 +244,31 @@ const BusinessInfoPage: React.FC = () => {
     return () => { live = false; };
   }, [previousData.email]);
 
-  // Live referral check, once typing pauses.
+  // Live partner-code check, once typing pauses: whose code it is, and whether it can apply to this number.
   useEffect(() => {
     const code = referralCode.trim();
     const seq = ++referralSeq.current;
     setReferralError('');
+    const draft = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '{}');
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({ ...draft, referralCode: code }));
     if (!code) {
       setReferralStatus('idle');
+      setPartner(null);
       return;
     }
     setReferralStatus('checking');
     const timer = window.setTimeout(async () => {
-      const check = await checkSignupDetails({ referralCode: code });
-      if (seq !== referralSeq.current) return; // typed more since
-      setReferralStatus(!check || check.referralValid === undefined ? 'unknown' : check.referralValid ? 'valid' : 'invalid');
+      try {
+        const r = await previewCode(code, String(previousData.phoneNumber || ''));
+        if (seq !== referralSeq.current) return; // typed more since
+        setPartner(r.status === 'unknown' ? null : { name: r.name, city: r.city });
+        setReferralStatus(r.status === 'ok' ? 'valid' : r.status === 'not_applied' ? 'not_applied' : 'invalid');
+      } catch {
+        if (seq === referralSeq.current) setReferralStatus('unknown');
+      }
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [referralCode]);
+  }, [referralCode, previousData.phoneNumber]);
 
   // Guard: ensure the user came from step 1 with everything the server needs
   // (after every hook, so hook order never changes).
@@ -742,19 +766,22 @@ const BusinessInfoPage: React.FC = () => {
 
             <FormSection id="bus-referral" icon={Gift} tone="pink" title="Referred by a partner?" note="Optional. Enter their code if you have one.">
               <Field
-                label="Referral code"
+                label="Partner code"
                 htmlFor="referralCode"
                 optional
                 error={referralStatus === 'invalid' ? referralError || REFERRAL_INVALID : undefined}
-                help={REFERRAL_NOTES[referralStatus]}
+                help={referralNote(referralStatus, partner)}
                 className="sm:max-w-[300px]"
               >
                 <TextInput
                   type="text"
+                  name="partner-code"
                   autoComplete="off"
-                  placeholder="Partner's code"
+                  spellCheck={false}
+                  autoCapitalize="characters"
+                  placeholder="Partner's code…"
                   value={referralCode}
-                  onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                  onChange={(e) => setReferralCode(e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 12))}
                   className="uppercase tracking-[0.04em] placeholder:normal-case placeholder:tracking-normal"
                 />
               </Field>

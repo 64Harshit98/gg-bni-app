@@ -13,11 +13,12 @@ export interface CouponValidationResult {
 export const validateCoupon = async (
     code: string,
     planId: string,
-    product?: 'subscription' | 'whatsapp'
+    product?: 'subscription' | 'whatsapp',
+    term?: '1y' | '3y'
 ): Promise<CouponValidationResult> => {
     const functions = getFunctions();
     const fn = httpsCallable(functions, 'validateCoupon');
-    const result = await fn({ code, planId, product: product || 'subscription' });
+    const result = await fn({ code, planId, product: product || 'subscription', term: term || '1y' });
     return result.data as CouponValidationResult;
 };
 
@@ -46,11 +47,15 @@ export interface IciciOrderResult {
 export const createIciciOrder = async (
     planId: string,
     couponCode?: string,
-    product?: 'subscription' | 'whatsapp'
+    product?: 'subscription' | 'whatsapp',
+    /** Sellar Saathi: 1 or 3 years, and "upgrade" for an in-app upgrade priced by saathiUpgradeQuote. */
+    opts: { term?: '1y' | '3y'; kind?: 'upgrade' } = {}
 ): Promise<IciciOrderResult> => {
     const functions = getFunctions();
     const fn = httpsCallable(functions, 'createIciciOrder');
-    const result = await fn({ planId, couponCode: couponCode || null, product: product || 'subscription' });
+    const result = await fn({
+        planId, couponCode: couponCode || null, product: product || 'subscription', term: opts.term || '1y', kind: opts.kind || null,
+    });
     return result.data as IciciOrderResult;
 };
 

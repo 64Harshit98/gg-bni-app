@@ -30,6 +30,7 @@ import { InstallAppPrompt } from '../Components/InstallAppPrompt';
 import { StockTransferHost } from '../Components/StockTRnasferHost';
 import { useKeyboardShortcuts } from '../Pages/Master/Purchase/hooks/useKeyboardShortcuts';
 import { DueReminderHost } from '../Components/DueReminderHost';
+import { hasShop } from '../constants/accounts';
 
 // Page shortcuts: G + key = go to page, A + key = add something.
 // Keys are matched by sidebar label; fix the labels here if bottomRoutes uses different names.
@@ -99,7 +100,7 @@ const MainLayout = () => {
   const { settings: shopSettings, isClosingSoon, shouldAutoClose, needsReset } = useShopHours(currentUser?.companyId);
   const isOwner =
     !!currentUser &&
-    currentUser.companyId !== 'PARTNER_ACCOUNT' &&
+    hasShop(currentUser.companyId) &&
     currentUser.role !== ROLES.SALESMAN &&
     currentUser.role !== ROLES.MANAGER;
 

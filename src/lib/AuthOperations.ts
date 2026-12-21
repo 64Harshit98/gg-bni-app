@@ -8,7 +8,6 @@ import {
   sendPasswordResetEmail,
   RecaptchaVerifier,
   signInWithPhoneNumber,
-  createUserWithEmailAndPassword,
   setPersistence,
   browserLocalPersistence,
   browserSessionPersistence,
@@ -18,18 +17,36 @@ import {
 import type { User } from 'firebase/auth';
 import { ROLES } from '../enums';
 import { getFunctions, httpsCallable } from 'firebase/functions';
-import { db } from './Firebase';
-import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { clearOrdersCache } from '../Catalogue/Orders/ordersSync';
 import { clearJournalCache } from '../Pages/Journal/journalCache';
 import { getDeviceId } from './deviceId';
 
-// Sign-up draft (both steps, including the password) kept between Signup and BusInfo.
+// Sign-up draft kept between Signup and BusInfo. The password is never written to
+// localStorage: it stays in this tab only (sessionStorage) and is gone when the tab closes.
 export const ONBOARDING_STORAGE_KEY = 'sellar_onboarding_data';
+const ONBOARDING_PASSWORD_KEY = 'sellar_onboarding_pw';
+
+export const saveDraftPassword = (password: string) => {
+  try {
+    if (password) sessionStorage.setItem(ONBOARDING_PASSWORD_KEY, password);
+    else sessionStorage.removeItem(ONBOARDING_PASSWORD_KEY);
+  } catch {
+    /* storage blocked — the password still travels in router state */
+  }
+};
+
+export const readDraftPassword = (): string => {
+  try {
+    return sessionStorage.getItem(ONBOARDING_PASSWORD_KEY) || '';
+  } catch {
+    return '';
+  }
+};
 
 export const clearOnboardingDraft = () => {
   try {
     localStorage.removeItem(ONBOARDING_STORAGE_KEY);
+    sessionStorage.removeItem(ONBOARDING_PASSWORD_KEY);
   } catch {
     /* storage blocked — nothing to clear */
   }
@@ -294,64 +311,7 @@ export const generateCompanyReferralCode = async (companyId: string): Promise<st
   }
 };
 
-export interface AgentRegistrationParams {
-  name: string;
-  email: string;
-  password: string;
-  phoneNumber: string;
-  isAgency: boolean;
-  address: string;
-  panNumber: string;
-  aadhaarNumber: string;
-  gstinNumber: string; // NEW
-  msmeNumber: string;  // NEW
-}
-
-export const registerAgentWithDetails = async (params: AgentRegistrationParams) => {
-  const { name, email, password, phoneNumber, isAgency, address, panNumber, aadhaarNumber, gstinNumber, msmeNumber } = params;
-
-  try {
-    // 1. Create the user in Firebase Auth
-    const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-    const user = userCredential.user;
-
-    // 2. Generate a referral code
-    const ownReferralCode = (name.substring(0, 4).toUpperCase() + Math.floor(1000 + Math.random() * 9000));
-
-    // 3. Save all text data directly to Firestore
-    await setDoc(doc(db, 'agents', user.uid), {
-      uid: user.uid,
-      name,
-      email,
-      phoneNumber,
-      role: isAgency ? ROLES.AGENCY : ROLES.AGENT,
-      isAgency,
-      address,
-
-      // Identity Verification (Always Saved)
-      panNumber,
-      aadhaarNumber,
-
-      // Business Verification (Only saved if Agency)
-      ...(isAgency && {
-        gstinNumber,
-        msmeNumber
-      }),
-
-      ownReferralCode,
-      tier: 'Bronze',
-      unpaidBalance: 0,
-      totalEarned: 0,
-      minPayoutLimit: 500,
-      createdAt: serverTimestamp()
-    });
-
-    return user;
-  } catch (error: any) {
-    console.error("Error registering agent:", error);
-    throw new Error(error.message);
-  }
-};
+// Partner sign-up moved to the saathiRegisterPartner Cloud Function (src/lib/saathi/api.ts).
 export const confirmPasswordResetUser = async (oobCode: string, newPassword: string): Promise<void> => {
   try {
     await firebaseConfirmPasswordReset(auth, oobCode, newPassword);

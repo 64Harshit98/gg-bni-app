@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Check, Gift, Mail, MessageCircle, RotateCcw, ShieldCheck, User, UserPlus } from 'lucide-react';
 import { ROUTES } from '../../constants/routes.constants';
 import {
@@ -7,6 +7,8 @@ import {
   OTP_FAIL_TEXT,
   callErrorMessage,
   checkSignupDetails,
+  readDraftPassword,
+  saveDraftPassword,
   sendPhoneOtp,
   verifySignupOtp,
 } from '../../lib/AuthOperations';
@@ -81,6 +83,7 @@ const SignupPanel: React.FC = () => (
 
 const SignUpPage: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -116,23 +119,29 @@ const SignUpPage: React.FC = () => {
 
   useEffect(() => {
     const savedDataString = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (savedDataString) {
-      const savedData = JSON.parse(savedDataString);
-      if (savedData.fullName) setFullName(savedData.fullName);
-      if (savedData.email) setEmail(savedData.email);
-      if (savedData.phoneNumber) setPhoneNumber(savedData.phoneNumber);
-      if (savedData.password) {
-        setPassword(savedData.password);
-        setConfirmPassword(savedData.password);
-      }
+    const savedData = savedDataString ? JSON.parse(savedDataString) : {};
+    if (savedData.fullName) setFullName(savedData.fullName);
+    if (savedData.email) setEmail(savedData.email);
+    if (savedData.phoneNumber) setPhoneNumber(savedData.phoneNumber);
+    const pw = readDraftPassword();
+    if (pw) {
+      setPassword(pw);
+      setConfirmPassword(pw);
     }
-  }, []);
+    // A partner's sign-up link (app.sellar.in/signup?ref=CODE) fills the partner code on step 2.
+    const ref = (searchParams.get('ref') || '').toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 12);
+    // Drop any password an older version of this page left in localStorage.
+    const { password: _old, ...rest } = savedData;
+    void _old;
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(ref ? { ...rest, referralCode: ref } : rest));
+  }, [searchParams]);
 
   useEffect(() => {
     const currentSaved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '{}');
-    const updatedData = { ...currentSaved, fullName, email, phoneNumber, password };
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updatedData));
-  }, [fullName, email, phoneNumber, password]);
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({ ...currentSaved, fullName, email, phoneNumber }));
+  }, [fullName, email, phoneNumber]);
+
+  useEffect(() => { saveDraftPassword(password); }, [password]);
 
   // Clears a field's error as soon as it is edited.
   const edit = (key: FieldKey, setter: (v: string) => void) => (value: string) => {
@@ -156,8 +165,9 @@ const SignUpPage: React.FC = () => {
     const existingData = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '{}');
     localStorage.setItem(
       LOCAL_STORAGE_KEY,
-      JSON.stringify({ ...existingData, fullName: '', email: '', phoneNumber: '', password: '' })
+      JSON.stringify({ ...existingData, fullName: '', email: '', phoneNumber: '' })
     );
+    saveDraftPassword('');
     setFullName('');
     setEmail('');
     setPhoneNumber('');

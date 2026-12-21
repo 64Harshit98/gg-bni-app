@@ -1,9 +1,29 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    match /{allPaths=**} {
-      // Allows read/write/delete access to any user who is logged in
-      allow read, write: if request.auth != null; 
+    function isSellarAdmin() {
+      return request.auth != null && (request.auth.token.sellarRole == 'admin'
+        || request.auth.uid in ['6vwZ1HRqX7VSnh5KP4JW0TKeuZm2', '1AKioGfop8PmHhry6uXOz8Rw6qT2']);
+    }
+
+    // Any logged-in user, everywhere except the partners' private folders below.
+    match /{top}/{allPaths=**} {
+      allow read, write: if request.auth != null && !(top in ['partnerKyc', 'partnerInvoices']);
+    }
+
+    // Sellar Saathi: a partner uploads his KYC (PAN, Aadhaar, agreement) and GST invoices.
+    // He can add files but not change them; only Sellar admins can open KYC files.
+    match /partnerKyc/{uid}/{fileName} {
+      allow create: if request.auth != null && request.auth.uid == uid
+        && request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*|application/pdf');
+      allow read: if isSellarAdmin();
+    }
+    match /partnerInvoices/{uid}/{fileName} {
+      allow create: if request.auth != null && request.auth.uid == uid
+        && request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*|application/pdf');
+      allow read: if isSellarAdmin() || (request.auth != null && request.auth.uid == uid);
     }
     match /{fileName} {
       allow read: if request.auth != null;

@@ -21,7 +21,9 @@ interface UsePurchaseSmartScanParams {
     // in as a plain param instead of moving addItemToCart here.
     addItemToCart: (itemToAdd: Item, tier?: PriceTier) => void;
     setModal: (modal: { message: string; type: State } | null) => void;
-    companyId?: string;
+        companyId?: string;
+    // Scanned barcode not in the catalogue
+    onUnknownBarcode?: (barcode: string) => void;
 }
 
 // Maps OCR-extracted unit text to one of the standard UNIT_OPTIONS values used in ItemAdd/ItemEditDrawer
@@ -112,6 +114,7 @@ export const usePurchaseSmartScan = ({
     addItemToCart,
     setModal,
     companyId,
+    onUnknownBarcode,
 }: UsePurchaseSmartScanParams) => {
     const {
         fileInputRef, isScanning, scannedData, setScannedData, processFile, clearScannedData,
@@ -256,6 +259,17 @@ export const usePurchaseSmartScan = ({
         if (itemToAdd) {
             addScannedItem(itemToAdd);
             return { status: 'added', label: itemToAdd.name };
+        }
+                // Same new item already in the bill (not in catalogue yet): just +1
+        const newLine = items.find(i => i.isNewItem && i.barcode === code);
+        if (newLine) {
+            setItems(prev => prev.map(i => (i.id === newLine.id ? { ...i, quantity: (Number(i.quantity) || 0) + 1 } : i)));
+            return { status: 'added', label: newLine.name };
+        }
+
+        if (onUnknownBarcode) {
+            setIsScannerOpen(false); // close camera so the sheet is visible
+            onUnknownBarcode(code);
         }
         return { status: 'not_found', message: `Not found: ${code}` };
     };

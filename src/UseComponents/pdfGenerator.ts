@@ -11,7 +11,7 @@ import { printPdf } from '../lib/print/pdfPreviewPrint';
 import { splitAddOns, nameWithBase, reserveAddOnSpace, drawAddOnText } from './addOnText';
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from './textToImage';
 import { loyaltyBillLine, type BillLoyalty } from './loyaltyBillLine';
-import { resolveVisibleColumns, normalizeExtras, type ColKey, type PdfColumns, type PdfExtras } from '../Pages/utils/invcoiceColumns';
+import { resolveVisibleColumns, normalizeExtras, applyColumnLabels, normalizeLabels, type ColKey, type PdfColumns, type PdfExtras, type PdfColumnLabels } from '../Pages/utils/invcoiceColumns';
 
 export interface InvoiceData {
   printFormat?: 'A4' | 'THERMAL58' | 'THERMAL80' | 'A5';
@@ -37,6 +37,7 @@ export interface InvoiceData {
   upiId?: string;
   ifscCode?: number;
   pdfColumns?: PdfColumns;
+  pdfColumnLabels?: PdfColumnLabels;
   thermalColumns?: PdfColumns;
   pdfExtras?: PdfExtras;
 
@@ -627,13 +628,13 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
     if (isDuplicate) doc.addPage();
     let cursorY = drawHeaderAndParties(isDuplicate);
 
-    const headerLabel: Record<ColKey, string> = {
+    const headerLabel = applyColumnLabels({
       sno: 'S.N.', image: 'Image', name: 'Items', hsn: 'HSN', qty: 'Qty', unit: 'Unit',
       price: priceHeader, salePrice: 'Sale Price', discount: 'Discount', billDisc: 'Bill Disc.',
       taxable: 'Subtotal', taxRate: isIgst ? 'IGST' : 'GST', taxAmt: isIgst ? 'IGST Amt' : 'GST Amt',
       points: 'Points',
       amount: 'Amount',
-    };
+    }, data.pdfColumnLabels, hasZeroMrp);
 
     // Styles follow the column key, not a fixed position
     const activeColumnStyles: Record<number, any> = {};
@@ -749,7 +750,8 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
       });
     }
 
-    if (billDiscountRow > 0) addRow('Less : Bill Discount (-)', billDiscountRow, 6, hasExpensesAbove);
+    const billDiscName = normalizeLabels(data.pdfColumnLabels).billDisc || 'Bill Discount';
+    if (billDiscountRow > 0) addRow(`Less : ${billDiscName} (-)`, billDiscountRow, 6, hasExpensesAbove);
     addRow('Add : Rounded off (+)', roundOffAmt, 6, hasExpensesAbove || billDiscountRow > 0);
 
     // --- GRAND TOTAL (True Invoice Total) ---

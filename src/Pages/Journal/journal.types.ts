@@ -1,5 +1,5 @@
 import type { DocumentData } from 'firebase/firestore';
-import type { PdfColumns, PdfExtras } from  '../../Pages/utils/invcoiceColumns';
+import type { PdfColumns, PdfExtras, PdfColumnLabels } from '../../Pages/utils/invcoiceColumns';
 // ─── Sample data shown ONLY while the tutorial is running, so the screen
 //     never looks empty behind the walkthrough tooltips ──────────────────
 export interface InvoiceItem {
@@ -42,7 +42,7 @@ export interface Invoice {
   partyAddress?: string;
   partyGstin?: string;
   createdAt: Date;
-   dueAmount?: number;
+  dueAmount?: number;
   /** YYYY-MM-DD by which the due is expected (optional). */
   dueDate?: string;
   items?: InvoiceItem[];
@@ -90,8 +90,9 @@ export interface Invoice {
 }
 
 export interface PdfData {
-  printFormat?: 'A4' | 'THERMAL58' | 'THERMAL80';
-    pdfColumns?: PdfColumns;
+  printFormat?: 'A4' | 'A5' | 'THERMAL58' | 'THERMAL80';
+  pdfColumns?: PdfColumns;
+  pdfColumnLabels?: PdfColumnLabels;
   thermalColumns?: PdfColumns;
   pdfExtras?: PdfExtras;
   enableTriplicate?: boolean;
@@ -150,8 +151,8 @@ export interface PdfData {
   advance?: number;
   due?: number;
   previousBalance?: number;
-   creditNoteBalance?: number;
-    /** Is bill ke payment me credit note se kitna adjust hua */
+  creditNoteBalance?: number;
+  /** Is bill ke payment me credit note se kitna adjust hua */
   creditNoteUsed?: number;
   /** Baaki payment methods (Cash, Card, UPI...) jo is bill me use hue, credit note aur due ke bina */
   paymentBreakdown?: { label: string; amount: number }[];

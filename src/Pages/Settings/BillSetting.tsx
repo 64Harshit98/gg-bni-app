@@ -10,7 +10,7 @@ import { normalizePlan } from '../../context/Plan';
 import { Modal } from '../../constants/Modal';
 import { useNavigate } from 'react-router';
 import BackButton from '../../Components/BackButton';
-import { A5_COLUMNS, COLUMN_DEFS, COLUMN_PRESETS, EXTRA_DEFS, MAX_A4_COLUMNS, THERMAL_COLUMNS, THERMAL_OPTIONAL, normalizeColumns, normalizeExtras, normalizeThermalColumns, thermalLimit, thermalPicks, type ColDef, type ColKey, type PdfColumns, type PdfExtras } from '../../Pages/utils/invcoiceColumns';
+import { A5_COLUMNS, COLUMN_DEFS, COLUMN_PRESETS, EXTRA_DEFS, MAX_A4_COLUMNS, THERMAL_COLUMNS, THERMAL_OPTIONAL, normalizeColumns, normalizeExtras, normalizeThermalColumns, thermalLimit, thermalPicks, type ColDef, type ColKey, type PdfColumns, type PdfExtras, cleanLabel, normalizeLabels, serializeLabels, NON_RENAMABLE, MAX_LABEL_LENGTH, type PdfColumnLabels } from '../../Pages/utils/invcoiceColumns';
 import {
     BillPaper,
     DEFAULT_TERMS_AND_CONDITIONS,
@@ -40,6 +40,8 @@ export interface RawBillSettings {
     pdfColumns: PdfColumns;
     thermalPdfColumns: PdfColumns;
     pdfExtras: PdfExtras;
+    pdfColumnLabels: PdfColumnLabels;
+    cataloguePdfColumnLabels: PdfColumnLabels;
     posTermsAndConditions: string;
     posPrintFormat: 'A4' | 'A5' | 'THERMAL58' | 'THERMAL80';
     posWhatsappExtraMessage: string;
@@ -67,6 +69,8 @@ export const getDefaultBillSettings = (companyId: string): RawBillSettings => ({
     pdfColumns: normalizeColumns(),
     thermalPdfColumns: normalizeThermalColumns(),
     pdfExtras: normalizeExtras(),
+    pdfColumnLabels: {},
+    cataloguePdfColumnLabels: {},
     posTermsAndConditions: DEFAULT_TERMS_AND_CONDITIONS,
     posPrintFormat: 'A4',
     posWhatsappExtraMessage: '',
@@ -330,6 +334,7 @@ const BillSettings: React.FC = () => {
         pdfColumns: normalizeColumns(),
         thermalColumns: normalizeThermalColumns(),
         pdfExtras: normalizeExtras(),
+        columnLabels: {},
     });
 
     const formatAddress = (addr: any): string => {
@@ -398,6 +403,7 @@ const BillSettings: React.FC = () => {
                     pdfColumns: normalizeColumns(sData.pdfColumns),
                     thermalColumns: normalizeThermalColumns(sData.thermalPdfColumns),
                     pdfExtras: normalizeExtras(sData.pdfExtras),
+                    columnLabels: normalizeLabels(sData.pdfColumnLabels),
                 };
 
                 setSettings(loadedSettings);
@@ -506,6 +512,7 @@ const BillSettings: React.FC = () => {
                 pdfColumns: normalizeColumns(settings.pdfColumns),
                 thermalPdfColumns: normalizeThermalColumns(settings.thermalColumns),
                 pdfExtras: normalizeExtras(settings.pdfExtras),
+                pdfColumnLabels: serializeLabels(settings.columnLabels),
 
                 // Always sync from businessInfo so these stay fresh
                 companyGstin: businessInfo.gstin,
@@ -581,7 +588,7 @@ const BillSettings: React.FC = () => {
                         discountDisplayFormat: 'amount',
                     };
                 case 'bs-columns':
-                    return { ...prev, pdfColumns: normalizeColumns(), thermalColumns: normalizeThermalColumns(), pdfExtras: normalizeExtras() };
+                    return { ...prev, pdfColumns: normalizeColumns(), thermalColumns: normalizeThermalColumns(), pdfExtras: normalizeExtras(), columnLabels: {} };
                 case 'bs-whatsapp':
                     return { ...prev, whatsappExtraMessage: '' };
                 case 'bs-terms':
@@ -684,6 +691,7 @@ const BillSettings: React.FC = () => {
             JSON.stringify(normalizeThermalColumns(settings.thermalColumns)) !== JSON.stringify(normalizeThermalColumns(base.thermalColumns))
         ),
         extras: !!base && JSON.stringify(normalizeExtras(settings.pdfExtras)) !== JSON.stringify(normalizeExtras(base.pdfExtras)),
+        labels: !!base && JSON.stringify(normalizeLabels(settings.columnLabels)) !== JSON.stringify(normalizeLabels(base.columnLabels)),
         signature: !!base && sigDirty,
         whatsapp: !!base && (settings.whatsappExtraMessage || '') !== (base.whatsappExtraMessage || ''),
         terms: !!base && settings.termsAndConditions !== base.termsAndConditions,
@@ -696,7 +704,7 @@ const BillSettings: React.FC = () => {
     if (chg.photos) changeLabels.push('Item photos');
     if (chg.watermark) changeLabels.push('Watermark');
     if (chg.discount) changeLabels.push('Discount display');
-    if (chg.columns || chg.extras) changeLabels.push('Bill layout');
+    if (chg.columns || chg.extras || chg.labels) changeLabels.push('Bill layout');
     if (chg.signature) changeLabels.push('Signature');
     if (chg.whatsapp) changeLabels.push('WhatsApp message');
     if (chg.terms) changeLabels.push('Terms & conditions');
@@ -1260,6 +1268,56 @@ const BillSettings: React.FC = () => {
                                         )}
                                     </div>
                                 </div>
+                            );
+                        })()}
+
+                        {(() => {
+                            const cols = normalizeColumns(settings.pdfColumns);
+                            const isA5 = settings.printFormat === 'A5';
+                            const renamable = COLUMN_DEFS.filter((c: ColDef) => {
+                                if (NON_RENAMABLE.includes(c.key)) return false;
+                                if (isThermalFmt) {
+                                    const limit = thermalLimit(settings.printFormat === 'THERMAL80' ? 80 : 58);
+                                    return ['name', 'qty', 'amount', ...thermalPicks(settings.thermalColumns, limit)].includes(c.key);
+                                }
+                                if (isA5 && !A5_COLUMNS.includes(c.key)) return false;
+                                if (c.key === 'image') return !isA5 && !!settings.enableItemImages;
+                                // Sale Price name is also used when an item has no MRP
+                                if (c.key === 'salePrice') return cols.salePrice || cols.price;
+                                return cols[c.key];
+                            });
+                            return (
+                                <>
+                                    <div className={SUBH}>Column names</div>
+                                    <div className={`${OPT} ${optBg(chg.labels)}`}>
+                                        <div className={OPT_X}>
+                                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                                {renamable.map((c: ColDef) => (
+                                                    <label key={c.key} className="grid gap-1 min-w-0 text-xs font-medium text-slate-600">
+                                                        {c.label}
+                                                        <input
+                                                            type="text"
+                                                            value={settings.columnLabels?.[c.key] || ''}
+                                                            placeholder={c.label}
+                                                            maxLength={MAX_LABEL_LENGTH}
+                                                            onChange={e => {
+                                                                const value = cleanLabel(e.target.value);
+                                                                setSettings(prev => ({
+                                                                    ...prev,
+                                                                    columnLabels: { ...prev.columnLabels, [c.key]: value },
+                                                                }));
+                                                            }}
+                                                            className="h-9 w-full min-w-0 px-2.5 rounded-sm border border-slate-400 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline focus:outline-2 focus:outline-blue-600"
+                                                        />
+                                                    </label>
+                                                ))}
+                                            </div>
+                                            <div className="text-xs text-slate-500">
+                                                Type your own heading, or leave a field blank to use the default name. English characters only.
+                                            </div>
+                                        </div>
+                                    </div>
+                                </>
                             );
                         })()}
 

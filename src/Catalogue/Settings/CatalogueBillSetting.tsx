@@ -9,7 +9,7 @@ import { State } from '../../enums';
 import { Modal } from '../../constants/Modal';
 import { useNavigate } from 'react-router';
 import BackButton from '../../Components/BackButton';
-import { A5_COLUMNS, COLUMN_DEFS, COLUMN_PRESETS, EXTRA_DEFS, MAX_A4_COLUMNS, normalizeColumns, normalizeExtras, type ColDef } from '../../Pages/utils/invcoiceColumns';
+import { A5_COLUMNS, COLUMN_DEFS, COLUMN_PRESETS, EXTRA_DEFS, MAX_A4_COLUMNS, normalizeColumns, normalizeExtras, type ColDef, cleanLabel, normalizeLabels, serializeLabels, NON_RENAMABLE, MAX_LABEL_LENGTH } from '../../Pages/utils/invcoiceColumns';
 import {
     BillPaper,
     DEFAULT_TERMS_AND_CONDITIONS,
@@ -264,6 +264,7 @@ const CatalogueBillSettings: React.FC = () => {
         discountDisplayFormat: 'amount',
         pdfColumns: normalizeColumns(),
         pdfExtras: normalizeExtras(),
+        columnLabels: {},
     });
 
     const formatAddress = (addr: any): string => {
@@ -317,7 +318,7 @@ const CatalogueBillSettings: React.FC = () => {
                 });
 
                 const loadedSettings: BillSettingsData = {
-                                       printFormat: (sData.cataloguePrintFormat === 'A5' ? 'A5' : 'A4') as 'A4' | 'A5',
+                    printFormat: (sData.cataloguePrintFormat === 'A5' ? 'A5' : 'A4') as 'A4' | 'A5',
                     upiId: sData.upiId || bData.upiId || '',
                     termsAndConditions: sData.catalogueTermsAndConditions || DEFAULT_TERMS_AND_CONDITIONS,
                     signatureBase64: sData.signatureBase64 || '',
@@ -328,6 +329,7 @@ const CatalogueBillSettings: React.FC = () => {
                     discountDisplayFormat: sData.discountDisplayFormat || 'amount',
                     pdfColumns: normalizeColumns(sData.cataloguePdfColumns),
                     pdfExtras: normalizeExtras(sData.cataloguePdfExtras),
+                    columnLabels: normalizeLabels(sData.cataloguePdfColumnLabels),
                 };
                 setSettings(loadedSettings);
                 setSavedSettings(loadedSettings); // UI only: baseline for "unsaved changes"
@@ -430,7 +432,8 @@ const CatalogueBillSettings: React.FC = () => {
                 catalogueWhatsappExtraMessage: settings.whatsappExtraMessage,
                 discountDisplayFormat: settings.discountDisplayFormat || 'amount',
                 cataloguePdfColumns: normalizeColumns(settings.pdfColumns),
-                cataloguePdfExtras: normalizeExtras(settings.pdfExtras),
+                               cataloguePdfExtras: normalizeExtras(settings.pdfExtras),
+                cataloguePdfColumnLabels: serializeLabels(settings.columnLabels),
 
                 // Always sync from businessInfo so these stay fresh
                 companyGstin: businessInfo.gstin,
@@ -499,7 +502,7 @@ const CatalogueBillSettings: React.FC = () => {
                 case 'bs-print':
                     return { ...prev, printFormat: 'A4', enableDuplicate: false, enableTriplicate: false, enableWatermark: true, discountDisplayFormat: 'amount' };
                 case 'bs-columns':
-                    return { ...prev, pdfColumns: normalizeColumns() };
+                                      return { ...prev, pdfColumns: normalizeColumns(), columnLabels: {} };
                 case 'bs-extras':
                     return { ...prev, pdfExtras: normalizeExtras() };
                 case 'bs-whatsapp':
@@ -594,6 +597,7 @@ const CatalogueBillSettings: React.FC = () => {
         discount: !!base && (settings.discountDisplayFormat ?? 'amount') !== (base.discountDisplayFormat ?? 'amount'),
         columns: !!base && JSON.stringify(normalizeColumns(settings.pdfColumns)) !== JSON.stringify(normalizeColumns(base.pdfColumns)),
         extras: !!base && JSON.stringify(normalizeExtras(settings.pdfExtras)) !== JSON.stringify(normalizeExtras(base.pdfExtras)),
+               labels: !!base && JSON.stringify(normalizeLabels(settings.columnLabels)) !== JSON.stringify(normalizeLabels(base.columnLabels)),
         signature: !!base && sigDirty,
         whatsapp: !!base && (settings.whatsappExtraMessage || '') !== (base.whatsappExtraMessage || ''),
         terms: !!base && settings.termsAndConditions !== base.termsAndConditions,
@@ -605,7 +609,7 @@ const CatalogueBillSettings: React.FC = () => {
     if (chg.triplicate) changeLabels.push('Print 3 copies');
     if (chg.watermark) changeLabels.push('Watermark');
     if (chg.discount) changeLabels.push('Discount display');
-    if (chg.columns) changeLabels.push('Bill columns');
+       if (chg.columns || chg.labels) changeLabels.push('Bill columns');
     if (chg.extras) changeLabels.push('Extra rows');
     if (chg.signature) changeLabels.push('Signature');
     if (chg.whatsapp) changeLabels.push('WhatsApp message');
@@ -1088,6 +1092,38 @@ const CatalogueBillSettings: React.FC = () => {
                                 </div>
                             );
                         })()}
+                                           <div className={SUBH}>Column names</div>
+                        <div className={`${OPT} ${optBg(chg.labels)}`}>
+                            <div className={OPT_X}>
+                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                    {COLUMN_DEFS.filter((c: ColDef) => {
+                                        if (NON_RENAMABLE.includes(c.key)) return false;
+                                        // Catalogue A4 has a fixed layout without an HSN column
+                                        if (settings.printFormat !== 'A5') return c.key !== 'hsn';
+                                        if (c.key === 'image' || !A5_COLUMNS.includes(c.key)) return false;
+                                        return normalizeColumns(settings.pdfColumns)[c.key] || c.key === 'salePrice';
+                                    }).map((c: ColDef) => (
+                                        <label key={c.key} className="grid gap-1 min-w-0 text-xs font-medium text-slate-600">
+                                            {c.label}
+                                            <input
+                                                type="text"
+                                                value={settings.columnLabels?.[c.key] || ''}
+                                                placeholder={c.label}
+                                                maxLength={MAX_LABEL_LENGTH}
+                                                onChange={e => {
+                                                    const value = cleanLabel(e.target.value);
+                                                    setSettings(prev => ({ ...prev, columnLabels: { ...prev.columnLabels, [c.key]: value } }));
+                                                }}
+                                                className="h-9 w-full min-w-0 px-2.5 rounded-sm border border-slate-400 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline focus:outline-2 focus:outline-orange-600"
+                                            />
+                                        </label>
+                                    ))}
+                                </div>
+                                <div className="text-xs text-slate-500">
+                                    Leave a field blank to use the default name. English characters only.
+                                </div>
+                            </div>
+                        </div>
                     </section>
 
                     {/* SECTION 3c: Extra rows (totals, payment, loyalty) */}

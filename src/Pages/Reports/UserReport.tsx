@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FiCalendar, FiFilter } from 'react-icons/fi';
+import { FiCalendar } from 'react-icons/fi';
 import CustomRangePopover from '../../Catalogue/Orders/components/CustomRangePopover'; // path apne project ke hisaab se badlo
 import useUserReport from './UserReportComponents/useUserReport';
 import BackButton from '../../Components/BackButton';
@@ -150,7 +150,8 @@ const UserReport: React.FC<{ theme?: UserReportTheme }> = ({ theme: t = blueThem
     setCustomEndDate,
     appliedFilters,
     setAppliedFilters,
-    summary,
+      summary,
+    adjustments,
     topItems,
     isLoading,
     error,
@@ -171,6 +172,22 @@ const UserReport: React.FC<{ theme?: UserReportTheme }> = ({ theme: t = blueThem
     };
     document.addEventListener('mousedown', onClickOutside);
     return () => document.removeEventListener('mousedown', onClickOutside);
+  }, []);
+
+  // ── Default period: This month ────────────────────────────────────────────
+  useEffect(() => {
+    const today = new Date();
+    const start = formatDateForInput(new Date(today.getFullYear(), today.getMonth(), 1));
+    const end = formatDateForInput(today);
+    setDatePreset('thisMonth');
+    setCustomStartDate(start);
+    setCustomEndDate(end);
+    setAppliedFilters({
+      start: new Date(`${start}T00:00:00`).getTime(),
+      end: new Date(`${end}T23:59:59.999`).getTime(),
+    });
+    // sirf pehli baar (mount par) chalana hai
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ── Owner guard ───────────────────────────────────────────────────────────
@@ -205,6 +222,7 @@ const UserReport: React.FC<{ theme?: UserReportTheme }> = ({ theme: t = blueThem
     { label: 'Yesterday', value: 'yesterday' },
     { label: 'Last 7 days', value: 'last7' },
     { label: 'Last 30 days', value: 'last30' },
+    { label: 'This month', value: 'thisMonth' },
     { label: 'Custom range', value: 'custom' },
   ];
 
@@ -228,6 +246,8 @@ const UserReport: React.FC<{ theme?: UserReportTheme }> = ({ theme: t = blueThem
       start.setDate(start.getDate() - 6);
     } else if (value === 'last30') {
       start.setDate(start.getDate() - 29);
+    } else if (value === 'thisMonth') {
+      start.setDate(1);
     }
     const s = formatDateForInput(start);
     const e = formatDateForInput(end);
@@ -286,20 +306,12 @@ const UserReport: React.FC<{ theme?: UserReportTheme }> = ({ theme: t = blueThem
           <button
             onClick={() => setIsFilterOpen(!isFilterOpen)}
             aria-label="Date range"
-            className={`h-10 px-4 rounded-sm border ${t.border} bg-white text-slate-800 hover:bg-slate-50 flex items-center gap-2 text-sm font-medium whitespace-nowrap transition active:scale-[0.98]`}
-          >
-            <FiCalendar className="w-4 h-4" />
-            {dateDisplay}
-          </button>
-
-          <button
-            onClick={() => setIsFilterOpen(!isFilterOpen)}
-            aria-label="Filter by date"
+            aria-expanded={isFilterOpen}
             className={`h-10 px-4 rounded-sm border ${t.border} flex items-center gap-2 text-sm font-medium whitespace-nowrap transition active:scale-[0.98] ${isFilterOpen ? `${t.soft} ${t.softText}` : 'bg-white text-slate-800 hover:bg-slate-50'
               }`}
           >
-            <FiFilter className="w-4 h-4" />
-            Filter
+            <FiCalendar className="w-4 h-4" />
+            {dateDisplay}
           </button>
 
           {isFilterOpen && (
@@ -566,6 +578,22 @@ const UserReport: React.FC<{ theme?: UserReportTheme }> = ({ theme: t = blueThem
                     <p className="font-semibold text-slate-900 mt-0.5 tabular-nums">{summary.returns} items</p>
                   </div>
                 </div>
+              </div>
+                          <div className={`${CARD} p-4 mb-3`}>
+                <h2 className="text-base font-semibold text-slate-900 mb-2">Discounts and returns</h2>
+                {adjustments.details.length === 0 ? (
+                  <p className="text-sm text-slate-500">Nothing in this period.</p>
+                ) : (
+                  adjustments.details.map((d) => (
+                    <div key={d.key} className={`flex justify-between gap-3 py-2 border-b ${t.border} last:border-0`}>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-900">{d.invoiceNumber} · {d.customer}</p>
+                        <p className="text-xs text-slate-500">{d.type}{d.info && ` · ${d.info}`}</p>
+                      </div>
+                      <p className="text-sm font-semibold tabular-nums">₹{d.amount.toFixed(2)}</p>
+                    </div>
+                  ))
+                )}
               </div>
             </>
           ) : (

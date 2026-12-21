@@ -38,6 +38,49 @@ export const A5_COLUMNS: ColKey[] = [
 
 export type PdfColumns = Partial<Record<ColKey, boolean>>;
 
+export type PdfColumnLabels = Partial<Record<ColKey, string>>;
+export const MAX_LABEL_LENGTH = 14;
+// GST / IGST headings depend on the place of supply, so they cannot be renamed
+export const NON_RENAMABLE: ColKey[] = ['taxRate', 'taxAmt'];
+
+// Built-in PDF fonts print only basic English characters reliably
+export const cleanLabel = (value: string) =>
+  value.replace(/[^\x20-\x7E]/g, '').slice(0, MAX_LABEL_LENGTH);
+
+/** Only the custom names that are actually filled in. */
+export const normalizeLabels = (saved?: PdfColumnLabels | null): PdfColumnLabels => {
+  const out: PdfColumnLabels = {};
+  COLUMN_DEFS.forEach(c => {
+    const value = saved?.[c.key];
+    if (NON_RENAMABLE.includes(c.key) || typeof value !== 'string') return;
+    const text = cleanLabel(value).trim();
+    if (text) out[c.key] = text;
+  });
+  return out;
+};
+
+/** For Firestore: merge:true keeps old map keys, so a cleared name must be saved as ''. */
+export const serializeLabels = (saved?: PdfColumnLabels | null): PdfColumnLabels => {
+  const custom = normalizeLabels(saved);
+  const out: PdfColumnLabels = {};
+  COLUMN_DEFS.forEach(c => {
+    if (!NON_RENAMABLE.includes(c.key)) out[c.key] = custom[c.key] || '';
+  });
+  return out;
+};
+
+export const applyColumnLabels = (
+  defaults: Record<string, string>,
+  saved?: PdfColumnLabels | null,
+  hasZeroMrp: boolean = false
+): Record<string, string> => {
+  const custom = normalizeLabels(saved);
+  const out: Record<string, string> = { ...defaults, ...custom };
+  // Without MRP, the price column shows the sale price
+  if (hasZeroMrp) out.price = custom.salePrice || defaults.price;
+  return out;
+};
+
 /** Full record with defaults filled in; mandatory columns are always true. */
 export const normalizeColumns = (saved?: PdfColumns | null): Record<ColKey, boolean> => {
   const out = {} as Record<ColKey, boolean>;

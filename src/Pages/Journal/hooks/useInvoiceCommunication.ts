@@ -170,7 +170,7 @@ export const useInvoiceCommunication = ({
 
       return {
         sno: index + 1,
-               name: item.name,
+        name: item.name,
         addOnLines: item.addOnLines,
         itemPoints: Number(item.itemPoints) || 0,
         quantity: qty,
@@ -223,6 +223,7 @@ export const useInvoiceCommunication = ({
       enableItemImages: billSettings.enableItemImages || false, // NEW
       enableWatermark: billSettings.enableWatermark ?? true,
       pdfColumns: billSettings.pdfColumns,
+      pdfColumnLabels: billSettings.pdfColumnLabels,
       thermalColumns: billSettings.thermalPdfColumns,
       pdfExtras: billSettings.pdfExtras,
       // The bill's own saved scheme; live settings only for bills saved without one

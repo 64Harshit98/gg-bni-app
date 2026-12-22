@@ -23,7 +23,7 @@ import useTutorial from './hooks/useTutorial';
 import { completeTutorial } from './hooks/useCompleteTutorial';
 import { TutorialStep } from '../Components/TutorialStep';
 
-const TOTAL_STEPS = 4;
+const TOTAL_STEPS = 5; // 1 = store link (subdomain), 2-5 = normal tour
 const TUTORIAL_KEY = 'editCatalogueTutorialDone';
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -198,16 +198,21 @@ const OrderingPage: React.FC = () => {
 
     // --- TUTORIAL ---
     const [tutorialStep, setTutorialStep] = useState(0);
+    const storeLinkRef = useRef<HTMLDivElement | null>(null);
     const headerActionsRef = useRef<HTMLDivElement | null>(null);
     const liveToggleRef = useRef<HTMLDivElement | null>(null);
     const toolbarRef = useRef<HTMLDivElement | null>(null);
     const firstCardRef = useRef<HTMLDivElement | null>(null);
 
+    // true = subdomain popup tutorial ke beech khula hai, tutorial tooltip hide rahega
+    const [waitingForSubdomain, setWaitingForSubdomain] = useState(false);
+
     const stepRefMap: Record<number, React.RefObject<HTMLDivElement | null>> = {
-        1: headerActionsRef,
-        2: liveToggleRef,
-        3: toolbarRef,
-        4: firstCardRef,
+        1: storeLinkRef,
+        2: headerActionsRef,
+        3: liveToggleRef,
+        4: toolbarRef,
+        5: firstCardRef,
     };
 
     const next = useCallback((n: number) => {
@@ -222,6 +227,8 @@ const OrderingPage: React.FC = () => {
 
     // While the tutorial runs, show sample data instead of the real catalogue
     const isTutorialActive = tutorialStep > 0 && tutorialStep <= TOTAL_STEPS;
+    // popup khula ho to koi tooltip nahi dikhana
+    const shownStep = waitingForSubdomain ? 0 : tutorialStep;
     const items = useMemo(() => (isTutorialActive ? SAMPLE_ITEMS : realItems), [isTutorialActive, realItems]);
     const itemGroups = useMemo(() => (isTutorialActive ? SAMPLE_GROUPS : realItemGroups), [isTutorialActive, realItemGroups]);
     const pinnedIds = useMemo(() => (isTutorialActive ? SAMPLE_PINNED_IDS : realPinnedIds), [isTutorialActive, realPinnedIds]);
@@ -275,6 +282,15 @@ const OrderingPage: React.FC = () => {
         loadPins();
     }, [companyId]);
     // --- HANDLERS ---
+    const handleSubdomainClose = () => {
+        setIsSubdomainModalOpen(false);
+        // tutorial ke dauran popup band hua → normal tour step 2 se resume
+        if (waitingForSubdomain) {
+            setWaitingForSubdomain(false);
+            setTutorialStep(2);
+        }
+    };
+
     const handleEdit = (group: any) => {
         if (isTutorialActive) return;
         setEditingId(group.id!);
@@ -909,7 +925,8 @@ const OrderingPage: React.FC = () => {
                 <SubdomainClaimModal
                     companyId={companyId}
                     forceOpen={isSubdomainModalOpen}
-                    onClose={() => setIsSubdomainModalOpen(false)}
+                    autoOpen={!isTutorialActive}   // tutorial ke dauran khud se mat kholo
+                    onClose={handleSubdomainClose}
                 />
             )}
 
@@ -921,10 +938,10 @@ const OrderingPage: React.FC = () => {
                 </div>
                 <div ref={headerActionsRef}>
                     <TutorialStep
-                        step={1}
-                        currentStep={tutorialStep}
+                        step={2}
+                        currentStep={shownStep}
                         text="Download your catalogue as a PDF, copy your store link, or share the catalogue with customers from here."
-                        onNext={() => next(2)}
+                        onNext={() => next(3)}
                         onSkip={skip}
                         mobileArrowAlign="left"
                     >
@@ -934,10 +951,31 @@ const OrderingPage: React.FC = () => {
                                 {isGeneratingPDF ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
                                 <span className="hidden md:inline">{isGeneratingPDF ? 'Making PDF…' : 'PDF'}</span>
                             </button>
-                            <button type="button" onClick={() => setIsSubdomainModalOpen(true)} aria-label="Store link"
-                                className={cx(btnClass('secondary'), 'w-10 px-0! md:w-auto md:px-4!')}>
-                                <Link2 className="size-4" /><span className="hidden md:inline">Store link</span>
-                            </button>
+                            {/* STEP 1: Store link (subdomain) */}
+                            <div ref={storeLinkRef}>
+                                <TutorialStep
+                                    step={1}
+                                    currentStep={shownStep}
+                                    text="First claim your store link. Customers will open your store using this link. Tap Next and choose your name."
+                                    onNext={() => {
+                                        setWaitingForSubdomain(true);   // tooltip hide
+                                        setIsSubdomainModalOpen(true);  // popup open
+                                    }}
+                                    onSkip={skip}
+                                    mobileArrowAlign="left"
+                                >
+                                    <button type="button"
+                                        onClick={() => {
+                                            // step 1 pe seedha button dabaya to bhi tour aage badhe
+                                            if (tutorialStep === 1) setWaitingForSubdomain(true);
+                                            setIsSubdomainModalOpen(true);
+                                        }}
+                                        aria-label="Store link"
+                                        className={cx(btnClass('secondary'), 'w-10 px-0! md:w-auto md:px-4!')}>
+                                        <Link2 className="size-4" /><span className="hidden md:inline">Store link</span>
+                                    </button>
+                                </TutorialStep>
+                            </div>
                             <button type="button" onClick={handleCopyStoreLink} className={cx(btnClass('secondary'), 'max-lg:hidden')}>
                                 <Copy className="size-4" />Copy store link
                             </button>
@@ -954,10 +992,10 @@ const OrderingPage: React.FC = () => {
                 <ShowWrapper requiredPermission={Cata_Permissions.ViewEditButton}>
                     <div ref={liveToggleRef}>
                         <TutorialStep
-                            step={2}
+                            step={3}
                             currentStep={tutorialStep}
                             text="Use this switch to make your whole catalogue live or hidden for customers in one tap."
-                            onNext={() => next(3)}
+                            onNext={() => next(4)}
                             onSkip={skip}
                         >
                             <div className="flex items-center gap-3 rounded-sm border border-sf-line bg-white p-4 shadow-sf-card md:gap-4 md:px-5">
@@ -986,12 +1024,12 @@ const OrderingPage: React.FC = () => {
                 {/* --- Search, sort, new category --- */}
                 <div ref={toolbarRef}>
                     <TutorialStep
-                        step={3}
+                        step={4}
                         currentStep={tutorialStep}
                         text="Search a product, sort your categories, or create a new category from here."
                         onNext={() =>
                             filteredItems.length > 0
-                                ? next(4)
+                                ? next(5)
                                 : completeTutorial(currentUser, TUTORIAL_KEY, setTutorialStep)
                         }
                         onSkip={skip}
@@ -1021,7 +1059,7 @@ const OrderingPage: React.FC = () => {
                                     Sort: {sortOrder === 'A-Z' ? 'A–Z' : 'Z–A'}<ChevronDown className="size-4 text-slate-500" />
                                 </button>
                                 {isSortOpen && (
-    <div className="absolute left-0 z-30 mt-1 w-36 overflow-hidden rounded-sm border border-sf-line bg-white py-1 shadow-sf-float">
+                                    <div className="absolute left-0 z-30 mt-1 w-36 overflow-hidden rounded-sm border border-sf-line bg-white py-1 shadow-sf-float">
                                         {(['A-Z', 'Z-A'] as const).map(opt => (
                                             <button key={opt} type="button" onClick={() => { setSortOrder(opt); setIsSortOpen(false); }}
                                                 className={cx('block w-full px-3 py-2 text-left text-sm hover:bg-sf-sunken', sortOrder === opt && 'font-medium text-sf-primary')}>
@@ -1141,7 +1179,7 @@ const OrderingPage: React.FC = () => {
                             return (
                                 <div key={group.id} ref={firstCardRef} className="min-w-0 [&>*]:h-full">
                                     <TutorialStep
-                                        step={4}
+                                        step={5}
                                         currentStep={tutorialStep}
                                         text="Tap a category to open it. Use Pin to keep it on top, Edit to rename or delete it, and the send icon to share it."
                                         onNext={() => completeTutorial(currentUser, TUTORIAL_KEY, setTutorialStep)}

@@ -66,8 +66,18 @@ export interface BulkOpeningBalanceRow {
   balanceType: 'due' | 'advance';
   note?: string;
   address?: string;
-  gstNumber?: string;
+   gstNumber?: string;
   date?: number;
+  rowNumber?: number; // Excel row, used in error reports
+}
+
+// One failed row in a bulk import
+export interface BulkImportFailure {
+  row: number;
+  name: string;
+  number: string;
+  kind: string;   // short label, used for the summary chips
+  reason: string; // full explanation
 }
 
 export interface LedgerTransaction {
@@ -550,23 +560,24 @@ const navState = useLocation().state as
   const addBulkOpeningBalances = async (
     rows: BulkOpeningBalanceRow[],
     onProgress?: (current: number, total: number) => void,
-  ): Promise<{ success: number; failed: number; duplicates: number }> => {
+   ): Promise<{ success: number; failed: number; duplicates: number; failures: BulkImportFailure[] }> => {
     if (!companyId) throw new Error('Company ID not found.');
 
     let success = 0;
     let failed = 0;
     let duplicates = 0;
+    const failures: BulkImportFailure[] = [];
     const newLocalOBs: OpeningBalance[] = [];
 
     // number -> name, so a number already used by a different party is rejected (also within the file).
     const numberToName = new Map<string, string>();
     partySummaries.forEach((p) => {
       const n = normalizePartyNumber(p.partyNumber);
-      if (n) numberToName.set(n, p.partyName.trim().toLowerCase());
+           if (n) numberToName.set(n, p.partyName.trim());
     });
     openingBalances.forEach((ob) => {
       const n = normalizePartyNumber(ob.partyNumber);
-      if (n && !numberToName.has(n)) numberToName.set(n, ob.partyName.trim().toLowerCase());
+      if (n && !numberToName.has(n)) numberToName.set(n, ob.partyName.trim());
     });
 
     for (let i = 0; i < rows.length; i++) {
@@ -576,12 +587,19 @@ const navState = useLocation().state as
         const nameLower = row.partyName.trim().toLowerCase();
         if (phone) {
           const existing = numberToName.get(phone);
-          if (existing && existing !== nameLower) {
+                    if (existing && existing.toLowerCase() !== nameLower) {
             duplicates++;
+            failures.push({
+              row: row.rowNumber ?? i + 1,
+              name: row.partyName,
+              number: row.partyNumber,
+              kind: 'Number already used',
+              reason: `Number ${row.partyNumber} already belongs to "${existing}". Use the same name or correct the number.`,
+            });
             onProgress?.(i + 1, rows.length);
             continue;
           }
-          numberToName.set(phone, nameLower);
+          numberToName.set(phone, row.partyName.trim());
         }
 
         const obRef = doc(collection(db, 'companies', companyId, 'openingBalances'));
@@ -623,14 +641,21 @@ const navState = useLocation().state as
         });
         success++;
       } catch (e) {
-        console.error('Failed to import row:', row, e);
+                console.error('Failed to import row:', row, e);
         failed++;
+        failures.push({
+          row: row.rowNumber ?? i + 1,
+          name: row.partyName,
+          number: row.partyNumber,
+          kind: 'Save error',
+          reason: `Could not save: ${e instanceof Error ? e.message : 'unknown error'}`,
+        });
       }
       onProgress?.(i + 1, rows.length);
     }
 
     if (newLocalOBs.length > 0) setOpeningBalances((prev) => [...prev, ...newLocalOBs]);
-    return { success, failed, duplicates };
+    return { success, failed, duplicates, failures };
   };
 
   /* ---------- DELETE ---------- */

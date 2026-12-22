@@ -5,11 +5,12 @@ import { Loader2, CheckCircle, AlertCircle, X, Copy, Check } from 'lucide-react'
 
 interface SubdomainClaimModalProps {
     companyId: string;
-    forceOpen?: boolean;
+        forceOpen?: boolean;
+    autoOpen?: boolean; // false = khud se mat khulo (tutorial ke dauran)
     onClose?: () => void;
 }
 
-export default function SubdomainClaimModal({ companyId, forceOpen, onClose }: SubdomainClaimModalProps) {
+export default function SubdomainClaimModal({ companyId, forceOpen, autoOpen = true, onClose }: SubdomainClaimModalProps) {
     const [isVisible, setIsVisible] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
     const [copied, setCopied] = useState(false);
@@ -24,12 +25,14 @@ export default function SubdomainClaimModal({ companyId, forceOpen, onClose }: S
     const [isSaving, setIsSaving] = useState(false);
 
     // 1. Fetch Existing Data on Load
-    useEffect(() => {
+        useEffect(() => {
+        let cancelled = false;
         const checkExistingSubdomain = async () => {
             if (!companyId) return;
             try {
                 const docRef = doc(db, 'companies', companyId);
                 const docSnap = await getDoc(docRef);
+                if (cancelled) return;
 
                 if (docSnap.exists()) {
                     const data = docSnap.data();
@@ -48,19 +51,24 @@ export default function SubdomainClaimModal({ companyId, forceOpen, onClose }: S
                         }
                     }
 
-                    if (forceOpen || (!data.subdomain && !sessionStorage.getItem('subdomainDismissed'))) {
+                                       if (forceOpen || (autoOpen && !data.subdomain && !sessionStorage.getItem('subdomainDismissed'))) {
                         setIsVisible(true);
                     }
                 }
             } catch (error) {
                 console.error("Error fetching subdomain:", error);
-            } finally {
-                setIsLoading(false);
+                      } finally {
+                if (!cancelled) setIsLoading(false);
             }
         };
 
         checkExistingSubdomain();
-    }, [companyId, forceOpen]);
+        return () => { cancelled = true; };
+    }, [companyId, forceOpen, autoOpen]);
+
+    useEffect(() => {
+        if (!autoOpen && !forceOpen) setIsVisible(false);
+    }, [autoOpen, forceOpen]);
 
     // 2. Combine Prefix and Suffix dynamically
     useEffect(() => {

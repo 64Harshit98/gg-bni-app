@@ -74,6 +74,8 @@ interface GenericCartListProps<T extends CartItem> {
   focusLineId?: string | null;
   /** NEW lines: link the line to an item already in the catalogue (name box doubles as a search). */
   onAttachNewItem?: (lineId: string, item: Item) => void;
+  /** NEW lines: open the "Link to inventory item" search popup (always-visible Link button). */
+  onOpenLinkModal?: (cartItem: T) => void;
   /** Alternate unit: line ka qty-unit badlo ('base' ya alternate unit ka naam). Pass na ho to selector nahi dikhta. */
   onQtyUnitChange?: (id: string, unit: string) => void;
 }
@@ -310,6 +312,7 @@ const NewItemStrip = ({
   matcher,
   suggestion,
   onAttach,
+  onOpenLink,
   units,
   groups,
 }: {
@@ -321,6 +324,7 @@ const NewItemStrip = ({
   matcher?: ItemMatcher;
   suggestion?: Item;
   onAttach?: (picked: Item) => void;
+  onOpenLink?: () => void;
 }) => {
   const tax = item.tax ?? item.taxRate ?? 0;
   const numBox = 'w-full h-9 px-1.5 text-sm text-right border border-amber-300 rounded-sm bg-white focus:border-blue-500';
@@ -466,6 +470,20 @@ const NewItemStrip = ({
         </div>
       )}
 
+      {/* Suggestion / exact match na mile tab bhi Link ka option hamesha dikhe */}
+      {onOpenLink && !exact && !showSuggestion && (
+        <div className="mx-2.5 sm:mx-3 mb-2.5 flex items-center gap-2 px-2.5 py-2 rounded-sm bg-white border border-gray-200 text-xs text-gray-600">
+          <span className="flex-1 min-w-0 truncate">Already in your inventory?</span>
+          <button
+            type="button"
+            onClick={onOpenLink}
+            className="flex-shrink-0 h-7 px-2.5 rounded-sm bg-blue-600 text-white font-semibold hover:bg-blue-700"
+          >
+            Link
+          </button>
+        </div>
+      )}
+
       <BarcodeScanner
         isOpen={isScanOpen}
         onClose={() => setIsScanOpen(false)}
@@ -509,6 +527,7 @@ export const GenericCartList = <T extends CartItem>({
   newItemGroups,
   focusLineId,
   onAttachNewItem,
+  onOpenLinkModal,
   onQtyUnitChange,
 }: GenericCartListProps<T>) => {
   const fmt = useFormatNumber();
@@ -1067,6 +1086,7 @@ export const GenericCartList = <T extends CartItem>({
                   matcher={matcher}
                   suggestion={item.scanSuggestionId ? availableItems.find(a => a.id === item.scanSuggestionId) : undefined}
                   onAttach={onAttachNewItem ? (picked) => onAttachNewItem(item.id, picked) : undefined}
+                  onOpenLink={onOpenLinkModal ? () => onOpenLinkModal(item as T) : undefined}
                 />
               )}
               {(Array.isArray(item.priceFlag) ? item.priceFlag : item.priceFlag ? [item.priceFlag] : [])

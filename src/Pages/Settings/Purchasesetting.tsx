@@ -58,7 +58,7 @@ export interface PurchaseSettings {
     enableGodownAssignment?: boolean;
     enablePriceChangeAlert?: boolean;
     enableSupplierPricing?: boolean;
-       showDuplicateItemPrompt?: boolean;
+    showDuplicateItemPrompt?: boolean;
     duplicateItemAction?: 'increase' | 'new_line';
     enableNarration?: boolean;
     enableExtraExpense?: boolean;
@@ -86,7 +86,7 @@ export const getDefaultPurchaseSettings = (companyId: string): PurchaseSettings 
     enableGodownAssignment: false,
     enablePriceChangeAlert: true,
     enableSupplierPricing: false,
-       showDuplicateItemPrompt: true,
+    showDuplicateItemPrompt: true,
     duplicateItemAction: 'increase',
     enableNarration: false,
     enableExtraExpense: false,
@@ -366,7 +366,8 @@ const PurchaseSettingsPage: React.FC = () => {
     const showCardPos =
         settings.purchaseViewType === 'card' &&
         (secDisplay || m('selected cards position card view move to top stay in place cart'));
-    const showDisplay = showView || showSort || showCardPos;
+    const rowDupPrompt = secDisplay || m('duplicate item already in cart popup ask quantity');
+    const showDisplay = showView || showSort || showCardPos || rowDupPrompt;
 
     const secBehaviour = m('defaults behaviour extra options while recording a purchase');
     const rowBarcode = secBehaviour || m('barcode printing option print labels');
@@ -374,8 +375,7 @@ const PurchaseSettingsPage: React.FC = () => {
     const rowGodown = secBehaviour || m('godown assignment pay now stock shop warehouse');
     const rowPriceAlert = secBehaviour || m('price change alert last rate supplier rate changed');
     const rowSupplierPricing = secBehaviour || m('supplier wise fixed discount party pricing structure');
-    const rowDupPrompt = secBehaviour || m('duplicate item already in cart popup ask quantity');
-    const showBehaviour = rowBarcode || rowDisc2 || rowGodown || rowPriceAlert || rowSupplierPricing || rowDupPrompt;
+        const showBehaviour = rowBarcode || rowDisc2 || rowGodown || rowPriceAlert || rowSupplierPricing; 
 
     const secExtras = m('bill extras extra details in the pay supplier pop-up');
     const rowNarration = secExtras || m('narration note remarks on bill');
@@ -640,6 +640,44 @@ const PurchaseSettingsPage: React.FC = () => {
                                         </div>
                                     )}
 
+                                    {/* Duplicate item prompt */}
+                                    {rowDupPrompt && (
+                                        <ToggleRow
+                                            id="duplicate-item-prompt"
+                                            icon={<FiCopy size={16} />}
+                                            label="Ask when item is already in cart"
+                                            description="On: adding the same item again shows a popup to increase the quantity or add a new line. Off: no popup, and the option below is used automatically."
+                                            checked={settings.showDuplicateItemPrompt ?? true}
+                                            onChange={(checked) => handleCheckboxChange('showDuplicateItemPrompt', checked)}
+                                        />
+                                    )}
+                                    {rowDupPrompt && !(settings.showDuplicateItemPrompt ?? true) && (
+                                        <div className="grid gap-3 px-4 py-3.5 md:px-[18px]">
+                                            <div>
+                                                <OptionTitle icon={<FiCopy size={16} />}>When item is already in cart</OptionTitle>
+                                                <p className="mt-0.5 text-xs leading-[18px] text-[#5b6b86]">
+                                                    Choose what happens when the same item is added again by search or scan.
+                                                </p>
+                                            </div>
+                                            <div className="flex gap-0.5 rounded-sm border border-[#dfe6fb] bg-[#f5f7ff] p-[3px]" role="group" aria-label="When item is already in cart">
+                                                {([['increase', 'Increase quantity'], ['new_line', 'Add as new line']] as const).map(([val, label]) => {
+                                                    const active = (settings.duplicateItemAction ?? 'increase') === val;
+                                                    return (
+                                                        <button
+                                                            key={val}
+                                                            type="button"
+                                                            aria-pressed={active}
+                                                            onClick={() => handleChange('duplicateItemAction', val)}
+                                                            className={`h-9 flex-1 rounded-sm text-sm font-medium transition-colors ${FOCUS_RING} ${active ? 'bg-[#0f172b] text-white' : 'text-[#45556c] hover:text-[#0f172b]'}`}
+                                                        >
+                                                            {label}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    )}
+
                                     {/* Cart Item Sorting */}
                                     {showSort && (
                                         <div className="grid gap-3 px-4 py-3.5 md:px-[18px]">
@@ -774,42 +812,6 @@ const PurchaseSettingsPage: React.FC = () => {
                                                     checked={settings.enableSupplierPricing ?? false}
                                                     onChange={(checked) => handleCheckboxChange('enableSupplierPricing', checked)}
                                                 />
-                                            )}
-                                                                                       {rowDupPrompt && (
-                                                <ToggleRow
-                                                    id="duplicate-item-prompt"
-                                                    icon={<FiCopy size={16} />}
-                                                    label="Ask when item is already in cart"
-                                                    description="On: adding the same item again shows a popup to increase the quantity or add a new line. Off: no popup, and the option below is used automatically."
-                                                    checked={settings.showDuplicateItemPrompt ?? true}
-                                                    onChange={(checked) => handleCheckboxChange('showDuplicateItemPrompt', checked)}
-                                                />
-                                            )}
-                                            {rowDupPrompt && !(settings.showDuplicateItemPrompt ?? true) && (
-                                                <div className="grid gap-3 px-4 py-3.5 md:px-[18px]">
-                                                    <div>
-                                                        <OptionTitle icon={<FiCopy size={16} />}>When item is already in cart</OptionTitle>
-                                                        <p className="mt-0.5 text-xs leading-[18px] text-[#5b6b86]">
-                                                            Choose what happens when the same item is added again by search or scan.
-                                                        </p>
-                                                    </div>
-                                                    <div className="flex gap-0.5 rounded-[11px] border border-[#dfe6fb] bg-[#f5f7ff] p-[3px]" role="group" aria-label="When item is already in cart">
-                                                        {([['increase', 'Increase quantity'], ['new_line', 'Add as new line']] as const).map(([val, label]) => {
-                                                            const active = (settings.duplicateItemAction ?? 'increase') === val;
-                                                            return (
-                                                                <button
-                                                                    key={val}
-                                                                    type="button"
-                                                                    aria-pressed={active}
-                                                                    onClick={() => handleChange('duplicateItemAction', val)}
-                                                                    className={`h-9 flex-1 rounded-sm text-sm font-medium transition-colors ${FOCUS_RING} ${active ? 'bg-[#0f172b] text-white' : 'text-[#45556c] hover:text-[#0f172b]'}`}
-                                                                >
-                                                                    {label}
-                                                                </button>
-                                                            );
-                                                        })}
-                                                    </div>
-                                                </div>
                                             )}
                                         </SettingsCard>
                                     )}

@@ -2654,6 +2654,7 @@ const PurchasePage: React.FC = () => {
                   newItemGroups={newItemGroupOptions}
                   focusLineId={focusLineId}
                   onAttachNewItem={isTutorialActive ? undefined : handleAttachNewItem}
+                  onOpenLinkModal={isTutorialActive ? undefined : (cartItem) => handleOpenLinkModal(cartItem as PurchaseItem)}
                 />
               </div>
 

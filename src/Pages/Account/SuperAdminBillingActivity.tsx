@@ -375,7 +375,8 @@ export default function SuperAdminBillingActivity() {
         {/* Header */}
         <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight">Super Admin Overview</h1>
+                        <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight">Usage Activity</h1>
+            <p className="text-sm text-gray-500 mt-1">Which companies are actually billing in Sellar, and who has gone quiet.</p>
             {fetchedAt && (
               <p className="text-sm text-gray-500 mt-1">
                 Last updated <span className="font-semibold text-gray-700">{formatRelative(fetchedAt)}</span>

@@ -5,7 +5,8 @@ import { useAuth } from '../../context/auth-context';
 import PageLoader from '../../Components/PageLoader';
 import type { AdminCompany, RangeKey } from './superAdmin/data';
 import { DAY_MS, ageText, downloadCsv, fmtDate, fmtDateTime, last10, loadCompanies, rangeFor, toDate, waLink } from './superAdmin/data';
-import { Alert, Btn, Card, Chip, EmptyRow, Field, LinkBtn, PageHeader, PageShell, RangeTabs, SearchBox, SelectBox, StatCard, inputCls } from './superAdmin/ui';
+import { Alert, Btn, Card, Chip, EmptyRow, Field, LinkBtn, PageHeader, PageShell, RangeTabs, SearchBox, SelectBox, inputCls } from './superAdmin/ui';
+import { StatusTabs } from './StatusTabs';
 
 type QueryStatus = 'new' | 'contacted' | 'issue' | 'converted' | 'not_interested';
 
@@ -80,7 +81,8 @@ const WebsiteLeadsDashboard: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState('all');
   const [sortKey, setSortKey] = useState<'oldest_unreplied' | 'newest' | 'oldest'>('oldest_unreplied');
   const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showMore, setShowMore] = useState(false);
 
   const range = useMemo(() => rangeFor(rangeKey, custom), [rangeKey, custom]);
 
@@ -176,17 +178,22 @@ const WebsiteLeadsDashboard: React.FC = () => {
         </>}
       />
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
-        {(['new', 'contacted', 'issue', 'converted', 'not_interested'] as QueryStatus[]).map(s => {
-          const n = s === 'new' ? stats.new : s === 'contacted' ? stats.contacted : s === 'issue' ? stats.issue : s === 'converted' ? stats.converted : stats.notInterested;
-          return (
-            <StatCard key={s} dot={STATUS_META[s].dot} label={STATUS_META[s].label} value={n}
-              sub={s === 'converted' ? `${total ? Math.round((n / total) * 100) : 0}% of queries` : STATUS_META[s].sub}
-              active={statusFilter === s} onClick={() => setStatusFilter(f => f === s ? 'all' : s)} />
-          );
-        })}
-        <StatCard dot="bg-violet-600" label="Avg. first reply" value={fmtHours(stats.avgH)} sub="target: under 2 hrs"
-          valueCls={stats.avgH !== null && stats.avgH > 2 ? 'text-red-600' : 'text-gray-900'} />
+           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-4">
+        <StatusTabs
+          value={statusFilter}
+          onChange={k => setStatusFilter(f => (f === k ? 'all' : k))}
+          items={[
+            { key: 'all', label: 'All', count: total },
+            { key: 'new', label: 'New', count: stats.new },
+            { key: 'contacted', label: 'In talk', count: stats.contacted },
+            { key: 'issue', label: 'Issue', count: stats.issue },
+            { key: 'converted', label: `Converted${total ? ` · ${Math.round((stats.converted / total) * 100)}%` : ''}`, count: stats.converted },
+            { key: 'not_interested', label: 'Not interested', count: stats.notInterested },
+          ]}
+        />
+        <span className={`text-sm ${stats.avgH !== null && stats.avgH > 2 ? 'text-red-600 font-semibold' : 'text-gray-600'}`}>
+          Avg. first reply {fmtHours(stats.avgH)} <span className="text-gray-400">· target under 2 hrs</span>
+        </span>
       </div>
 
       {stats.stale > 0 && (
@@ -199,20 +206,25 @@ const WebsiteLeadsDashboard: React.FC = () => {
         <Card>
           <div className="p-4 flex flex-col md:flex-row gap-3 md:items-center border-b border-gray-200">
             <SearchBox className="flex-1" value={search} onChange={setSearch} placeholder="Search name, phone, email…" />
-            <div className="grid grid-cols-2 sm:flex gap-2">
+                        <div className="grid grid-cols-2 sm:flex gap-2">
               {types.length > 0 && (
                 <SelectBox label="Type" value={typeFilter} onChange={setTypeFilter}>
                   <option value="all">All types</option>
                   {types.map(t => <option key={t} value={t}>{t}</option>)}
                 </SelectBox>
               )}
+              <Btn onClick={() => setShowMore(v => !v)}>More filters {showMore ? '▲' : '▼'}</Btn>
+            </div>
+          </div>
+          {showMore && (
+            <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex flex-wrap gap-2">
               <SelectBox label="Sort" value={sortKey} onChange={v => setSortKey(v as any)}>
                 <option value="oldest_unreplied">Oldest unreplied</option>
                 <option value="newest">Newest</option>
                 <option value="oldest">Oldest</option>
               </SelectBox>
             </div>
-          </div>
+          )}
           <div className={`hidden md:grid ${hasSource ? 'grid-cols-[1.6fr_1fr_1fr_0.9fr_0.9fr]' : 'grid-cols-[1.8fr_1fr_1fr_1fr]'} gap-3 px-4 py-2.5 bg-gray-50 text-[11px] font-bold uppercase tracking-wider text-gray-500 border-b border-gray-200`}>
             <span>From</span><span>Type</span>{hasSource && <span>Source page</span>}<span>Waiting</span><span>Status</span>
           </div>

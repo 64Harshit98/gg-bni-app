@@ -88,7 +88,8 @@ const SuperAdminWhatsapp: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [healthFilter, setHealthFilter] = useState<'all' | Health | 'requested'>('all');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showPlans, setShowPlans] = useState(false);
 
   useEffect(() => {
     const load = async () => {
@@ -332,7 +333,7 @@ const SuperAdminWhatsapp: React.FC = () => {
                   </div>
                   <div className="hidden md:block w-20 text-right">
                     <button className="text-sm font-semibold text-blue-600 hover:underline">
-                      {r.health === 'failing' ? 'Fix' : r.health === 'not_set_up' ? 'Set up' : 'Manage'}
+                                            {r.requested !== null ? 'Activate' : r.health === 'failing' ? 'Fix' : r.health === 'not_set_up' ? 'Set up' : 'Manage'}
                     </button>
                   </div>
                 </div>
@@ -341,7 +342,8 @@ const SuperAdminWhatsapp: React.FC = () => {
             <p className="px-4 py-3 text-sm text-gray-600">Showing {Math.min(filtered.length, 100)} of {filtered.length}</p>
           </Card>
 
-          <div>
+                    <Btn onClick={() => setShowPlans(v => !v)}>WhatsApp plans & prices {showPlans ? '▲' : '▼'}</Btn>
+          {showPlans && <div>
             <h2 className="text-lg font-medium text-gray-900 mb-2">Sellar WhatsApp plans</h2>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {SELLAR_WHATSAPP_PLANS.map(p => (
@@ -371,7 +373,7 @@ const SuperAdminWhatsapp: React.FC = () => {
               ))}
             </div>
             <p className="text-xs text-gray-500 mt-2">Prices excl. GST. Set in <span className="font-mono">SellarWhatsappPlans.ts</span> and <span className="font-mono">functions/lib/index.js</span> (WHATSAPP_PLANS) — keep both in sync. Sellar-number plans activate automatically; official plans unlock the company's setup guide, and you still connect their Snapto details here.</p>
-          </div>
+           </div>}
         </div>
 
         {selected

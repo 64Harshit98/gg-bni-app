@@ -13,7 +13,8 @@ import {
   companyStatus, daysUntil, downloadCsv, estimateMrr, fmtDate, fmtMoney, fmtShortDate, invalidateAdminCache,
   isPaying, loadCompanies, loadPaidOrders, looksLikeTest, planLabel,
 } from './superAdmin/data';
-import { Alert, Btn, Card, Chip, Pager, PageHeader, PageShell, SearchBox, SelectBox, StatCard, EmptyRow } from './superAdmin/ui';
+import { Alert, Btn, Card, Chip, Pager, PageHeader, PageShell, SearchBox, SelectBox, EmptyRow } from './superAdmin/ui';
+import { StatusTabs } from './StatusTabs';
 
 type CardFilter = 'all' | 'active' | 'expiring' | 'expired' | 'trial' | 'test';
 type ExpiresFilter = 'any' | '7d' | '30d' | 'expired' | 'suspicious';
@@ -53,6 +54,7 @@ const SuperAdminCompanies: React.FC = () => {
   const [menuId, setMenuId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [bulkSending, setBulkSending] = useState(false);
+  const [showMore, setShowMore] = useState(false);
 
   useEffect(() => {
     Promise.all([loadCompanies(true), loadPaidOrders(true)])
@@ -240,9 +242,13 @@ const SuperAdminCompanies: React.FC = () => {
   };
 
   const deleteCompany = async (c: AdminCompany) => {
-    if (!window.confirm(
-      `🛑 WARNING: This will permanently delete ${c.name}, ALL its data, and ALL its users from Firebase Authentication. This cannot be undone. Are you sure?`
-    )) return;
+    const typed = window.prompt(
+      `🛑 This permanently deletes ${c.name}, ALL its data and ALL its users from Firebase Authentication. This cannot be undone.\n\nType the company name to confirm:`
+    );
+    if (typed === null || typed.trim() !== c.name.trim()) {
+      if (typed !== null) alert('Name did not match. Nothing was deleted.');
+      return;
+    }
     setBusyId(c.id);
     try {
       const fn = httpsCallable(getFunctions(), 'deleteCompanyData');
@@ -289,22 +295,23 @@ const SuperAdminCompanies: React.FC = () => {
         />
 
         {/* ── STAT CARDS ── */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
-          <StatCard dot="bg-gray-500" label="All companies" value={stats.all}
-            sub={stats.suspectedTests ? `${stats.suspectedTests} look like tests` : `${stats.tests} marked as test`}
-            active={cardFilter === 'all'} onClick={() => setCardFilter('all')} />
-          <StatCard dot="bg-green-600" label="Active" value={stats.active}
-            sub={stats.all ? `${Math.round((stats.active / stats.all) * 100)}% of total` : '—'}
-            active={cardFilter === 'active'} onClick={() => toggleCard('active')} />
-          <StatCard dot="bg-amber-500" label="Expiring · 7 days" value={stats.expiring}
-            sub={stats.nextExpiry ? `Next: ${fmtShortDate(stats.nextExpiry)}` : 'None this week'}
-            active={cardFilter === 'expiring'} onClick={() => toggleCard('expiring')} />
-          <StatCard dot="bg-red-600" label="Expired" value={stats.expired} sub="Win-back list"
-            active={cardFilter === 'expired'} onClick={() => toggleCard('expired')} />
-          <StatCard dot="bg-blue-600" label="On trial" value={stats.trial} sub="Not expired yet"
-            active={cardFilter === 'trial'} onClick={() => toggleCard('trial')} />
-          <StatCard dot="bg-gray-400" label="Test accounts" value={stats.tests} sub="Hidden from counts"
-            active={cardFilter === 'test'} onClick={() => toggleCard('test')} />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-4">
+          <StatusTabs
+            value={cardFilter}
+            onChange={toggleCard}
+            items={[
+              { key: 'all', label: 'All', count: stats.all },
+              { key: 'active', label: 'Active', count: stats.active },
+              { key: 'expiring', label: 'Expiring · 7 days', count: stats.expiring, alert: stats.expiring > 0 },
+              { key: 'expired', label: 'Expired', count: stats.expired },
+              { key: 'trial', label: 'Trial', count: stats.trial },
+              { key: 'test', label: 'Test accounts', count: stats.tests },
+            ]}
+          />
+          <span className="text-sm text-gray-600">
+            {stats.nextExpiry ? `Next renewal: ${fmtShortDate(stats.nextExpiry)}` : 'No renewals this week'}
+            {stats.suspectedTests > 0 && ` · ${stats.suspectedTests} look like tests`}
+          </span>
         </div>
 
         {stats.check > 0 && (
@@ -368,6 +375,11 @@ const SuperAdminCompanies: React.FC = () => {
                 <option value="all">All plans</option>
                 {Object.values(PLANS).map(p => <option key={p} value={p}>{PLAN_META[p].label}</option>)}
               </SelectBox>
+              <Btn onClick={() => setShowMore(v => !v)}>More filters {showMore ? '▲' : '▼'}</Btn>
+            </div>
+          </div>
+          {(showMore || expiresFilter !== 'any' || sortKey !== 'expiry_asc' || showTest) && (
+            <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex flex-wrap gap-2 items-center">
               <SelectBox label="Expires" value={expiresFilter} onChange={v => setExpiresFilter(v as ExpiresFilter)}>
                 <option value="any">Any time</option>
                 <option value="7d">Within 7 days</option>
@@ -381,12 +393,12 @@ const SuperAdminCompanies: React.FC = () => {
                 <option value="newest">Newest signup</option>
                 <option value="name">Name A–Z</option>
               </SelectBox>
-              <label className="flex items-center gap-2 px-3 py-2 border border-gray-200 rounded-lg text-sm text-gray-700 cursor-pointer whitespace-nowrap">
+              <label className="flex items-center gap-2 px-3 py-2 border border-gray-200 rounded-lg text-sm text-gray-700 cursor-pointer whitespace-nowrap bg-white">
                 <input type="checkbox" checked={showTest} onChange={e => setShowTest(e.target.checked)} />
                 Show test
               </label>
             </div>
-          </div>
+          )}
 
           <div className="hidden md:grid grid-cols-[40px_minmax(0,2.2fr)_1fr_1fr_1.2fr_1fr_auto] gap-3 px-4 py-2.5 bg-gray-50 text-[11px] font-bold uppercase tracking-wider text-gray-500 border-b border-gray-200">
             <span /><span>Company</span><span>Plan</span><span>Status</span><span>Expires</span><span>Last payment</span>
@@ -509,8 +521,7 @@ const CompanyRow: React.FC<CompanyRowProps> = ({
       </div>
 
       {expanded && (
-        <ExpandedPanel company={c} orders={orders} busy={busy} onApplyExpiry={onApplyExpiry}
-          onChangePlan={onChangePlan} onToggleTest={onToggleTest} onToggleSuspend={onToggleSuspend} />
+        <ExpandedPanel company={c} orders={orders} busy={busy} onApplyExpiry={onApplyExpiry} onChangePlan={onChangePlan} />
       )}
     </div>
   );
@@ -522,9 +533,7 @@ const ExpandedPanel: React.FC<{
   busy: boolean;
   onApplyExpiry: (d: Date) => Promise<boolean>;
   onChangePlan: (pack: string, isTrial: boolean) => Promise<boolean>;
-  onToggleTest: () => void;
-  onToggleSuspend: () => void;
-}> = ({ company: c, orders, busy, onApplyExpiry, onChangePlan, onToggleTest, onToggleSuspend }) => {
+}> = ({ company: c, orders, busy, onApplyExpiry, onChangePlan }) => {
   const [months, setMonths] = useState(3);
   const [exactDate, setExactDate] = useState('');
   const [editingPlan, setEditingPlan] = useState(false);
@@ -616,12 +625,9 @@ const ExpandedPanel: React.FC<{
           </Btn>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Btn onClick={() => setEditingPlan(v => !v)}>Change plan</Btn>
-          <Btn onClick={onToggleTest}>{c.isTestAccount ? 'Unmark test' : 'Mark as test'}</Btn>
-          <Btn variant={c.validity === 'active' ? 'danger' : 'green'} onClick={onToggleSuspend}>
-            {c.validity === 'active' ? 'Suspend' : 'Reactivate'}
-          </Btn>
+          <span className="text-xs text-gray-500">Mark as test, Suspend and Delete are in the ⋯ menu on the row.</span>
         </div>
       </div>
 

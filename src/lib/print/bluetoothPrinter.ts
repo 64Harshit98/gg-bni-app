@@ -20,6 +20,8 @@ import { safeGet, safeRemove, safeSet } from '../safeStorage';
 
 /** 48mm print head at 203 dpi. */
 export const HEAD_DOTS = 384;
+/** 72mm print head on 80mm (3-inch) printers. */
+export const HEAD_DOTS_80 = 576;
 const ROW_BYTES = HEAD_DOTS / 8;
 const DOTS_PER_MM = 8;
 
@@ -39,9 +41,9 @@ const SIDE_CROP_MM = 1.5;
 // Dots → ESC/POS bytes
 
 /** RGBA pixels (HEAD_DOTS wide) → printer rows: 1 bit per dot, leftmost dot in the top bit, 1 = black. */
-export const packRows = (rgba: ArrayLike<number>, rows: number): Uint8Array => {
-    const out = new Uint8Array(rows * ROW_BYTES);
-    for (let i = 0; i < rows * HEAD_DOTS; i++) {
+export const packRows = (rgba: ArrayLike<number>, rows: number, headDots: number = HEAD_DOTS): Uint8Array => {
+    const out = new Uint8Array(rows * (headDots / 8));
+    for (let i = 0; i < rows * headDots; i++) {
         const p = i * 4;
         const light = 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
         if (light < BLACK_BELOW) out[i >> 3] |= 0x80 >> (i & 7);
@@ -57,10 +59,10 @@ const feedDots = (dots: number): number[] => {
 };
 
 /** Packed rows → a full print job: reset, the picture (blank space fed, not sent), then feed to the tear bar. */
-export const buildPrintJob = (packed: Uint8Array): Uint8Array => {
-    const rows = packed.length / ROW_BYTES;
+export const buildPrintJob = (packed: Uint8Array, rowBytes: number = ROW_BYTES): Uint8Array => {
+    const rows = packed.length / rowBytes;
     const isBlank = (y: number) => {
-        for (let i = y * ROW_BYTES; i < (y + 1) * ROW_BYTES; i++) if (packed[i]) return false;
+        for (let i = y * rowBytes; i < (y + 1) * rowBytes; i++) if (packed[i]) return false;
         return true;
     };
     let top = 0;
@@ -87,8 +89,8 @@ export const buildPrintJob = (packed: Uint8Array): Uint8Array => {
             if (blankRun >= MIN_BLANK_ROWS) { n -= blankRun; break; }
         }
         // GS v 0 : raster picture, ROW_BYTES wide and n rows tall
-        parts.push([0x1d, 0x76, 0x30, 0, ROW_BYTES, 0, n & 255, n >> 8]);
-        parts.push(packed.subarray(y * ROW_BYTES, (y + n) * ROW_BYTES));
+                parts.push([0x1d, 0x76, 0x30, 0, rowBytes, 0, n & 255, n >> 8]);
+        parts.push(packed.subarray(y * rowBytes, (y + n) * rowBytes));
         y += n;
     }
     parts.push(feedDots(END_FEED_MM * DOTS_PER_MM));
@@ -99,11 +101,51 @@ export const buildPrintJob = (packed: Uint8Array): Uint8Array => {
     return job;
 };
 
+/** Thermal heads can't print grey, so the watermark is a sparse dot pattern over the packed bill. */
+const stampWatermark = (packed: Uint8Array, headDots: number): void => {
+    const rowBytes = headDots / 8;
+    const first = packed.findIndex(b => b !== 0);
+    if (first < 0) return;
+    let last = packed.length - 1;
+    while (!packed[last]) last--;
+    // Center on the printed content, not on the full PDF page
+    const top = Math.floor(first / rowBytes);
+    const height = Math.floor(last / rowBytes) + 1 - top;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = headDots;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+
+    const text = 'SELLAR.IN';
+    ctx.font = 'bold 100px Arial';
+    const widthPerPx = ctx.measureText(text).width / 100;
+    // Largest size at which the 45° text still fits
+    const size = (0.9 * Math.min(headDots, height)) / ((widthPerPx + 0.75) * Math.SQRT1_2);
+    ctx.font = `bold ${size}px Arial`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.translate(headDots / 2, height / 2);
+    ctx.rotate(-Math.PI / 4);
+    ctx.fillText(text, 0, 0);
+
+    const { data } = ctx.getImageData(0, 0, headDots, height);
+    // Every 3rd dot in both directions; a smaller step prints darker
+    for (let y = 0; y < height; y += 3) {
+        for (let x = 0; x < headDots; x += 3) {
+            if (data[(y * headDots + x) * 4 + 3] > 127) {
+                packed[(top + y) * rowBytes + (x >> 3)] |= 0x80 >> (x & 7);
+            }
+        }
+    }
+};
+
 // ---------------------------------------------------------------------------
 // PDF → print job
 
 /** Turn a 58mm receipt PDF into the bytes the printer needs. */
-export const pdfToPrintJob = async (pdfBlob: Blob): Promise<Uint8Array> => {
+export const pdfToPrintJob = async (pdfBlob: Blob, headDots: number = HEAD_DOTS, watermark: boolean = false): Promise<Uint8Array> => {
     const { pdfjsLib, ensureSharedPdfWorker } = await import('../pdfjs');
     ensureSharedPdfWorker();
     const task = pdfjsLib.getDocument({ data: await pdfBlob.arrayBuffer() });
@@ -114,21 +156,23 @@ export const pdfToPrintJob = async (pdfBlob: Blob): Promise<Uint8Array> => {
             const page = await pdf.getPage(n);
             const base = page.getViewport({ scale: 1 });
             const cropPt = (SIDE_CROP_MM * 72) / 25.4;
-            const scale = HEAD_DOTS / (base.width - cropPt * 2);
+                        const scale = headDots / (base.width - cropPt * 2);
             const viewport = page.getViewport({ scale, offsetX: -cropPt * scale });
             const canvas = document.createElement('canvas');
-            canvas.width = HEAD_DOTS;
+            canvas.width = headDots;
             canvas.height = Math.ceil(base.height * scale);
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
             if (!ctx) throw new Error('Canvas not available');
             await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-            pages.push(packRows(ctx.getImageData(0, 0, HEAD_DOTS, canvas.height).data, canvas.height));
+                                    const packed = packRows(ctx.getImageData(0, 0, headDots, canvas.height).data, canvas.height, headDots);
+            if (watermark) stampWatermark(packed, headDots);
+            pages.push(packed);
             canvas.width = canvas.height = 0;
         }
         const all = new Uint8Array(pages.reduce((sum, p) => sum + p.length, 0));
         let at = 0;
         for (const p of pages) { all.set(p, at); at += p.length; }
-        return buildPrintJob(all);
+             return buildPrintJob(all, headDots / 8);
     } finally {
         void task.destroy().catch(() => undefined);
     }

@@ -294,14 +294,12 @@ export const BillDetail: React.FC<BillDetailProps> = ({
         )}
 
         {onReturn && (
-          <ShowWrapper requiredPermission={Permissions.HiddenProFeatures}>
-            <button
-              onClick={(e) => { e.stopPropagation(); onReturn(invoice); }}
-              className={`${BTN_SECONDARY} xl:px-3`}
-            >
-              Return
-            </button>
-          </ShowWrapper>
+          <button
+            onClick={(e) => { e.stopPropagation(); onReturn(invoice); }}
+            className={`${BTN_SECONDARY} xl:px-3`}
+          >
+            Return
+          </button>
         )}
 
         {onEdit && (

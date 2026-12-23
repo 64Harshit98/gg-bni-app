@@ -300,23 +300,49 @@ export const ItemGroupViewModal: React.FC<ItemGroupViewModalProps> = ({
             />
           </label>
 
-          {selectedIds.size > 0 && (
-            <div className="shrink-0 flex items-center gap-2 px-3 py-2 rounded-sm bg-green-50 border border-green-200 text-sm">
-              <span className="font-semibold text-green-800">{selectedIds.size} selected</span>
-              <div className="ml-auto w-44 sm:w-56">
-                <SearchableSelect
-                  options={moveOptions}
-                  value=""                       // always empty: picking an option moves immediately
-                  onChange={(v) => v && setPendingTarget(v)}
-                  placeholder={moving ? 'Moving…' : 'Move to group'}
-                  searchPlaceholder="Search group"
-                  emptyText="No groups found."
-                  disabled={moving}
-                  searchThreshold={5}
-                  theme={selectTheme}
+          {(rows.length > 0 || selectedIds.size > 0) && (
+            <div className={`shrink-0 flex items-center gap-2 px-3 py-2 min-h-[54px] rounded-sm border text-sm ${selectedIds.size > 0 ? 'bg-green-50 border-green-200' : 'bg-gray-50 border-gray-200 lg:hidden'}`}>
+              {/* Phone: select all */}
+              <label className="lg:hidden flex items-center gap-2 h-9 flex-shrink-0 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={toggleAllVisible}
+                  disabled={rows.length === 0}
+                  className="w-5 h-5 accent-green-600"
                 />
-              </div>
-              <button onClick={() => setSelectedIds(new Set())} className="h-9 px-2 text-slate-600 hover:underline">Clear</button>
+                <span className={`font-semibold whitespace-nowrap ${selectedIds.size > 0 ? 'text-green-800' : 'text-slate-700'}`}>
+                  {selectedIds.size > 0 ? `${selectedIds.size} selected` : 'Select all'}
+                </span>
+              </label>
+
+              {selectedIds.size > 0 && (
+                <>
+                  {/* Desktop: count */}
+                  <span className="hidden lg:inline font-semibold text-green-800">{selectedIds.size} selected</span>
+                  <div className="ml-auto flex-1 min-w-0 lg:flex-none lg:w-56">
+                    <SearchableSelect
+                      options={moveOptions}
+                      value=""
+                      onChange={(v) => v && setPendingTarget(v)}
+                      placeholder={moving ? 'Moving…' : 'Move to group'}
+                      searchPlaceholder="Search group"
+                      emptyText="No groups found."
+                      disabled={moving}
+                      searchThreshold={5}
+                      theme={selectTheme}
+                    />
+                  </div>
+                  <button
+                    onClick={() => setSelectedIds(new Set())}
+                    aria-label="Clear selection"
+                    className="h-9 px-1 lg:px-2 flex-shrink-0 text-slate-600 hover:underline"
+                  >
+                    <FiX size={18} className="lg:hidden" />
+                    <span className="hidden lg:inline">Clear</span>
+                  </button>
+                </>
+              )}
             </div>
           )}
           {moveError && <p className="text-xs text-red-600 shrink-0">{moveError}</p>}
@@ -393,7 +419,7 @@ export const ItemGroupViewModal: React.FC<ItemGroupViewModalProps> = ({
               {/* Phone: cards */}
               <div className="lg:hidden flex flex-col gap-2.5">
                 {rows.map(r => (
-                  <div key={r.item.id} className={`rounded-sm border shadow-sm px-3.5 py-3 bg-white flex flex-col gap-2.5 ${r.hasPurchase ? 'border-gray-200' : 'border-amber-400'}`}>
+                  <div key={r.item.id} className={`rounded-sm border shadow-sm px-3.5 py-3 flex flex-col gap-2.5 ${selectedIds.has(r.item.id) ? 'bg-green-50' : 'bg-white'} ${r.hasPurchase ? 'border-gray-200' : 'border-amber-400'}`}>
                     <div className="flex items-center gap-2.5">
                       <input type="checkbox" aria-label={`Select ${r.item.name}`} checked={selectedIds.has(r.item.id)} onChange={() => toggleOne(r.item.id)} className="w-5 h-5 accent-green-600 flex-shrink-0" />
                       <span className={`w-8 h-8 flex-shrink-0 inline-flex items-center justify-center rounded-sm text-[11px] font-semibold ${theme.primarySoftBg ?? 'bg-blue-50'} ${theme.primaryText}`}>{initials(r.item.name)}</span>

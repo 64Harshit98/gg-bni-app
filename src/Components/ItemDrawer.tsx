@@ -162,6 +162,12 @@ const BTN_SECONDARY =
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--dr-primary) focus-visible:ring-offset-2 ' +
     'disabled:pointer-events-none disabled:opacity-45';
 
+// Small "+ Add ..." button that sits in a card header (same look as Add Item)
+const ADD_BTN_CLS =
+    'inline-flex h-8 shrink-0 items-center gap-1 rounded-sm px-2.5 text-[13px] font-medium text-(--dr-primary) ' +
+    'hover:bg-(--dr-sunken) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--dr-primary) ' +
+    'disabled:cursor-not-allowed disabled:opacity-45';
+
 type Tone = 'blue' | 'green' | 'amber' | 'magenta';
 const TONE_CLS: Record<Tone, string> = {
     blue: 'bg-(--dr-soft) text-(--dr-primary)',
@@ -170,10 +176,10 @@ const TONE_CLS: Record<Tone, string> = {
     magenta: 'bg-[#ffe8f8] text-[#c4009a]',
 };
 
-type CardKey = 'details' | 'pricing' | 'stock' | 'variants' | 'custom';
-// Only Details + Pricing start open. Everything else is one tap away.
+type CardKey = 'details' | 'pricing' | 'tiers' | 'slabs' | 'addons' | 'tax' | 'stock' | 'organise' | 'custom';
 const DEFAULT_OPEN: Record<CardKey, boolean> = {
-    details: true, pricing: true, stock: false, variants: false, custom: false,
+    details: true, pricing: true, tiers: false, slabs: false, addons: false,
+    tax: false, stock: false, organise: false, custom: false,
 };
 
 const SectionCard: React.FC<{
@@ -187,36 +193,46 @@ const SectionCard: React.FC<{
     onToggle?: () => void;
     /** amber pill, shown only while collapsed (e.g. "Required") */
     badge?: string;
-}> = ({ icon, tone = 'blue', title, hint, children, open = true, onToggle, badge }) => {
-    const head = (
+    /** button shown in the header, e.g. "+ Add option" */
+    action?: React.ReactNode;
+}> = ({ icon, tone = 'blue', title, hint, children, open = true, onToggle, badge, action }) => {
+    const lead = (
         <>
             <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-sm ${TONE_CLS[tone]}`}>{icon}</span>
-            <b className="text-[15px] font-semibold text-[#0f172b]">{title}</b>
+            <b className="whitespace-nowrap text-[15px] font-semibold text-[#0f172b]">{title}</b>
             {!open && badge && (
                 <span className="inline-flex h-5 items-center rounded-full bg-[#fff3dd] px-2 text-[11px] font-semibold text-[#bb4d00]">{badge}</span>
             )}
-            <span className="ml-auto flex min-w-0 items-center gap-2">
-                {hint && <small className="truncate text-xs text-[#5b6b86]">{hint}</small>}
-                {onToggle && (
-                    <FiChevronDown size={18} className={`shrink-0 text-[#5b6b86] transition-transform ${open ? 'rotate-180' : ''}`} />
-                )}
-            </span>
+            {hint && <small className="ml-auto min-w-0 truncate text-xs text-[#5b6b86]">{hint}</small>}
         </>
     );
     return (
         <section className="rounded-sm border border-(--dr-line) bg-white shadow-[0_1px_2px_rgba(21,48,140,0.05),0_2px_6px_rgba(21,48,140,0.06)] overflow-hidden">
-            {onToggle ? (
-                <button
-                    type="button"
-                    onClick={onToggle}
-                    aria-expanded={open}
-                    className={`flex w-full items-center gap-2.5 px-4 py-3 text-left hover:bg-(--dr-sunken) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(--dr-primary) ${open ? 'border-b border-(--dr-line)' : ''}`}
-                >
-                    {head}
-                </button>
-            ) : (
-                <div className="flex items-center gap-2.5 px-4 py-3 border-b border-(--dr-line)">{head}</div>
-            )}
+            <div className={`flex items-center gap-2 px-4 py-3 ${open ? 'border-b border-(--dr-line)' : ''}`}>
+                {onToggle ? (
+                    <button
+                        type="button"
+                        onClick={onToggle}
+                        aria-expanded={open}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--dr-primary)"
+                    >
+                        {lead}
+                    </button>
+                ) : (
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">{lead}</div>
+                )}
+                {action}
+                {onToggle && (
+                    <button
+                        type="button"
+                        onClick={onToggle}
+                        aria-label={`${open ? 'Collapse' : 'Expand'} ${title}`}
+                        className="grid h-6 w-6 shrink-0 place-items-center rounded-sm text-[#5b6b86] hover:bg-(--dr-sunken) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--dr-primary)"
+                    >
+                        <FiChevronDown size={18} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
+                    </button>
+                )}
+            </div>
             {open && <div className="p-4">{children}</div>}
         </section>
     );
@@ -305,12 +321,12 @@ const ImagePreview: React.FC<{ imageUrl: string | null; alt: string }> = ({ imag
 
 const UNIT_OPTIONS = [
     { value: '', label: 'Select Unit' },
-    { value: 'pcs', label: 'Pieces (1)' },
-    { value: 'box', label: 'Box (10)' },
+    { value: 'pcs', label: 'Pieces (1 pcs)' },
+    { value: 'box', label: 'Box (10 pcs)' },
     { value: 'pkt', label: 'Packet (Custom)' },
-    { value: 'doz', label: 'Dozen (12)' },
-    { value: 'qt', label: 'Quintal (100)' },
-    { value: 'ton', label: 'Ton (1000)' },
+    { value: 'doz', label: 'Dozen (12 pcs)' },
+    { value: 'qt', label: 'Quintal (100 pcs)' },
+    { value: 'ton', label: 'Ton (1000 pcs)' },
     { value: 'kg', label: 'Kilograms (1 kg)' },
     { value: 'gm', label: 'Grams (1 gm)' },
     { value: 'ltr', label: 'Litres (1 ltr)' },
@@ -900,44 +916,61 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
         }
 
         // 👇 NEW — same validation jaisi ItemAdd.tsx mein hai
-        const activeTiers = enablePriceTiers ? priceTiers.map(fromPriceTierForm) : [];
+        // Completely empty options (added but never filled) are ignored, same as Add Item
+        const isTierEmpty = (t: PriceTierForm) =>
+            !String(t.label ?? '').trim() &&
+            !String(t.quantity ?? '').trim() &&
+            !String(t.mrp ?? '').trim() &&
+            !String(t.salesPrice ?? '').trim() &&
+            !String(t.purchasePrice ?? '').trim() &&
+            !String(t.barcode ?? '').trim();
+        const activeTiers = enablePriceTiers
+            ? priceTiers.filter(t => !isTierEmpty(t)).map(fromPriceTierForm)
+            : [];
         for (const tier of activeTiers) {
             if (!tier.label.trim()) {
-                openCard('variants');
+                openCard('tiers');
                 setModal({ message: 'Every pricing option needs a label (e.g. "Box of 10").', type: State.ERROR });
                 return;
             }
             if (!tier.quantity || tier.quantity <= 0) {
+                openCard('tiers');
                 setModal({ message: `Pricing option "${tier.label}" needs a valid quantity.`, type: State.ERROR });
                 return;
             }
             if (tier.mrp === 0 && tier.salesPrice === 0) {
+                openCard('tiers');
                 setModal({ message: `Pricing option "${tier.label}" needs either MRP or Sales Price.`, type: State.ERROR });
                 return;
             }
         }
         const allTierBarcodes = activeTiers.map(t => t.barcode?.trim()).filter(Boolean);
         if (new Set(allTierBarcodes).size !== allTierBarcodes.length) {
+            openCard('tiers');
             setModal({ message: 'Two pricing options cannot share the same barcode.', type: State.ERROR });
             return;
         }
         if (allTierBarcodes.includes(String(formData.barcode || '').trim())) {
+            openCard('tiers');
             setModal({ message: 'A pricing option barcode cannot be the same as the item barcode.', type: State.ERROR });
             return;
         }
 
         const activeSlabs = enableQuantitySlabs ? quantitySlabs : [];
         if (activeSlabs.length > 0 && activeTiers.length > 0) {
+            openCard('slabs'); openCard('tiers');
             setModal({ message: 'Use either Pricing Options or Quantity Pricing, not both.', type: State.ERROR });
             return;
         }
         const slabError = validateQuantitySlabs(activeSlabs, currentMRP);
         if (slabError) {
+            openCard('slabs');
             setModal({ message: slabError, type: State.ERROR });
             return;
         }
         const customError = enableCustomFields ? validateCustomFields(customFields) : null;
         if (customError) {
+            openCard('custom');
             setModal({ message: customError, type: State.ERROR });
             return;
         }
@@ -1465,15 +1498,10 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                 <span className={LABEL_CLS}>More photos</span>
                                                 <span className="truncate text-[11px] text-[#5b6b86]">Shown in the catalogue slider</span>
                                             </div>
-                                            {/* Thumbnails + a small "Add" tile at the end (was a full-width button) */}
-                                            <div className="flex flex-wrap gap-2">
-                                                <label
-                                                    title="Add photos"
-                                                    className={`order-last grid h-14 w-14 shrink-0 cursor-pointer place-items-center rounded-sm border border-dashed border-[#7a8aa3] bg-(--dr-sunken) text-[#45556c] hover:bg-white ${isSaving ? 'pointer-events-none opacity-45' : ''}`}
-                                                >
-                                                    <span className="grid place-items-center gap-0.5 text-[10px] font-medium leading-none">
-                                                        <FiUpload size={14} />Add
-                                                    </span>
+                                            {/* "Add photos" button + count, thumbnails below (same as Add Item) */}
+                                            <div className="flex flex-wrap items-center gap-2.5">
+                                                <label className={`${BTN_SECONDARY} cursor-pointer ${isSaving ? 'pointer-events-none opacity-45' : ''}`}>
+                                                    <FiUpload size={14} />Add photos
                                                     <input
                                                         type="file"
                                                         accept="image/*"
@@ -1484,61 +1512,66 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                         className="hidden"
                                                     />
                                                 </label>
-                                                {(existingAdditionalUrls.length > 0 || additionalImagePreviews.length > 0) && (
-                                                    <div className="contents">
-                                                        {existingAdditionalUrls.map((url) => (
-                                                            <div key={url} className="relative w-14 h-14">
-                                                                <SafeImage
-                                                                    src={url}
-                                                                    className="w-full h-full object-cover rounded-sm border border-(--dr-line)"
-                                                                    fallback={
-                                                                        <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
-                                                                            <FiPackage size={20} />
-                                                                        </div>
-                                                                    }
-                                                                    brokenFallback={
-                                                                        <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
-                                                                            <BrokenImageIcon size={20} />
-                                                                        </div>
-                                                                    }
-                                                                />
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => removeExistingAdditionalImage(url)}
-                                                                    disabled={isSaving}
-                                                                    aria-label="Remove photo"
-                                                                    className="absolute -top-1.5 -right-1.5 grid place-items-center bg-[#0f172b] text-white rounded-full w-5 h-5 text-[10px] leading-none"
-                                                                >✕</button>
-                                                            </div>
-                                                        ))}
-                                                        {additionalImagePreviews.map((src, idx) => (
-                                                            <div key={src + idx} className="relative w-14 h-14">
-                                                                <SafeImage
-                                                                    src={src}
-                                                                    className="w-full h-full object-cover rounded-sm border border-(--dr-line)"
-                                                                    fallback={
-                                                                        <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
-                                                                            <FiPackage size={20} />
-                                                                        </div>
-                                                                    }
-                                                                    brokenFallback={
-                                                                        <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
-                                                                            <BrokenImageIcon size={20} />
-                                                                        </div>
-                                                                    }
-                                                                />
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => removeNewAdditionalImage(idx)}
-                                                                    disabled={isSaving}
-                                                                    aria-label="Remove photo"
-                                                                    className="absolute -top-1.5 -right-1.5 grid place-items-center bg-[#0f172b] text-white rounded-full w-5 h-5 text-[10px] leading-none"
-                                                                >✕</button>
-                                                            </div>
-                                                        ))}
-                                                    </div>
-                                                )}
+                                                <span className="text-[11px] text-[#5b6b86]">
+                                                    {existingAdditionalUrls.length + additionalImageFiles.length > 0
+                                                        ? `${existingAdditionalUrls.length + additionalImageFiles.length} photo${existingAdditionalUrls.length + additionalImageFiles.length > 1 ? 's' : ''}`
+                                                        : 'No photos added'}
+                                                </span>
                                             </div>
+                                            {(existingAdditionalUrls.length > 0 || additionalImagePreviews.length > 0) && (
+                                                <div className="mt-2 flex flex-wrap gap-2">
+                                                    {existingAdditionalUrls.map((url) => (
+                                                        <div key={url} className="relative w-14 h-14">
+                                                            <SafeImage
+                                                                src={url}
+                                                                className="w-full h-full object-cover rounded-sm border border-(--dr-line)"
+                                                                fallback={
+                                                                    <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
+                                                                        <FiPackage size={20} />
+                                                                    </div>
+                                                                }
+                                                                brokenFallback={
+                                                                    <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
+                                                                        <BrokenImageIcon size={20} />
+                                                                    </div>
+                                                                }
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => removeExistingAdditionalImage(url)}
+                                                                disabled={isSaving}
+                                                                aria-label="Remove photo"
+                                                                className="absolute -top-1.5 -right-1.5 grid place-items-center bg-[#0f172b] text-white rounded-full w-5 h-5 text-[10px] leading-none"
+                                                            >✕</button>
+                                                        </div>
+                                                    ))}
+                                                    {additionalImagePreviews.map((src, idx) => (
+                                                        <div key={src + idx} className="relative w-14 h-14">
+                                                            <SafeImage
+                                                                src={src}
+                                                                className="w-full h-full object-cover rounded-sm border border-(--dr-line)"
+                                                                fallback={
+                                                                    <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
+                                                                        <FiPackage size={20} />
+                                                                    </div>
+                                                                }
+                                                                brokenFallback={
+                                                                    <div className="w-full h-full grid place-items-center rounded-sm border border-(--dr-line) bg-(--dr-sunken) text-[#5b6b86]">
+                                                                        <BrokenImageIcon size={20} />
+                                                                    </div>
+                                                                }
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => removeNewAdditionalImage(idx)}
+                                                                disabled={isSaving}
+                                                                aria-label="Remove photo"
+                                                                className="absolute -top-1.5 -right-1.5 grid place-items-center bg-[#0f172b] text-white rounded-full w-5 h-5 text-[10px] leading-none"
+                                                            >✕</button>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
 
@@ -1592,7 +1625,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                 <div className="grid gap-3 content-start min-w-0">
 
                                     {/* ---------- DETAILS ---------- */}
-                                    <SectionCard icon={<FiTag size={16} />} title="Details" hint="Name is required"
+                                    <SectionCard icon={<FiTag size={16} />} tone="amber" title="Details" hint="Name is required"
                                         open={openCards.details} onToggle={() => toggleCard('details')}>
                                         <div className="grid grid-cols-2 gap-x-4 gap-y-3">
                                             <FieldWrap className="col-span-2" label={<>Item name <em className="not-italic text-[#d5000c]">*</em></>} htmlFor="edit-name">
@@ -1603,102 +1636,6 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                     className={`${INPUT_CLS} font-semibold`}
                                                     disabled={isSaving}
                                                 />
-                                            </FieldWrap>
-
-                                            {/* --- Category --- */}
-                                            <FieldWrap className="col-span-2" label="Category" htmlFor="edit-category" hint="An item can be in more than one category">
-                                                {/* Primary category dropdown */}
-                                                <SearchableSelect
-                                                    id="edit-category"
-                                                    theme={isCatalogue ? 'orange' : 'blue'}
-                                                    options={[
-                                                        { value: 'ADD_NEW_GROUP', label: '+ Add New Group' },
-                                                        { value: '', label: 'Uncategorized' },
-                                                        ...itemGroups.map(g => ({ value: g.id as string, label: g.name })),
-                                                    ]}
-                                                    value={selectedCategories[0] || ''}
-                                                    onChange={(val) => {
-                                                        if (val === 'ADD_NEW_GROUP') {
-                                                            onClose();
-                                                            navigate(itemGroupRoute);
-                                                            return;
-                                                        }
-                                                        setSelectedCategories(prev => {
-                                                            const rest = prev.slice(1);
-                                                            return val ? [val, ...rest] : rest;
-                                                        });
-                                                    }}
-                                                    disabled={isSaving}
-                                                    searchPlaceholder="Search category..."
-                                                />
-
-                                                {/* Extra category chips */}
-                                                {selectedCategories.length > 1 && (
-                                                    <div className="mt-1 flex flex-wrap gap-1.5">
-                                                        {selectedCategories.slice(1).map((catId) => {
-                                                            const group = itemGroups.find(g => g.id === catId);
-                                                            if (!group) return null;
-                                                            return (
-                                                                <span key={catId} className="inline-flex h-7 items-center gap-1 rounded-full bg-(--dr-soft) pl-2.5 pr-1.5 text-xs font-medium text-(--dr-primary)">
-                                                                    {group.name}
-                                                                    <button
-                                                                        type="button"
-                                                                        aria-label={`Remove ${group.name}`}
-                                                                        onClick={() => setSelectedCategories(prev => prev.filter(id => id !== catId))}
-                                                                        className="grid h-4 w-4 place-items-center rounded-full text-(--dr-primary) hover:bg-white"
-                                                                    ><FiX size={12} /></button>
-                                                                </span>
-                                                            );
-                                                        })}
-                                                    </div>
-                                                )}
-
-                                                {/* Add more category */}
-                                                {!showCategoryDropdown ? (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setShowCategoryDropdown(true)}
-                                                        className="mt-1 w-fit text-xs font-semibold text-(--dr-primary) hover:underline"
-                                                    >
-                                                        + Add more category
-                                                    </button>
-                                                ) : (
-                                                    <div className="mt-1 flex gap-2 items-center">
-                                                        <SearchableSelect
-                                                            className="flex-1"
-                                                            theme={isCatalogue ? 'orange' : 'blue'}
-                                                            options={[
-                                                                { value: 'ADD_NEW_GROUP', label: '+ Add New Group' },
-                                                                ...itemGroups
-                                                                    .filter(g => !selectedCategories.includes(g.id!))
-                                                                    .map(g => ({ value: g.id as string, label: g.name })),
-                                                            ]}
-                                                            value=""
-                                                            onChange={(val) => {
-                                                                if (!val) return;
-                                                                if (val === 'ADD_NEW_GROUP') {
-                                                                    onClose();
-                                                                    navigate(itemGroupRoute);
-                                                                    return;
-                                                                }
-                                                                if (!selectedCategories.includes(val)) {
-                                                                    setSelectedCategories(prev => [...prev, val]);
-                                                                }
-                                                                setShowCategoryDropdown(false);
-                                                            }}
-                                                            placeholder="Add more"
-                                                            searchPlaceholder="Search category..."
-                                                            disabled={isSaving}
-                                                        />
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setShowCategoryDropdown(false)}
-                                                            className="px-2 h-10 text-xs font-medium text-[#45556c] rounded-sm hover:bg-(--dr-sunken)"
-                                                        >
-                                                            Cancel
-                                                        </button>
-                                                    </div>
-                                                )}
                                             </FieldWrap>
 
                                             <FieldWrap label="Barcode" htmlFor="edit-barcode">
@@ -1769,24 +1706,14 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                     </button>
                                                 </div>
                                             )}
-
-                                            <FieldWrap className="col-span-2" label="Description" htmlFor="edit-description">
-                                                <input
-                                                    type="text" id="edit-description" name="description"
-                                                    value={formData.description || ''} onChange={handleChange}
-                                                    className={INPUT_CLS}
-                                                    placeholder="e.g. Keeps clothes fresh, 500 g pack"
-                                                    disabled={isSaving}
-                                                />
-                                            </FieldWrap>
                                         </div>
                                     </SectionCard>
 
                                     {/* ---------- PRICING & TAX ---------- */}
-                                    <SectionCard icon={<FiFileText size={16} />} tone="green" title="Pricing & tax" hint={`For ${getUnitLabel()}`}
+                                    <SectionCard icon={<FiFileText size={16} />} title="Pricing" hint="Enter MRP or sales price"
                                         open={openCards.pricing} onToggle={() => toggleCard('pricing')}>
                                         <div className="grid grid-cols-2 md:grid-cols-3 gap-x-3 md:gap-x-4 gap-y-3">
-                                            <FieldWrap label="MRP" htmlFor="edit-mrp" warn={mrpWarn}>
+                                            <FieldWrap label="MRP" htmlFor="edit-mrp" warn={mrpWarn} hint="Printed on the pack">
                                                 <div className="relative">
                                                     <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">₹</span>
                                                     <input
@@ -1838,13 +1765,13 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                             </FieldWrap>
 
                                             <FieldWrap
-                                                label="Sale price"
+                                                label="Sales price"
                                                 htmlFor="edit-salesPrice"
                                                 hint={uiSales === 0 && uiMrp > 0
                                                     ? `Sale price blank — MRP ${fmtINRCompact(uiMrp)} will be used`
                                                     : uiDiscount > 0
                                                         ? `${uiDiscount}% discount is applied separately at billing`
-                                                        : undefined}
+                                                        : 'What the customer pays'}
                                             >
                                                 <div className="relative">
                                                     <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">₹</span>
@@ -1860,7 +1787,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                 </div>
                                             </FieldWrap>
 
-                                            <FieldWrap label="Purchase price" htmlFor="edit-purchasePrice" warn={purchaseWarn}>
+                                            <FieldWrap label="Purchase price" htmlFor="edit-purchasePrice" warn={purchaseWarn} hint="What you pay the supplier">
                                                 <div className="relative">
                                                     <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] text-[#5b6b86]">₹</span>
                                                     <input
@@ -1911,21 +1838,406 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                 </div>
                                             </FieldWrap>
 
-                                            <FieldWrap label="Your profit">
+                                            <FieldWrap label="Your margin" hint="Sales price − purchase price">
                                                 <div
-                                                    className="flex h-10 items-center rounded-sm bg-(--dr-sunken) px-3 text-sm tabular-nums text-[#5b6b86]"
+                                                    className={`flex min-h-10 min-w-0 flex-wrap items-center justify-between gap-x-2 rounded-sm px-3 py-1 text-sm leading-tight tabular-nums ${uiProfit === null
+                                                        ? 'bg-(--dr-sunken) text-[#5b6b86]'
+                                                        : uiProfit < 0
+                                                            ? 'bg-[#ffeef0] font-semibold text-[#d5000c]'
+                                                            : 'bg-[#e9faef] font-semibold text-[#008236]'
+                                                        }`}
                                                     title={uiProfit === null ? undefined : fmtINR(uiProfit)}
                                                 >
-                                                    <span className="truncate">
+                                                    <span className="min-w-0 break-words">
                                                         {uiProfit === null
                                                             ? (uiBase <= 0 && uiPurchase <= 0 ? 'Add both prices'
-                                                                : uiBase <= 0 ? 'Add sales price or MRP'
+                                                                : uiBase <= 0 ? 'Add sales price'
                                                                     : 'Add purchase price')
                                                             : fmtINRCompact(uiProfit)}
                                                     </span>
+                                                    {uiProfit !== null && uiBase > 0 && (
+                                                        <i className="shrink-0 text-xs font-normal not-italic">{Math.round((uiProfit / uiBase) * 100)}% on sales price</i>
+                                                    )}
                                                 </div>
                                             </FieldWrap>
 
+
+                                        </div>
+                                    </SectionCard>   {/* end of Pricing card */}
+
+                                    {/* ---------- PRICING OPTIONS (TIERS) ---------- */}
+                                    {enablePriceTiers && (
+                                        <SectionCard
+                                            icon={<FiBox size={16} />}
+                                            title={`Pricing options${priceTiers.length ? ` (${priceTiers.length})` : ''}`}
+                                            hint="e.g. Box of 10, Combo"
+                                            open={openCards.tiers} onToggle={() => toggleCard('tiers')}
+                                            action={
+                                                <button
+                                                    type="button"
+                                                    onClick={() => { openCard('tiers'); addPriceTier(); }}
+                                                    disabled={quantitySlabs.length > 0 || isSaving}
+                                                    title={quantitySlabs.length > 0 ? 'Remove Quantity Pricing slabs to use Pricing Options' : ''}
+                                                    className={ADD_BTN_CLS}
+                                                >
+                                                    <span className="text-base leading-none">+</span>Add option
+                                                </button>
+                                            }
+                                        >
+                                            {quantitySlabs.length > 0 && (
+                                                <p className="mb-2 text-[11px] text-[#bb4d00]">
+                                                    Quantity pricing is in use. Remove it to add pricing options.
+                                                </p>
+                                            )}
+                                            {priceTiers.length === 0 ? (
+                                                <p className="text-xs text-[#5b6b86]">
+                                                    No extra pricing added. The item will only sell at the single price set above.
+                                                </p>
+                                            ) : (
+                                                <div className="space-y-3">
+                                                    {priceTiers.map((tier) => (
+                                                        <div key={tier.id} className="border border-(--dr-line) rounded-sm p-3 bg-(--dr-sunken) relative">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => removePriceTier(tier.id)}
+                                                                aria-label="Remove pricing option"
+                                                                className="absolute top-2 right-2 text-[#5b6b86] hover:text-[#d5000c]"
+                                                            >
+                                                                <FiX size={16} />
+                                                            </button>
+
+                                                            <div className="grid grid-cols-2 gap-3 mb-2 pr-6">
+                                                                <div>
+                                                                    <label className={SMALL_LABEL_CLS}>Label</label>
+                                                                    <input
+                                                                        type="text"
+                                                                        value={tier.label}
+                                                                        onChange={(e) => updatePriceTier(tier.id, 'label', e.target.value)}
+                                                                        placeholder="e.g. Box of 10"
+                                                                        className={SMALL_INPUT_CLS}
+                                                                    />
+                                                                </div>
+                                                                <div>
+                                                                    <label className={SMALL_LABEL_CLS}>{`Quantity (in ${getUnitLabel()})`}</label>
+                                                                    <input
+                                                                        type="number"
+                                                                        value={tier.quantity}
+                                                                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                                        onChange={(e) => updatePriceTier(tier.id, 'quantity', e.target.value)}
+                                                                        placeholder="e.g. 10"
+                                                                        className={SMALL_INPUT_CLS}
+                                                                    />
+                                                                </div>
+                                                            </div>
+
+                                                            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                                                                <div>
+                                                                    <label className={SMALL_LABEL_CLS}>MRP</label>
+                                                                    <input
+                                                                        type="number"
+                                                                        value={tier.mrp}
+                                                                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                                        onChange={(e) => updatePriceTier(tier.id, 'mrp', e.target.value)}
+                                                                        placeholder="0.00"
+                                                                        className={SMALL_INPUT_CLS}
+                                                                    />
+                                                                </div>
+                                                                <div>
+                                                                    <label className={SMALL_LABEL_CLS}>Sales price</label>
+                                                                    <input
+                                                                        type="number"
+                                                                        value={tier.salesPrice}
+                                                                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                                        onChange={(e) => updatePriceTier(tier.id, 'salesPrice', e.target.value)}
+                                                                        placeholder="0.00"
+                                                                        className={SMALL_INPUT_CLS}
+                                                                    />
+                                                                </div>
+                                                                <div>
+                                                                    <label className={SMALL_LABEL_CLS}>Purchase price</label>
+                                                                    <input
+                                                                        type="number"
+                                                                        value={tier.purchasePrice}
+                                                                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                                        onChange={(e) => updatePriceTier(tier.id, 'purchasePrice', e.target.value)}
+                                                                        placeholder="0.00"
+                                                                        className={SMALL_INPUT_CLS}
+                                                                    />
+                                                                </div>
+                                                                <div>
+                                                                    <label className={SMALL_LABEL_CLS}>Barcode (optional)</label>
+                                                                    <input
+                                                                        type="text"
+                                                                        value={tier.barcode}
+                                                                        onChange={(e) => updatePriceTier(tier.id, 'barcode', e.target.value)}
+                                                                        placeholder="Scan or type"
+                                                                        className={SMALL_INPUT_CLS}
+                                                                    />
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </SectionCard>
+                                    )}
+
+                                    {/* ---------- QUANTITY PRICING (SLABS) ---------- */}
+                                    {enableQuantitySlabs && (
+                                        <SectionCard
+                                            icon={<FiBox size={16} />}
+                                            title={`Quantity pricing${quantitySlabs.length ? ` (${quantitySlabs.length})` : ''}`}
+                                            hint="e.g. 1–10 @ ₹100, 11–20 @ ₹95"
+                                            open={openCards.slabs} onToggle={() => toggleCard('slabs')}
+                                            action={
+                                                <button
+                                                    type="button"
+                                                    onClick={() => { openCard('slabs'); addQuantitySlab(); }}
+                                                    disabled={priceTiers.length > 0 || isSaving}
+                                                    title={priceTiers.length > 0 ? 'Remove Pricing Options to use Quantity Pricing' : ''}
+                                                    className={ADD_BTN_CLS}
+                                                >
+                                                    <span className="text-base leading-none">+</span>Add slab
+                                                </button>
+                                            }
+                                        >
+                                            {priceTiers.length > 0 && (
+                                                <p className="mb-2 text-[11px] text-[#bb4d00]">
+                                                    Pricing options are in use. Remove them to add quantity pricing.
+                                                </p>
+                                            )}
+                                            {quantitySlabs.length === 0 ? (
+                                                <p className="text-xs text-[#5b6b86]">
+                                                    No quantity slabs added. The item will always sell at the single price set above.
+                                                </p>
+                                            ) : (
+                                                <div className="space-y-2">
+                                                    <div className="grid grid-cols-[1fr_1fr_1fr_24px] gap-2 text-[10px] font-medium text-[#5b6b86]">
+                                                        <span>From qty</span>
+                                                        <span>To qty (blank = and above)</span>
+                                                        <span>Price / unit</span>
+                                                        <span></span>
+                                                    </div>
+                                                    {quantitySlabs.map((slab) => (
+                                                        <div key={slab.id} className="grid grid-cols-[1fr_1fr_1fr_24px] gap-2 items-center">
+                                                            <input
+                                                                type="number"
+                                                                min="1"
+                                                                value={slab.minQty || ''}
+                                                                onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                                onChange={(e) => updateQuantitySlab(slab.id, 'minQty', e.target.value)}
+                                                                placeholder="1"
+                                                                disabled={isSaving}
+                                                                className={SMALL_INPUT_CLS}
+                                                            />
+                                                            <input
+                                                                type="number"
+                                                                min="1"
+                                                                value={slab.maxQty ?? ''}
+                                                                onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                                onChange={(e) => updateQuantitySlab(slab.id, 'maxQty', e.target.value)}
+                                                                placeholder="And above"
+                                                                disabled={isSaving}
+                                                                className={SMALL_INPUT_CLS}
+                                                            />
+                                                            <input
+                                                                type="number"
+                                                                value={slab.salesPrice || ''}
+                                                                onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                                onChange={(e) => updateQuantitySlab(slab.id, 'salesPrice', e.target.value)}
+                                                                placeholder="0.00"
+                                                                disabled={isSaving}
+                                                                className={SMALL_INPUT_CLS}
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => removeQuantitySlab(slab.id)}
+                                                                disabled={isSaving}
+                                                                aria-label="Remove slab"
+                                                                className="text-[#5b6b86] hover:text-[#d5000c]"
+                                                            >
+                                                                <FiX size={16} />
+                                                            </button>
+                                                        </div>
+                                                    ))}
+                                                    <p className="text-[10px] text-[#5b6b86]">
+                                                        The slab price applies to the whole quantity. Quantities outside all slabs use the base sales price.
+                                                    </p>
+                                                </div>
+                                            )}
+                                        </SectionCard>
+                                    )}
+
+                                    {/* ---------- ADD-ONS ---------- */}
+                                    {enableAddOns && (
+                                        <SectionCard
+                                            icon={<span className="text-base font-semibold leading-none">+</span>}
+                                            title="Add-ons"
+                                            hint={addOnGroupIds.length > 0 ? `${addOnGroupIds.length} selected` : 'Pick groups from Item groups'}
+                                            open={openCards.addons} onToggle={() => toggleCard('addons')}
+                                            action={
+                                                <button
+                                                    type="button"
+                                                    onClick={() => { onClose(); navigate(itemGroupRoute); }}
+                                                    className="shrink-0 px-1 text-xs font-semibold text-(--dr-primary) hover:underline"
+                                                >
+                                                    Manage<span className="hidden sm:inline"> add-ons</span>
+                                                </button>
+                                            }
+                                        >
+                                            {addOnTemplates.length === 0 ? (
+                                                <p className="m-0 text-xs text-[#5b6b86]">No add-on groups yet. Create them in Item groups → Add-ons.</p>
+                                            ) : (
+                                                <SearchableSelect
+                                                    theme={isCatalogue ? 'orange' : 'blue'}
+                                                    buttonClassName="!h-9"
+                                                    disabled={isSaving}
+                                                    options={addOnTemplates
+                                                        .filter(t => !addOnGroupIds.includes(t.id))
+                                                        .map(t => ({ value: t.id, label: t.name }))}
+                                                    value=""
+                                                    onChange={(id) => {
+                                                        if (id) {
+                                                            setAddOnGroupIds(prev => (prev.includes(id) ? prev : [...prev, id]));
+                                                            setAddOnOpenId(id); // open its checklist right away
+                                                        }
+                                                    }}
+                                                    placeholder="Add an add-on group…"
+                                                    searchPlaceholder="Search add-on group..."
+                                                />
+                                            )}
+
+                                            {addOnGroupIds.length > 0 && (
+                                                <div className="mt-2 flex flex-wrap gap-1.5">
+                                                    {addOnGroupIds.map((gid) => {
+                                                        const g = addOnTemplates.find(t => t.id === gid);
+                                                        const picked = g ? (addOnPick[gid] ?? g.options.map(o => o.id)) : [];
+                                                        const partial = !!g && picked.length < g.options.length;
+                                                        const open = addOnOpenId === gid;
+                                                        return (
+                                                            <div
+                                                                key={gid}
+                                                                className={`inline-flex h-7 items-center rounded-full border pl-2.5 pr-1 text-xs ${open ? 'border-(--dr-primary) bg-(--dr-soft)' : 'border-(--dr-line) bg-(--dr-sunken)'}`}
+                                                            >
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={!g}
+                                                                    onClick={() => setAddOnOpenId(open ? null : gid)}
+                                                                    aria-expanded={open}
+                                                                    className="inline-flex items-center gap-1.5"
+                                                                >
+                                                                    <span className="max-w-[140px] truncate font-semibold text-[#0f172b]">
+                                                                        {g ? g.name : addOnsLoaded ? 'Removed group' : '…'}
+                                                                    </span>
+                                                                    {g && (
+                                                                        <span className={`text-[11px] ${partial ? 'font-semibold text-(--dr-primary)' : 'text-[#5b6b86]'}`}>
+                                                                            {picked.length}/{g.options.length}
+                                                                        </span>
+                                                                    )}
+                                                                    {g && (
+                                                                        <svg
+                                                                            viewBox="0 0 24 24"
+                                                                            aria-hidden="true"
+                                                                            className={`h-3 w-3 fill-none stroke-[#5b6b86] transition-transform ${open ? 'rotate-90' : ''}`}
+                                                                            strokeWidth={2.5}
+                                                                            strokeLinecap="round"
+                                                                            strokeLinejoin="round"
+                                                                        >
+                                                                            <path d="M9 6l6 6-6 6" />
+                                                                        </svg>
+                                                                    )}
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isSaving}
+                                                                    aria-label="Remove add-on group"
+                                                                    onClick={() => setAddOnGroupIds(prev => prev.filter(id => id !== gid))}
+                                                                    className="ml-1 grid h-5 w-5 place-items-center rounded-full text-[#5b6b86] hover:bg-white hover:text-[#d5000c]"
+                                                                ><FiX size={12} /></button>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
+
+                                            {(() => {
+                                                const g = addOnOpenId && addOnGroupIds.includes(addOnOpenId)
+                                                    ? addOnTemplates.find(t => t.id === addOnOpenId)
+                                                    : undefined;
+                                                if (!g) return null;
+                                                const gid = g.id;
+                                                const picked = addOnPick[gid] ?? g.options.map(o => o.id);
+                                                const partial = picked.length < g.options.length;
+                                                return (
+                                                    <div className="mt-2 grid gap-1.5 rounded-sm bg-(--dr-sunken) p-2.5">
+                                                        {g.multiple && (
+                                                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#45556c]">
+                                                                <label htmlFor={`addon-limit-${gid}`}>Max choices</label>
+                                                                <input
+                                                                    id={`addon-limit-${gid}`}
+                                                                    type="number"
+                                                                    min="1"
+                                                                    disabled={isSaving}
+                                                                    value={addOnLimit[gid] || ''}
+                                                                    placeholder={Number(g.maxSelect) > 0 ? `${g.maxSelect}` : '∞'}
+                                                                    onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                                    onChange={(e) => setAddOnLimit(prev => ({ ...prev, [gid]: parseInt(e.target.value, 10) || 0 }))}
+                                                                    className="h-7 w-14 rounded-sm border border-[#7a8aa3] bg-white px-2 text-xs text-[#0f172b] outline-none focus:border-(--dr-primary) focus:ring-2 focus:ring-(--dr-primary)/40 disabled:opacity-45"
+                                                                />
+                                                                <span className="text-[11px] text-[#5b6b86]">Blank = group limit · 1 = choose one</span>
+                                                            </div>
+                                                        )}
+
+                                                        <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+                                                            {g.options.map((o) => (
+                                                                <label key={o.id} className="flex min-w-0 cursor-pointer items-center gap-2 text-xs text-[#0f172b]">
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        disabled={isSaving}
+                                                                        checked={picked.includes(o.id)}
+                                                                        onChange={() => toggleAddOnOption(g, o.id)}
+                                                                        className="h-3.5 w-3.5 shrink-0 accent-(--dr-primary)"
+                                                                    />
+                                                                    <span className="min-w-0 flex-1 truncate" title={o.name}>{o.name}{o.itemId ? ' (item)' : ''}</span>
+                                                                    <small className="shrink-0 text-[11px] text-[#5b6b86]">{Number(o.price) > 0 ? `+₹${o.price}` : 'Free'}</small>
+                                                                </label>
+                                                            ))}
+                                                        </div>
+
+                                                        {partial && (
+                                                            <button type="button" onClick={() => selectAllAddOnOptions(g)} className="w-fit text-xs font-semibold text-(--dr-primary) hover:underline">
+                                                                Select all
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })()}
+
+                                            {legacyAddOnGroups.length > 0 && (
+                                                <div className="mt-2 flex flex-wrap gap-1.5">
+                                                    {legacyAddOnGroups.map((g) => (
+                                                        <span key={g.id} className="inline-flex h-7 items-center gap-1 rounded-full bg-[#fff3dd] pl-2.5 pr-1.5 text-xs font-medium text-[#bb4d00]">
+                                                            {g.name} (this item only)
+                                                            <button
+                                                                type="button"
+                                                                disabled={isSaving}
+                                                                aria-label="Remove add-on group"
+                                                                onClick={() => setLegacyAddOnGroups(prev => prev.filter(x => x.id !== g.id))}
+                                                                className="grid h-4 w-4 place-items-center rounded-full hover:bg-white"
+                                                            ><FiX size={12} /></button>
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </SectionCard>
+                                    )}
+
+                                    {/* ---------- TAX ---------- */}
+                                    <SectionCard icon={<FiFileText size={16} />} title="Tax"
+                                        hint={[formData.tax ? `${formData.tax}%` : null, formData.hsnSac ? `HSN ${formData.hsnSac}` : null].filter(Boolean).join(' · ') || undefined}
+                                        open={openCards.tax} onToggle={() => toggleCard('tax')}
+                                    >
+                                        <div className="grid grid-cols-2 gap-x-4 gap-y-3">
                                             <FieldWrap label="Tax (%)" htmlFor="edit-tax" warn={taxWarn}>
                                                 <div className="relative">
                                                     <input
@@ -1970,10 +2282,9 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                             )}
                                         </div>
                                     </SectionCard>
-
                                     {/* ---------- STOCK ---------- */}
                                     <SectionCard
-                                        icon={<FiBox size={16} />} tone="amber" title="Stock"
+                                        icon={<FiBox size={16} />} tone="green" title="Stock"
                                         hint={`${fmtQty(uiStock)} ${stockUnit}`}
                                         badge={stockWarn
                                             ? '1 to check'
@@ -2052,12 +2363,108 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                     </SectionCard>
 
                                     {/* ---------- VARIANTS & CATALOGUE ---------- */}
+                                    {/* ---------- ORGANISE ---------- */}
                                     <SectionCard
-                                        icon={<FiGrid size={16} />} tone="magenta" title="Variants & catalogue"
-                                        hint={[variantIds.length ? `${variantIds.length} variants` : null, formData.isListed ? 'Listed' : 'Not listed'].filter(Boolean).join(' · ')}
-                                        open={openCards.variants} onToggle={() => toggleCard('variants')}
+                                        icon={<FiGrid size={16} />} tone="magenta" title="Organise"
+                                        hint={itemGroups.find(g => g.id === selectedCategories[0])?.name || undefined}
+                                        open={openCards.organise} onToggle={() => toggleCard('organise')}
                                     >
                                         <div className="grid gap-4">
+
+                                            {/* Category */}
+                                            <FieldWrap label="Category" htmlFor="edit-category" hint="An item can be in several groups">
+                                                <SearchableSelect
+                                                    id="edit-category"
+                                                    theme={isCatalogue ? 'orange' : 'blue'}
+                                                    options={[
+                                                        { value: 'ADD_NEW_GROUP', label: '+ Add New Group' },
+                                                        { value: '', label: 'Uncategorized' },
+                                                        ...itemGroups.map(g => ({ value: g.id as string, label: g.name })),
+                                                    ]}
+                                                    value={selectedCategories[0] || ''}
+                                                    onChange={(val) => {
+                                                        if (val === 'ADD_NEW_GROUP') {
+                                                            onClose();
+                                                            navigate(itemGroupRoute);
+                                                            return;
+                                                        }
+                                                        setSelectedCategories(prev => {
+                                                            const rest = prev.slice(1);
+                                                            return val ? [val, ...rest] : rest;
+                                                        });
+                                                    }}
+                                                    disabled={isSaving}
+                                                    searchPlaceholder="Search category..."
+                                                />
+
+                                                {selectedCategories.length > 1 && (
+                                                    <div className="mt-1 flex flex-wrap gap-1.5">
+                                                        {selectedCategories.slice(1).map((catId) => {
+                                                            const group = itemGroups.find(g => g.id === catId);
+                                                            if (!group) return null;
+                                                            return (
+                                                                <span key={catId} className="inline-flex h-7 items-center gap-1 rounded-full bg-(--dr-soft) pl-2.5 pr-1.5 text-xs font-medium text-(--dr-primary)">
+                                                                    {group.name}
+                                                                    <button
+                                                                        type="button"
+                                                                        aria-label={`Remove ${group.name}`}
+                                                                        onClick={() => setSelectedCategories(prev => prev.filter(id => id !== catId))}
+                                                                        className="grid h-4 w-4 place-items-center rounded-full text-(--dr-primary) hover:bg-white"
+                                                                    ><FiX size={12} /></button>
+                                                                </span>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                )}
+
+                                                {!showCategoryDropdown ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setShowCategoryDropdown(true)}
+                                                        className="mt-1 w-fit text-xs font-semibold text-(--dr-primary) hover:underline"
+                                                    >
+                                                        + Add more category
+                                                    </button>
+                                                ) : (
+                                                    <div className="mt-1 flex gap-2 items-center">
+                                                        <SearchableSelect
+                                                            className="flex-1"
+                                                            theme={isCatalogue ? 'orange' : 'blue'}
+                                                            options={[
+                                                                { value: 'ADD_NEW_GROUP', label: '+ Add New Group' },
+                                                                ...itemGroups
+                                                                    .filter(g => !selectedCategories.includes(g.id!))
+                                                                    .map(g => ({ value: g.id as string, label: g.name })),
+                                                            ]}
+                                                            value=""
+                                                            onChange={(val) => {
+                                                                if (!val) return;
+                                                                if (val === 'ADD_NEW_GROUP') {
+                                                                    onClose();
+                                                                    navigate(itemGroupRoute);
+                                                                    return;
+                                                                }
+                                                                if (!selectedCategories.includes(val)) {
+                                                                    setSelectedCategories(prev => [...prev, val]);
+                                                                }
+                                                                setShowCategoryDropdown(false);
+                                                            }}
+                                                            placeholder="Add more"
+                                                            searchPlaceholder="Search category..."
+                                                            disabled={isSaving}
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setShowCategoryDropdown(false)}
+                                                            className="px-2 h-10 text-xs font-medium text-[#45556c] rounded-sm hover:bg-(--dr-sunken)"
+                                                        >
+                                                            Cancel
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </FieldWrap>
+
+                                            {/* Variants */}
                                             <div className="grid gap-1">
                                                 <span className={LABEL_CLS}>Variants</span>
                                                 <VariantPicker
@@ -2070,372 +2477,19 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                 <small className="text-[11px] leading-[15px] text-[#5b6b86]">Link other sizes or colours of the same product</small>
                                             </div>
 
-                                            {/* Pricing Options (Tiers) */}
-                                            {enablePriceTiers && (
-                                                <div className="border-t border-(--dr-line) pt-4">
-                                                    <div className="flex items-center justify-between mb-2">
-                                                        <span className="text-sm font-medium leading-none text-[#0f172b]">
-                                                            Pricing options <span className="text-[#5b6b86] font-normal text-xs">(e.g. Box of 10, Combo)</span>
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={addPriceTier}
-                                                            disabled={quantitySlabs.length > 0}
-                                                            title={quantitySlabs.length > 0 ? 'Remove Quantity Pricing slabs to use Pricing Options' : ''}
-                                                            className="text-xs font-semibold text-(--dr-primary) hover:underline disabled:text-[#5b6b86] disabled:opacity-45 disabled:no-underline disabled:cursor-not-allowed"
-                                                        >
-                                                            + Add Pricing Option
-                                                        </button>
-                                                    </div>
+                                            {/* Description */}
+                                            <FieldWrap label="Description" htmlFor="edit-description">
+                                                <textarea
+                                                    id="edit-description" name="description" rows={3}
+                                                    value={formData.description || ''}
+                                                    onChange={(e) => setFormData(prev => ({ ...prev, description: e.target.value }))}
+                                                    className={`${INPUT_CLS} h-auto resize-none py-2.5 leading-5`}
+                                                    placeholder="e.g. Fresh Amul butter, 500g pack, ideal for baking and spreads."
+                                                    disabled={isSaving}
+                                                />
+                                            </FieldWrap>
 
-                                                    {priceTiers.length === 0 ? (
-                                                        <p className="text-[11px] text-[#5b6b86] italic">
-                                                            No extra pricing added. Item will only sell at the single price set above.
-                                                        </p>
-                                                    ) : (
-                                                        <div className="space-y-3">
-                                                            {priceTiers.map((tier) => (
-                                                                <div key={tier.id} className="border border-(--dr-line) rounded-sm p-3 bg-(--dr-sunken) relative">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => removePriceTier(tier.id)}
-                                                                        aria-label="Remove pricing option"
-                                                                        className="absolute top-2 right-2 text-[#5b6b86] hover:text-[#d5000c]"
-                                                                    >
-                                                                        <FiX size={16} />
-                                                                    </button>
-
-                                                                    <div className="grid grid-cols-2 gap-3 mb-2 pr-6">
-                                                                        <div>
-                                                                            <label className={SMALL_LABEL_CLS}>Label</label>
-                                                                            <input
-                                                                                type="text"
-                                                                                value={tier.label}
-                                                                                onChange={(e) => updatePriceTier(tier.id, 'label', e.target.value)}
-                                                                                placeholder="e.g. Box of 10"
-                                                                                className={SMALL_INPUT_CLS}
-                                                                            />
-                                                                        </div>
-                                                                        <div>
-                                                                            <label className={SMALL_LABEL_CLS}>Quantity</label>
-                                                                            <input
-                                                                                type="number"
-                                                                                value={tier.quantity}
-                                                                                onWheel={(e) => (e.target as HTMLInputElement).blur()}
-                                                                                onChange={(e) => updatePriceTier(tier.id, 'quantity', e.target.value)}
-                                                                                placeholder="e.g. 10"
-                                                                                className={SMALL_INPUT_CLS}
-                                                                            />
-                                                                        </div>
-                                                                    </div>
-
-                                                                    <div className="grid grid-cols-3 gap-3 mb-2">
-                                                                        <div>
-                                                                            <label className={SMALL_LABEL_CLS}>MRP</label>
-                                                                            <input
-                                                                                type="number"
-                                                                                value={tier.mrp}
-                                                                                onWheel={(e) => (e.target as HTMLInputElement).blur()}
-                                                                                onChange={(e) => updatePriceTier(tier.id, 'mrp', e.target.value)}
-                                                                                placeholder="0.00"
-                                                                                className={SMALL_INPUT_CLS}
-                                                                            />
-                                                                        </div>
-                                                                        <div>
-                                                                            <label className={SMALL_LABEL_CLS}>Sales Price</label>
-                                                                            <input
-                                                                                type="number"
-                                                                                value={tier.salesPrice}
-                                                                                onWheel={(e) => (e.target as HTMLInputElement).blur()}
-                                                                                onChange={(e) => updatePriceTier(tier.id, 'salesPrice', e.target.value)}
-                                                                                placeholder="0.00"
-                                                                                className={SMALL_INPUT_CLS}
-                                                                            />
-                                                                        </div>
-                                                                        <div>
-                                                                            <label className={SMALL_LABEL_CLS}>Purchase Price</label>
-                                                                            <input
-                                                                                type="number"
-                                                                                value={tier.purchasePrice}
-                                                                                onWheel={(e) => (e.target as HTMLInputElement).blur()}
-                                                                                onChange={(e) => updatePriceTier(tier.id, 'purchasePrice', e.target.value)}
-                                                                                placeholder="0.00"
-                                                                                className={SMALL_INPUT_CLS}
-                                                                            />
-                                                                        </div>
-                                                                    </div>
-
-                                                                    <div>
-                                                                        <label className={SMALL_LABEL_CLS}>Barcode (optional)</label>
-                                                                        <input
-                                                                            type="text"
-                                                                            value={tier.barcode}
-                                                                            onChange={(e) => updatePriceTier(tier.id, 'barcode', e.target.value)}
-                                                                            placeholder="Scan or type this pack's own barcode"
-                                                                            className={SMALL_INPUT_CLS}
-                                                                        />
-                                                                    </div>
-                                                                </div>
-                                                            ))}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            )}
-
-                                            {/* Quantity Pricing (Volume Slabs) */}
-                                            {enableQuantitySlabs && (
-                                                <div className="border-t border-(--dr-line) pt-4">
-                                                    <div className="flex items-center justify-between mb-2">
-                                                        <span className="text-sm font-medium leading-none text-[#0f172b]">
-                                                            Quantity pricing <span className="text-[#5b6b86] font-normal text-xs">(e.g. 1-10 @ ₹100, 11-20 @ ₹95)</span>
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={addQuantitySlab}
-                                                            disabled={priceTiers.length > 0}
-                                                            title={priceTiers.length > 0 ? 'Remove Pricing Options to use Quantity Pricing' : ''}
-                                                            className="text-xs font-semibold text-(--dr-primary) hover:underline disabled:text-[#5b6b86] disabled:opacity-45 disabled:no-underline disabled:cursor-not-allowed"
-                                                        >
-                                                            + Add Slab
-                                                        </button>
-                                                    </div>
-
-                                                    {priceTiers.length > 0 && (
-                                                        <p className="text-[11px] text-[#bb4d00] mb-2">
-                                                            Pricing Options are in use. Remove them to add Quantity Pricing.
-                                                        </p>
-                                                    )}
-
-                                                    {quantitySlabs.length === 0 ? (
-                                                        <p className="text-[11px] text-[#5b6b86] italic">
-                                                            No quantity slabs added. Item will always sell at the single price set above.
-                                                        </p>
-                                                    ) : (
-                                                        <div className="space-y-2">
-                                                            <div className="grid grid-cols-[1fr_1fr_1fr_24px] gap-2 text-[10px] font-medium text-[#5b6b86]">
-                                                                <span>From Qty</span>
-                                                                <span>To Qty (blank = above)</span>
-                                                                <span>Price / unit</span>
-                                                                <span></span>
-                                                            </div>
-                                                            {quantitySlabs.map((slab) => (
-                                                                <div key={slab.id} className="grid grid-cols-[1fr_1fr_1fr_24px] gap-2 items-center">
-                                                                    <input
-                                                                        type="number"
-                                                                        min="1"
-                                                                        value={slab.minQty || ''}
-                                                                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
-                                                                        onChange={(e) => updateQuantitySlab(slab.id, 'minQty', e.target.value)}
-                                                                        placeholder="1"
-                                                                        disabled={isSaving}
-                                                                        className={SMALL_INPUT_CLS}
-                                                                    />
-                                                                    <input
-                                                                        type="number"
-                                                                        min="1"
-                                                                        value={slab.maxQty ?? ''}
-                                                                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
-                                                                        onChange={(e) => updateQuantitySlab(slab.id, 'maxQty', e.target.value)}
-                                                                        placeholder="And above"
-                                                                        disabled={isSaving}
-                                                                        className={SMALL_INPUT_CLS}
-                                                                    />
-                                                                    <input
-                                                                        type="number"
-                                                                        value={slab.salesPrice || ''}
-                                                                        onWheel={(e) => (e.target as HTMLInputElement).blur()}
-                                                                        onChange={(e) => updateQuantitySlab(slab.id, 'salesPrice', e.target.value)}
-                                                                        placeholder="0.00"
-                                                                        disabled={isSaving}
-                                                                        className={SMALL_INPUT_CLS}
-                                                                    />
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => removeQuantitySlab(slab.id)}
-                                                                        disabled={isSaving}
-                                                                        aria-label="Remove slab"
-                                                                        className="text-[#5b6b86] hover:text-[#d5000c]"
-                                                                    >
-                                                                        <FiX size={16} />
-                                                                    </button>
-                                                                </div>
-                                                            ))}
-                                                            <p className="text-[10px] text-[#5b6b86]">
-                                                                The slab price applies to the whole quantity. Quantities outside all slabs use the base Sales Price.
-                                                            </p>
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            )}
-
-                                            {/* Add-ons: pick from the groups created in Item groups */}
-                                            {enableAddOns && (
-                                                <div className="border-t border-(--dr-line) pt-3">
-                                                    <div className="flex items-center gap-2.5">
-                                                        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-sm bg-(--dr-soft) text-base font-semibold text-(--dr-primary)">+</span>
-                                                        <div className="min-w-0">
-                                                            <b className="block text-[15px] font-semibold leading-5 text-[#0f172b]">Add-ons</b>
-                                                            <small className="block text-[11px] leading-4 text-[#5b6b86]">Pick groups created in Item groups, then choose which options this item shows</small>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => { onClose(); navigate(itemGroupRoute); }}
-                                                            className="ml-auto shrink-0 text-xs font-semibold text-(--dr-primary) hover:underline"
-                                                        >
-                                                            Manage add-ons
-                                                        </button>
-                                                    </div>
-
-                                                    <div className="mt-2.5">
-                                                        {addOnTemplates.length === 0 ? (
-                                                            <p className="m-0 text-xs text-[#5b6b86]">No add-on groups yet. Create them in Item groups → Add-ons.</p>
-                                                        ) : (
-                                                            <SearchableSelect
-                                                                theme={isCatalogue ? 'orange' : 'blue'}
-                                                                buttonClassName="!h-9"
-                                                                disabled={isSaving}
-                                                                options={addOnTemplates
-                                                                    .filter(t => !addOnGroupIds.includes(t.id))
-                                                                    .map(t => ({ value: t.id, label: t.name }))}
-                                                                value=""
-                                                                onChange={(id) => {
-                                                                    if (id) {
-                                                                        setAddOnGroupIds(prev => (prev.includes(id) ? prev : [...prev, id]));
-                                                                        setAddOnOpenId(id); // open its checklist right away
-                                                                    }
-                                                                }}
-                                                                placeholder="Add an add-on group…"
-                                                                searchPlaceholder="Search add-on group..."
-                                                            />
-                                                        )}
-                                                    </div>
-
-                                                    {addOnGroupIds.length > 0 && (
-                                                        <div className="mt-2 flex flex-wrap gap-1.5">
-                                                            {addOnGroupIds.map((gid) => {
-                                                                const g = addOnTemplates.find(t => t.id === gid);
-                                                                const picked = g ? (addOnPick[gid] ?? g.options.map(o => o.id)) : [];
-                                                                const partial = !!g && picked.length < g.options.length;
-                                                                const open = addOnOpenId === gid;
-                                                                return (
-                                                                    <div
-                                                                        key={gid}
-                                                                        className={`inline-flex h-7 items-center rounded-full border pl-2.5 pr-1 text-xs ${open ? 'border-(--dr-primary) bg-(--dr-soft)' : 'border-(--dr-line) bg-(--dr-sunken)'}`}
-                                                                    >
-                                                                        <button
-                                                                            type="button"
-                                                                            disabled={!g}
-                                                                            onClick={() => setAddOnOpenId(open ? null : gid)}
-                                                                            aria-expanded={open}
-                                                                            className="inline-flex items-center gap-1.5"
-                                                                        >
-                                                                            <span className="max-w-[140px] truncate font-semibold text-[#0f172b]">
-                                                                                {g ? g.name : addOnsLoaded ? 'Removed group' : '…'}
-                                                                            </span>
-                                                                            {g && (
-                                                                                <span className={`text-[11px] ${partial ? 'font-semibold text-(--dr-primary)' : 'text-[#5b6b86]'}`}>
-                                                                                    {picked.length}/{g.options.length}
-                                                                                </span>
-                                                                            )}
-                                                                            {g && (
-                                                                                <svg
-                                                                                    viewBox="0 0 24 24"
-                                                                                    aria-hidden="true"
-                                                                                    className={`h-3 w-3 fill-none stroke-[#5b6b86] transition-transform ${open ? 'rotate-90' : ''}`}
-                                                                                    strokeWidth={2.5}
-                                                                                    strokeLinecap="round"
-                                                                                    strokeLinejoin="round"
-                                                                                >
-                                                                                    <path d="M9 6l6 6-6 6" />
-                                                                                </svg>
-                                                                            )}
-                                                                        </button>
-                                                                        <button
-                                                                            type="button"
-                                                                            disabled={isSaving}
-                                                                            aria-label="Remove add-on group"
-                                                                            onClick={() => setAddOnGroupIds(prev => prev.filter(id => id !== gid))}
-                                                                            className="ml-1 grid h-5 w-5 place-items-center rounded-full text-[#5b6b86] hover:bg-white hover:text-[#d5000c]"
-                                                                        ><FiX size={12} /></button>
-                                                                    </div>
-                                                                );
-                                                            })}
-                                                        </div>
-                                                    )}
-
-                                                    {(() => {
-                                                        const g = addOnOpenId && addOnGroupIds.includes(addOnOpenId)
-                                                            ? addOnTemplates.find(t => t.id === addOnOpenId)
-                                                            : undefined;
-                                                        if (!g) return null;
-                                                        const gid = g.id;
-                                                        const picked = addOnPick[gid] ?? g.options.map(o => o.id);
-                                                        const partial = picked.length < g.options.length;
-                                                        return (
-                                                            <div className="mt-2 grid gap-1.5 rounded-sm bg-(--dr-sunken) p-2.5">
-                                                                {g.multiple && (
-                                                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#45556c]">
-                                                                        <label htmlFor={`addon-limit-${gid}`}>Max choices</label>
-                                                                        <input
-                                                                            id={`addon-limit-${gid}`}
-                                                                            type="number"
-                                                                            min="1"
-                                                                            disabled={isSaving}
-                                                                            value={addOnLimit[gid] || ''}
-                                                                            placeholder={Number(g.maxSelect) > 0 ? `${g.maxSelect}` : '∞'}
-                                                                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
-                                                                            onChange={(e) => setAddOnLimit(prev => ({ ...prev, [gid]: parseInt(e.target.value, 10) || 0 }))}
-                                                                            className="h-7 w-14 rounded-sm border border-[#7a8aa3] bg-white px-2 text-xs text-[#0f172b] outline-none focus:border-(--dr-primary) focus:ring-2 focus:ring-(--dr-primary)/40 disabled:opacity-45"
-                                                                        />
-                                                                        <span className="text-[11px] text-[#5b6b86]">Blank = group limit · 1 = choose one</span>
-                                                                    </div>
-                                                                )}
-
-                                                                <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
-                                                                    {g.options.map((o) => (
-                                                                        <label key={o.id} className="flex min-w-0 cursor-pointer items-center gap-2 text-xs text-[#0f172b]">
-                                                                            <input
-                                                                                type="checkbox"
-                                                                                disabled={isSaving}
-                                                                                checked={picked.includes(o.id)}
-                                                                                onChange={() => toggleAddOnOption(g, o.id)}
-                                                                                className="h-3.5 w-3.5 shrink-0 accent-(--dr-primary)"
-                                                                            />
-                                                                            <span className="min-w-0 flex-1 truncate" title={o.name}>{o.name}{o.itemId ? ' (item)' : ''}</span>
-                                                                            <small className="shrink-0 text-[11px] text-[#5b6b86]">{Number(o.price) > 0 ? `+₹${o.price}` : 'Free'}</small>
-                                                                        </label>
-                                                                    ))}
-                                                                </div>
-
-                                                                {partial && (
-                                                                    <button type="button" onClick={() => selectAllAddOnOptions(g)} className="w-fit text-xs font-semibold text-(--dr-primary) hover:underline">
-                                                                        Select all
-                                                                    </button>
-                                                                )}
-                                                            </div>
-                                                        );
-                                                    })()}
-
-                                                    {legacyAddOnGroups.length > 0 && (
-                                                        <div className="mt-2 flex flex-wrap gap-1.5">
-                                                            {legacyAddOnGroups.map((g) => (
-                                                                <span key={g.id} className="inline-flex h-7 items-center gap-1 rounded-full bg-[#fff3dd] pl-2.5 pr-1.5 text-xs font-medium text-[#bb4d00]">
-                                                                    {g.name} (this item only)
-                                                                    <button
-                                                                        type="button"
-                                                                        disabled={isSaving}
-                                                                        aria-label="Remove add-on group"
-                                                                        onClick={() => setLegacyAddOnGroups(prev => prev.filter(x => x.id !== g.id))}
-                                                                        className="grid h-4 w-4 place-items-center rounded-full hover:bg-white"
-                                                                    ><FiX size={12} /></button>
-                                                                </span>
-                                                            ))}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            )}
-
-                                            {/* Catalogue listing */}
+                                            {/* Catalogue listing (unchanged) */}
                                             <ShowWrapper requiredPermission={Permissions.ViewCatalogue}>
                                                 <div className="flex items-center gap-3 border-t border-(--dr-line) pt-4">
                                                     <div className="flex-1 min-w-0">

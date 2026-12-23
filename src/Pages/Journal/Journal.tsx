@@ -140,6 +140,8 @@ const Journal: React.FC = () => {
   const { currentUser, loading: authLoading, hasPermission } = useAuth();
   const canEditTransactions = hasPermission(Permissions.EditTransactions);
   const canDeleteTransactions = hasPermission(Permissions.DeleteTransactions);
+  const canSalesReturn = hasPermission(Permissions.CreateSalesReturn);
+  const canPurchaseReturn = hasPermission(Permissions.CreatePurchaseReturn);
   const { items: catalogueItems } = useCatalogueData();
 
   const {
@@ -379,11 +381,19 @@ const Journal: React.FC = () => {
   };
 
   const handleSalesReturn = async (invoice: Invoice) => {
+    if (!canSalesReturn) {
+      setModal({ message: 'You do not have permission to create sales returns.', type: State.ERROR });
+      return;
+    }
     if (await isBlockedImport(invoice, 'returned')) return;
     navigate(`${ROUTES.SALES_RETURN}`, { state: { invoiceData: invoice } });
   };
 
   const handlePurchaseReturn = async (invoice: Invoice) => {
+    if (!canPurchaseReturn) {
+      setModal({ message: 'You do not have permission to create purchase returns.', type: State.ERROR });
+      return;
+    }
     if (await isBlockedImport(invoice, 'returned')) return;
     navigate(`${ROUTES.PURCHASE_RETURN}`, { state: { invoiceData: invoice } });
   };
@@ -425,26 +435,26 @@ const Journal: React.FC = () => {
   };
 
   const handlePrintLabels = (invoice: Invoice) => {
-  // Same matching as before: id first, then barcode. Catalogue item gives latest MRP/price.
-  const prefilledItems = (invoice.items || [])
-    .map((it) => {
-      const match =
-        catalogueItems.find((c) => c.id === it.id) ||
-        catalogueItems.find((c) => c.barcode && c.barcode === it.barcode);
-      return match && match.barcode && match.barcode.trim() !== ''
-        ? { barcode: match.barcode, quantity: Number(it.quantity) || 1, name: match.name }
-        : null;
-    })
-    .filter((e): e is NonNullable<typeof e> => e !== null);
+    // Same matching as before: id first, then barcode. Catalogue item gives latest MRP/price.
+    const prefilledItems = (invoice.items || [])
+      .map((it) => {
+        const match =
+          catalogueItems.find((c) => c.id === it.id) ||
+          catalogueItems.find((c) => c.barcode && c.barcode === it.barcode);
+        return match && match.barcode && match.barcode.trim() !== ''
+          ? { barcode: match.barcode, quantity: Number(it.quantity) || 1, name: match.name }
+          : null;
+      })
+      .filter((e): e is NonNullable<typeof e> => e !== null);
 
-  if (prefilledItems.length === 0) {
-    setModal({ message: 'None of the items on this bill have a barcode, so labels cannot be printed.', type: State.ERROR });
-    return;
-  }
+    if (prefilledItems.length === 0) {
+      setModal({ message: 'None of the items on this bill have a barcode, so labels cannot be printed.', type: State.ERROR });
+      return;
+    }
 
-  // Open the Print Labels page with the bill's items prefilled; the user can edit label counts there
-  navigate(ROUTES.PRINTQR, { state: { prefilledItems } });
-};
+    // Open the Print Labels page with the bill's items prefilled; the user can edit label counts there
+    navigate(ROUTES.PRINTQR, { state: { prefilledItems } });
+  };
   const totalUnpaidAmount = useMemo(() => {
     if (activeTab !== 'Unpaid') return 0;
     return filteredInvoices.reduce((sum, invoice) => {
@@ -493,7 +503,11 @@ const Journal: React.FC = () => {
       onShare={invoice.type === 'Credit' ? handleSharePdf : handlePurchaseShare}
       onEditPdc={(inv, paymentIndex) => setPdcEditTarget({ invoice: inv, paymentIndex })}
       onRemind={whatsappProvider === 'none' ? undefined : whatsappProvider === 'botmaster' ? handleSendReminder : handleSendReminderSnapto}
-      onReturn={isImportedInvoice(invoice) ? undefined : (inv) => (inv.type === 'Credit' ? handleSalesReturn(inv) : handlePurchaseReturn(inv))}
+      onReturn={
+        isImportedInvoice(invoice) || !(invoice.type === 'Credit' ? canSalesReturn : canPurchaseReturn)
+          ? undefined
+          : (inv) => (inv.type === 'Credit' ? handleSalesReturn(inv) : handlePurchaseReturn(inv))
+      }
       onEdit={isImportedInvoice(invoice) || !canEditTransactions ? undefined : handleEditInvoice}
       onPrintLabels={invoice.type === 'Credit' ? undefined : handlePrintLabels}
       onDelete={isImportedInvoice(invoice) || !canDeleteTransactions ? undefined : handleDeleteInvoice}

@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { ACTION, State } from '../../enums';
 import { generatePdf, type InvoiceData } from '../../UseComponents/pdfGenerator';
-import { BluetoothPrintError, connectBluetoothPrinter, pdfToPrintJob, printWithRawbt, saveRoute, sendPrintJob, type PrinterRoute } from './bluetoothPrinter';
+import { BluetoothPrintError, HEAD_DOTS, HEAD_DOTS_80, connectBluetoothPrinter, pdfToPrintJob, printWithRawbt, saveRoute, sendPrintJob, type PrinterRoute } from './bluetoothPrinter';
 
 type SetModal = (modal: { message: string; type: State } | null) => void;
 
@@ -28,9 +28,11 @@ export const useBluetoothPrint = (setModal: SetModal) => {
             const data = await getBill();
             if (!data) throw new Error('Could not prepare PDF data');
             // The pale watermark can't print in black and white
-            const blob = await generatePdf({ ...data, printFormat: 'THERMAL58', enableWatermark: false }, ACTION.BLOB);
+            // 3-inch only when Bill Settings says so; A4/A5/2-inch print on the 58mm layout
+            const is80 = data.printFormat === 'THERMAL80';
+            const blob = await generatePdf({ ...data, printFormat: is80 ? 'THERMAL80' : 'THERMAL58', enableWatermark: false }, ACTION.BLOB);
             if (!(blob instanceof Blob)) throw new Error('Could not build the bill');
-            return pdfToPrintJob(blob);
+                        return pdfToPrintJob(blob, is80 ? HEAD_DOTS_80 : HEAD_DOTS, data.enableWatermark ?? true);
         })();
         const entry = { inputs, job };
         built.current = entry;

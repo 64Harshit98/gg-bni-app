@@ -148,6 +148,7 @@ const AI_ICONS = {
   box: (<><path d="M21 8 12 3 3 8v8l9 5 9-5z" /><path d="M3 8l9 5 9-5M12 13v8" /></>),
   grid: (<><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>),
   image: (<><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="2" /><path d="m21 17-5-5-9 8" /></>),
+  camera: (<><path d="M21 19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3l2-3h4l2 3h3a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></>),
   link: (<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" />),
   search: (<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>),
   upload: (<path d="M12 21V9M7 14l5-5 5 5M4 3h16" />),
@@ -282,14 +283,21 @@ const ADD_ITEM_CSS = `
 .ai-mode button{width:26px;height:24px;border:0;border-radius:3px;background:transparent;color:var(--ink-muted);font-size:12px;font-weight:600;font-family:inherit;cursor:pointer;line-height:24px;padding:0}
 .ai-mode button[aria-pressed="true"]{background:var(--surface);color:var(--primary-text);box-shadow:var(--shadow-card)}
 
-/* image block */
-.ai-img{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px 16px;align-items:center}
-@media(min-width:768px){.ai-img{grid-template-columns:112px minmax(0,1fr)}}
-.ai-drop{width:96px;height:96px;border:1.5px dashed var(--border-control);border-radius:4px;display:grid;place-content:center;justify-items:center;gap:4px;color:var(--ink-subtle);font-size:11px;text-align:center;background:var(--surface-sunken);cursor:pointer;overflow:hidden;transition:background-color .12s}
+/* image block: edit drawer jaisa */
+.ai-img{display:grid;grid-template-columns:minmax(0,1fr);gap:12px 16px;align-items:start}
+.ai-photo{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px 12px;align-items:center}
+.ai-photo__btns{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.ai-photo__btns .ai-btn{padding:0 8px;gap:6px;font-size:12px}
+.ai-photo > .ai-linkbtn{grid-column:1/-1}
+.ai-drop{position:relative;width:100%;height:110px;border:1.5px dashed var(--border-control);border-radius:4px;display:grid;place-content:center;justify-items:center;gap:4px;color:var(--ink-subtle);font-size:11px;text-align:center;background:var(--surface-sunken);cursor:pointer;overflow:hidden;transition:background-color .12s}
 .ai-drop:hover{background:var(--primary-soft)}
 .ai-drop .ai-ico{width:24px;height:24px;color:var(--primary-text)}
-.ai-drop__img{width:100%;height:100%;object-fit:cover}
-@media(min-width:768px){.ai-drop{width:112px;height:112px}}
+.ai-drop__img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+@media(min-width:768px){
+  .ai-img{grid-template-columns:220px minmax(0,1fr)}
+  .ai-photo{grid-template-columns:minmax(0,1fr)}
+  .ai-photo__btns{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 .ai-stack{display:grid;gap:10px;min-width:0}
 .ai-linkbtn{background:none;border:0;padding:0;font:inherit;font-size:12px;color:var(--danger);cursor:pointer;text-align:left}
 .ai-linkbtn:hover{text-decoration:underline}
@@ -637,7 +645,9 @@ const ItemAdd: React.FC<ItemAddProps> = ({
   });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const additionalImagesInputRef = useRef<HTMLInputElement>(null);
+  const additionalCameraInputRef = useRef<HTMLInputElement>(null);
   const successBannerRef = useRef<HTMLDivElement>(null);
   const leftPaneRef = useRef<HTMLDivElement>(null); // scroll container of the form (.ai-left)
   const keepForNextRef = useRef(false); // "+ Another": carry unit, tax and groups to the next item
@@ -916,6 +926,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     imageStash.file = null;
     imageStash.extra = [];
     if (imageInputRef.current) imageInputRef.current.value = '';
+    if (cameraInputRef.current) cameraInputRef.current.value = '';
     fetchNextBarcode();
     keepForNextRef.current = false;
   };
@@ -2242,7 +2253,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     <div className={`ai-root ${isModal ? 'ai-root--modal' : 'ai-root--page'}${theme === 'orange' ? ' ai-orange' : ''}`}>
       <style>{ADD_ITEM_CSS}</style>
 
-      <BarcodeScanner isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} onScanSuccess={handleBarcodeScanned} />
+     <BarcodeScanner isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} onScanSuccess={handleBarcodeScanned} zIndexClass={isModal ? 'z-[2200]' : undefined} />
       {modal && <Modal message={modal.message} onClose={() => setModal(null)} type={modal.type} theme={theme === 'orange' ? 'catalogue' : 'pos'} />}
 
       {showUnitConv && (
@@ -2298,7 +2309,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
             <div className="ai-dialog__f">
               <button
                 className="ai-btn ai-btn--ghost"
-                onClick={() => { setShowCropModal(false); pendingRawFile.current = null; if (imageInputRef.current) imageInputRef.current.value = ''; }}
+                onClick={() => { setShowCropModal(false); pendingRawFile.current = null; if (imageInputRef.current) imageInputRef.current.value = ''; if (cameraInputRef.current) cameraInputRef.current.value = ''; }}
               >
                 Cancel
               </button>
@@ -2484,17 +2495,39 @@ const ItemAdd: React.FC<ItemAddProps> = ({
                   mobileArrowAlign="left"
                 >
                   <div ref={photoRef} className="ai-img ai-full">
-                    <div className="ai-drop" role="button" tabIndex={0} onClick={() => imageInputRef.current?.click()}
-                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); imageInputRef.current?.click(); } }}>
-                      {isImageCompressing ? (
-                        <><Spinner /><span>Compressing…</span></>
-                      ) : imagePreview ? (
-                        <img src={imagePreview} alt="Preview" className="ai-drop__img" />
-                      ) : (
-                        <><AiIcon name="image" />Add photo</>
+                    <div className="ai-photo">
+                      <div className="ai-drop" role="button" tabIndex={0} onClick={() => imageInputRef.current?.click()}
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); imageInputRef.current?.click(); } }}>
+                        {isImageCompressing ? (
+                          <><Spinner /><span>Compressing…</span></>
+                        ) : imagePreview ? (
+                          <img src={imagePreview} alt="Preview" className="ai-drop__img" />
+                        ) : (
+                          <><AiIcon name="image" />Add photo</>
+                        )}
+                      </div>
+
+                      <div className="ai-photo__btns">
+                        <button type="button" className="ai-btn ai-btn--secondary ai-btn--sm"
+                          onClick={() => imageInputRef.current?.click()} disabled={isImageCompressing}>
+                          <AiIcon name="upload" sm />Upload
+                        </button>
+                        <button type="button" className="ai-btn ai-btn--secondary ai-btn--sm"
+                          onClick={() => cameraInputRef.current?.click()} disabled={isImageCompressing}>
+                          <AiIcon name="camera" sm />Camera
+                        </button>
+                      </div>
+
+                      {imageFile && (
+                        <button type="button" className="ai-linkbtn" onClick={() => { imageStash.file = null; setImageFile(null); setImagePreview(null); if (imageInputRef.current) imageInputRef.current.value = ''; if (cameraInputRef.current) cameraInputRef.current.value = ''; }}>
+                          Remove selected image
+                        </button>
                       )}
+
+                      <input type="file" accept="image/*" ref={imageInputRef} onChange={handleImageChange} style={{ display: 'none' }} />
+                      {/* Camera: opens the phone camera directly */}
+                      <input type="file" accept="image/*" capture="environment" ref={cameraInputRef} onChange={handleImageChange} style={{ display: 'none' }} />
                     </div>
-                    <input type="file" accept="image/*" ref={imageInputRef} onChange={handleImageChange} style={{ display: 'none' }} />
 
                     <div className="ai-stack">
                       {fl('Item name',
@@ -2508,11 +2541,6 @@ const ItemAdd: React.FC<ItemAddProps> = ({
                           <input type="text" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} disabled={!!imageFile} placeholder="https://example.com/image.jpg" />
                         </div>,
                         { req: !!itemSettings?.requireImage })}
-                      {imageFile && (
-                        <button className="ai-linkbtn" onClick={() => { imageStash.file = null; setImageFile(null); setImagePreview(null); if (imageInputRef.current) imageInputRef.current.value = ''; }}>
-                          Remove selected image
-                        </button>
-                      )}
                     </div>
                   </div>
                 </TutorialStep>
@@ -2528,6 +2556,14 @@ const ItemAdd: React.FC<ItemAddProps> = ({
                     >
                       <AiIcon name="upload" sm />Add photos
                     </button>
+                    <button
+                      type="button"
+                      className="ai-btn ai-btn--secondary ai-btn--sm"
+                      onClick={() => additionalCameraInputRef.current?.click()}
+                      disabled={isImageCompressing}
+                    >
+                      <AiIcon name="camera" sm />Camera
+                    </button>
                     <span className="ai-hint">
                       {additionalImageFiles.length > 0
                         ? `${additionalImageFiles.length} photo${additionalImageFiles.length > 1 ? 's' : ''} selected`
@@ -2538,6 +2574,14 @@ const ItemAdd: React.FC<ItemAddProps> = ({
                       accept="image/*"
                       multiple
                       ref={additionalImagesInputRef}
+                      onChange={(e) => { handleAdditionalImagesChange(e); e.target.value = ''; }}
+                      style={{ display: 'none' }}
+                    />
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      ref={additionalCameraInputRef}
                       onChange={(e) => { handleAdditionalImagesChange(e); e.target.value = ''; }}
                       style={{ display: 'none' }}
                     />

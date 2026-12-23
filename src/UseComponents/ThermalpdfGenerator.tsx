@@ -235,7 +235,7 @@ export const generateThermalReceipt = async (
     const qrSize = paperWidth >= 80 ? 32 : 28;
     const qrHeight = billQr ? qrSize + 8 : 0;
 
-    const calculatedHeight = baseHeight + itemsAreaHeight + taxAreaHeight + narrationHeight + termsHeight + loyaltyHeight + qrHeight + dueHeight + discHeight;
+    const calculatedHeight = (baseHeight + itemsAreaHeight + taxAreaHeight + narrationHeight + termsHeight + loyaltyHeight + qrHeight + dueHeight + discHeight) * 1.5 + 12;
 
     // --- 2. INITIALIZE DOCUMENT ---
     const doc = new jsPDF({
@@ -244,6 +244,9 @@ export const generateThermalReceipt = async (
         format: [paperWidth, calculatedHeight],
     });
     installUnicodeText(doc);
+    doc.setLineHeightFactor(1.7); // gap inside wrapped text (default 1.15)
+    const LH = 4.3;  // one line of wrapped text
+    const ROW = 5.5; // one single row
     // Helper for dashed lines
     const drawDashedLine = (y: number) => {
         doc.setLineWidth(0.1);
@@ -258,18 +261,18 @@ export const generateThermalReceipt = async (
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.text(data.companyName.toUpperCase(), paperWidth / 2, currentY, { align: 'center' });
-    currentY += 4;
+    currentY += 6.5;
 
     doc.setFontSize(7);
     doc.setFont('helvetica', 'normal');
     if (data.companyAddress) {
         const addressLines = doc.splitTextToSize(data.companyAddress, contentWidth);
         doc.text(addressLines, paperWidth / 2, currentY, { align: 'center' });
-        currentY += addressLines.length * 3;
+        currentY += addressLines.length * LH;
     }
     if (data.companyContact) {
         doc.text(`Ph: ${data.companyContact}`, paperWidth / 2, currentY, { align: 'center' });
-        currentY += 3;
+        currentY += LH;
     }
 
     if (showGstinDetails && data.companyGstin) {
@@ -320,22 +323,22 @@ export const generateThermalReceipt = async (
 
     // --- ITEMS TABLE HEADER ---
     doc.setFont('helvetica', 'bold');
-        const custom = normalizeLabels(data.pdfColumnLabels);
+    const custom = normalizeLabels(data.pdfColumnLabels);
     // Narrow paper: keep headings short so columns do not overlap
     const heading = (key: ColKey, fallback: string) =>
         custom[key]?.slice(0, key === 'qty' ? 5 : 8) || fallback;
     doc.text(custom.name || 'Particulars', margin, currentY);
     // Heading is "MRP" only when every row is showing its MRP; otherwise "Price"
     const priceHeading = processedItems.length > 0 && processedItems.every((p) => p.hasMrp) ? 'MRP' : 'Price';
-        const headLabel: Record<string, string> = {
+    const headLabel: Record<string, string> = {
         qty: heading('qty', 'Qty'), price: heading('price', priceHeading), salePrice: heading('salePrice', 'Rate'),
         discount: heading('discount', 'Disc'), amount: heading('amount', 'Amount'),
     };
     numCols.forEach(k => doc.text(headLabel[k], colX[k], currentY, { align: 'right' }));
-    currentY += 2;
+    currentY += 3;
 
     drawDashedLine(currentY);
-    currentY += 4;
+    currentY += 5;
 
     // --- ITEMS ---
     doc.setFont('helvetica', 'normal');
@@ -363,18 +366,18 @@ export const generateThermalReceipt = async (
             rowY = Math.max(currentY + 1, imgTop + item.nameImg.heightMm) + 1;
         } else {
             doc.text(nameLines, margin, currentY);
-            rowY = currentY + (nameLines.length * 3);
+            rowY = currentY + (nameLines.length * LH);
         }
 
         if (addOnLines.length > 0) {
             doc.setFontSize(6);
             doc.text(addOnLines, margin + 1, rowY);
             doc.setFontSize(7);
-            rowY += addOnLines.length * 2.8 + 0.5;
+            rowY += addOnLines.length * 4 + 0.5;
         }
 
         // uniform gap between item rows so two rows never clip together
-        currentY = rowY + 1.5;
+        currentY = rowY + 3.5;
     });
 
     currentY += 1;
@@ -390,7 +393,7 @@ export const generateThermalReceipt = async (
     if (Object.keys(taxBreakdown).length > 0 || billDiscount > 0 || expensesTotal !== 0 || Math.abs(roundOffAmt) > 0) {
         doc.text('Sub Total :', colPrice, currentY, { align: 'right' });
         doc.text(subTotal.toFixed(2), colAmount, currentY, { align: 'right' });
-        currentY += 4;
+        currentY += 6.5;
     }
 
     // Taxes
@@ -400,15 +403,15 @@ export const generateThermalReceipt = async (
             if (isIgst) {
                 doc.text(`IGST @${rate}% :`, colPrice, currentY, { align: 'right' });
                 doc.text(tax.igst.toFixed(2), colAmount, currentY, { align: 'right' });
-                currentY += 3.5;
+                currentY += ROW;
             } else {
                 doc.text(`CGST @${(Number(rate) / 2)}% :`, colPrice, currentY, { align: 'right' });
                 doc.text(tax.cgst.toFixed(2), colAmount, currentY, { align: 'right' });
-                currentY += 3.5;
+                currentY += ROW;
 
                 doc.text(`SGST @${(Number(rate) / 2)}% :`, colPrice, currentY, { align: 'right' });
                 doc.text(tax.sgst.toFixed(2), colAmount, currentY, { align: 'right' });
-                currentY += 3.5;
+                currentY += ROW;
             }
         });
     }
@@ -417,25 +420,25 @@ export const generateThermalReceipt = async (
         expenseRows.forEach((exp) => {
             doc.text(`${(exp.name || 'Extra').substring(0, 10)} (+) :`, colPrice, currentY, { align: 'right' });
             doc.text(exp.amount.toFixed(2), colAmount, currentY, { align: 'right' });
-            currentY += 3.5;
+            currentY += ROW;
         });
     } else if (expensesTotal !== 0) {
         doc.text(`${data.extraExpenseName?.substring(0, 10) || 'Extra'} (+) :`, colPrice, currentY, { align: 'right' });
         doc.text(expensesTotal.toFixed(2), colAmount, currentY, { align: 'right' });
-        currentY += 3.5;
+        currentY += ROW;
     }
 
     if (billDiscount > 0) {
         // POS bills already have the discount inside the line amounts — show it, don't subtract it again
         doc.text(discountInLines ? 'Disc. (incl.) :' : 'Discount (-) :', colPrice, currentY, { align: 'right' });
         doc.text(billDiscount.toFixed(2), colAmount, currentY, { align: 'right' });
-        currentY += 3.5;
+        currentY += ROW;
     }
 
     if (Math.abs(roundOffAmt) > 0.009) {
         doc.text('Round Off :', colPrice, currentY, { align: 'right' });
         doc.text(roundOffAmt.toFixed(2), colAmount, currentY, { align: 'right' });
-        currentY += 3.5;
+        currentY += ROW;
     }
 
     currentY += 0.5;
@@ -478,12 +481,12 @@ export const generateThermalReceipt = async (
     // --- PAYMENT QR ---
     if (billQr) {
         doc.addImage(billQr.image, 'PNG', (paperWidth - qrSize) / 2, currentY, qrSize, qrSize, undefined, 'FAST');
-        currentY += qrSize + 3.5;
+        currentY += qrSize + 4.5;
         doc.setFontSize(7);
         doc.setFont('helvetica', 'bold');
         doc.text(scanToPayLabel(billQr.amount), paperWidth / 2, currentY, { align: 'center' });
         doc.setFont('helvetica', 'normal');
-        currentY += 4.5;
+        currentY += 6;
     }
 
     // --- NARRATION ---
@@ -503,7 +506,7 @@ export const generateThermalReceipt = async (
     if (!isEstimate) {
         const termsLines = doc.splitTextToSize(data.terms || 'E.&O.E.', contentWidth);
         doc.text(termsLines, margin, currentY);
-        currentY += (termsLines.length * 3) + 4;
+        currentY += (termsLines.length * LH) + 5;
     }
 
     // Final Greetings

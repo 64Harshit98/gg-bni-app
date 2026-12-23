@@ -131,6 +131,9 @@ export const JournalListFilters: React.FC<JournalListFiltersProps> = ({
   const { currentUser } = useAuth();
   const isOwner = currentUser?.role === ROLES.OWNER;
   const isSales = activeType === 'Credit';
+  const canViewPurchase =
+    hasPermission(Permissions.CreatePurchase) ||
+    hasPermission(Permissions.CreatePurchaseReturn);
 
   // Custom range: edit as a draft, commit only on Apply
   const [draft, setDraft] = useState({ start: '', end: '' });
@@ -333,11 +336,11 @@ export const JournalListFilters: React.FC<JournalListFiltersProps> = ({
                 type="button"
                 aria-pressed={activeType === 'Debit'}
                 onClick={() => setActiveType('Debit')}
-                disabled={!hasPermission(Permissions.HiddenProFeatures)}
+                disabled={!canViewPurchase}
                 className={`flex-1 h-9 rounded-sm text-sm font-medium transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${activeType === 'Debit' ? 'bg-[#0f172b] text-white' : 'text-[#45556c] hover:bg-white'
                   }`}
               >
-                {hasPermission(Permissions.HiddenProFeatures) ? 'Purchase' : '🔒 Purchase'}
+                {canViewPurchase ? 'Purchase' : '🔒 Purchase'}
               </button>
             </div>
           </TutorialStep>

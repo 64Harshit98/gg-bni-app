@@ -306,7 +306,7 @@ const CatalogueLayout = () => {
         { key: 'requests', shortcut: 'alt r', to: `${ROUTES.CHOME}/${ROUTES.CATA_REQUEST}`, icon: <Inbox className="size-4" />, label: 'Requests', permission: requestsPermission },
         { key: 'expense', shortcut: 'alt e', icon: <Wallet className="size-4" />, label: 'Add Expense', permission: Cata_Permissions.ViewExpenseReport, onClick: () => setIsExpenseModalOpen(true) },
         { key: 'user', shortcut: 'alt u', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Cata_Permissions.ManageUserSettings, onClick: () => setIsAddUserModalOpen(true) },
-        { key: 'transfer', shortcut: 'alt x', icon: <ArrowLeftRight className="size-4" />, label: 'Add Stock Transfer', permission: transferPermission, onClick: () => setIsTransferOpen(true) },
+        { key: 'transfer', shortcut: 'alt x', icon: <ArrowLeftRight className="size-4" />, label: 'Stock Transfer', permission: transferPermission, onClick: () => setIsTransferOpen(true) },
         { key: 'share', icon: <Share2 className="size-4" />, label: 'Share', onClick: handleShare },
     ].filter((a) => !(isSimple && a.key === 'storepage'));
 

@@ -355,7 +355,7 @@ const CatalogueAdditionalServices: React.FC = () => {
                             href={SUPPORT_WHATSAPP_URL}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-sm border border-[#c2410c] bg-[#c2410c] px-4 text-sm font-medium text-white transition-colors hover:bg-[#9a3412] sm:flex-none"
+                            className="inline-flex h-9 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-sm border border-[#c2410c] bg-[#c2410c] px-3 text-sm font-medium text-white transition-colors hover:bg-[#9a3412] sm:flex-none sm:px-4"
                         >
                             <Icon className="h-4 w-4">
                                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />

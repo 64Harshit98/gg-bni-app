@@ -51,6 +51,10 @@ export interface User {
         expiryDate?: Date;
         /** True once the shop has paid for any plan. Decides lock vs free when a plan ends. */
         hasPaid?: boolean;
+        /** A sign-up trial: when it ends the shop moves to the free plan instead of locking. */
+        freeAfterTrial?: boolean;
+        /** When a sign-up trial ended and the shop moved to the free plan. */
+        trialEndedAt?: Date;
     };
 
     // --- NEW FIELDS FOR ARCHITECTURE ---

@@ -313,7 +313,8 @@ export const StoreHeader: React.FC<{
     homeTo: string;
     cartCount: number;
     onCart: () => void;
-    onAsk: () => void;
+    /** Left out: no "Ask a question" button */
+    onAsk?: () => void;
     search?: React.ReactNode;
     onBack?: () => void;
     hideSearchOnMobile?: boolean;
@@ -332,9 +333,11 @@ export const StoreHeader: React.FC<{
             </Link>
             {search && <div className="hidden max-w-[640px] flex-1 md:block">{search}</div>}
             <div className="flex shrink-0 items-center gap-1 md:ml-auto md:gap-2">
-                <button type="button" onClick={onAsk} aria-label="Ask a question" className={cx(btnClass('ghost'), 'w-10 px-0! md:w-auto md:px-4!')}>
-                    <MessageSquare className="size-5 md:size-4" /><span className="hidden md:inline">Ask a question</span>
-                </button>
+                {onAsk && (
+                    <button type="button" onClick={onAsk} aria-label="Ask a question" className={cx(btnClass('ghost'), 'w-10 px-0! md:w-auto md:px-4!')}>
+                        <MessageSquare className="size-5 md:size-4" /><span className="hidden md:inline">Ask a question</span>
+                    </button>
+                )}
                 <button type="button" onClick={onCart} aria-label={`Cart, ${cartCount} items`} className={cx(btnClass('secondary'), 'relative w-10 border-transparent px-0! md:w-auto md:border-sf-control md:px-4!')}>
                     <ShoppingCart className="size-5 md:size-4" /><span className="hidden md:inline">Cart</span>
                     {cartCount > 0 && (

@@ -74,8 +74,8 @@ export const printPdf = (doc: jsPDF, opts: PrintPdfOptions = {}): void => {
 interface RenderedPages {
     /** Decoded <img class="spp-page"> elements, one per PDF page, sized in mm. */
     images: HTMLImageElement[];
-    /** First page size; used for the @page rule. */
-    first: { w: number; h: number };
+    /** Every page's size in mm, in order; the first sets the default @page rule (a KOT page is shorter than its bill). */
+    sizes: { w: number; h: number }[];
     revoke: () => void;
 }
 
@@ -120,7 +120,7 @@ const renderPdfPages = async (
     try {
         const pdf = await task.promise;
         const images: HTMLImageElement[] = [];
-        let first: { w: number; h: number } | null = null;
+        const sizes: { w: number; h: number }[] = [];
 
         for (let n = 1; n <= pdf.numPages; n++) {
             if (isCancelled()) throw new RenderCancelled();
@@ -128,7 +128,7 @@ const renderPdfPages = async (
             const base = page.getViewport({ scale: 1 });
             const wMm = ptToMm(base.width);
             const hMm = ptToMm(base.height);
-            if (!first) first = { w: wMm, h: hMm };
+            sizes.push({ w: wMm, h: hMm });
 
             const viewport = page.getViewport({ scale: renderScaleFor(base.width, base.height) });
             const canvas = document.createElement('canvas');
@@ -157,8 +157,8 @@ const renderPdfPages = async (
             onPage?.(img);
         }
         if (isCancelled()) throw new RenderCancelled();
-        if (!first) throw new Error('PDF has no pages');
-        return { images, first, revoke };
+        if (sizes.length === 0) throw new Error('PDF has no pages');
+        return { images, sizes, revoke };
     } catch (err) {
         revoke();
         throw err;
@@ -167,9 +167,23 @@ const renderPdfPages = async (
     }
 };
 
+/**
+ * Named @page rules for pages whose size differs from the first, so each
+ * prints on its own paper length (e.g. the short KOT after a bill).
+ * Browsers without named pages print them on the first page's size.
+ */
+export const otherPageSizesCss = (rootClass: string, sizes: { w: number; h: number }[]): string =>
+    sizes.map((s, i) => {
+        if (i === 0 || (s.w === sizes[0].w && s.h === sizes[0].h)) return '';
+        const name = `spp-size-${i + 1}`;
+        return `@page ${name} { size: ${s.w}mm ${s.h}mm; margin: 0; }\n`
+            + `@media print { .${rootClass} .spp-page:nth-child(${i + 1}) { page: ${name}; } }\n`;
+    }).join('');
+
 /** Print-only rules: hide the app, show `rootClass`'s page images at paper size. */
-const printCss = (rootClass: string, widthMm: number, heightMm: number) => `
-${pageSizeCss(widthMm, heightMm)}
+const printCss = (rootClass: string, sizes: { w: number; h: number }[]) => `
+${pageSizeCss(sizes[0].w, sizes[0].h)}
+${otherPageSizesCss(rootClass, sizes)}
 @media print {
   html, body { height: auto !important; min-height: 0 !important; overflow: visible !important;
     background: #fff !important; margin: 0 !important; padding: 0 !important; }
@@ -219,7 +233,7 @@ export const preparePrint = async (pdfBlob: Blob, isCancelled: () => boolean = (
 
     const style = document.createElement('style');
     style.textContent = `@media screen { .${SHEET_CLASS} { display: none !important; } }\n`
-        + printCss(SHEET_CLASS, rendered.first.w, rendered.first.h);
+        + printCss(SHEET_CLASS, rendered.sizes);
 
     let disposed = false;
     let listenTimer: ReturnType<typeof setTimeout> | undefined;
@@ -387,7 +401,7 @@ export const openPrintPreview = async (pdfBlob: Blob, opts: PrintPdfOptions = {}
             pages.appendChild(img);
         });
         revokePages = rendered.revoke;
-        style.textContent = SCREEN_CSS + printCss(PREVIEW_CLASS, rendered.first.w, rendered.first.h);
+        style.textContent = SCREEN_CSS + printCss(PREVIEW_CLASS, rendered.sizes);
         printBtn.disabled = false;
     } catch (err) {
         if (err instanceof RenderCancelled) return;

@@ -32,6 +32,7 @@ import type { Item } from '../../constants/models';
 import UpgradePrompt from '../../Components/plan/UpgradePrompt';
 import { ITEM_LIMIT_MESSAGE, freeItemSlotsLeft, isLitePlan } from '../../constants/freePlan';
 import { usePlanUsage } from '../../lib/planUsage';
+import UsageMeter from '../../Components/plan/UsageMeter';
 
 const UNASSIGNED_GROUP_NAME = 'Uncategorized';
 const PAGE_SIZE = 100;
@@ -476,6 +477,8 @@ const ManageItems: React.FC = () => {
           )}
         </div>}
       </header>
+
+      <UsageMeter kind="items" className="mb-4" />
 
       {/* -------------------- FILTERS -------------------- */}
       <div className="mb-3 flex flex-col gap-2.5 md:flex-row md:items-center">

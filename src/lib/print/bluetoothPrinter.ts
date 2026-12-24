@@ -31,6 +31,10 @@ const BAND_ROWS = 128;
 const MIN_BLANK_ROWS = 16;
 /** Feed after the bill so it clears the tear bar. */
 const END_FEED_MM = 10;
+/** Blank paper between two slips (bill, then KOT) that are torn apart by hand, above the KOT's "cut here" line. */
+const PAGE_GAP_MM = 12;
+/** GS V 65 0: feed the last printed line past the cutter, then cut. Printers without a cutter ignore it. */
+const FEED_AND_CUT = [0x1d, 0x56, 65, 0];
 
 /** Darker than this (0-255) prints black. High enough to keep small text solid. */
 const BLACK_BELOW = 170;
@@ -58,8 +62,30 @@ const feedDots = (dots: number): number[] => {
     return out;
 };
 
-/** Packed rows → a full print job: reset, the picture (blank space fed, not sent), then feed to the tear bar. */
-export const buildPrintJob = (packed: Uint8Array, rowBytes: number = ROW_BYTES): Uint8Array => {
+/**
+ * Packed rows of one or more slips (the bill, then the KOT) → a full print
+ * job: reset, each picture with its blank ends trimmed (blank space inside
+ * fed, not sent), then the paper's end. With autoCut, the printer cuts after
+ * every slip; without, slips are fed apart to tear by hand and the last one
+ * is fed to the tear bar.
+ */
+export const buildPrintJob = (pages: Uint8Array | Uint8Array[], rowBytes: number = ROW_BYTES, autoCut: boolean = false): Uint8Array => {
+    const parts: ArrayLike<number>[] = [[0x1b, 0x40]]; // ESC @ : reset
+    const inked = (Array.isArray(pages) ? pages : [pages]).filter(p => p.some(b => b !== 0));
+    inked.forEach((packed, i) => {
+        if (i > 0) parts.push(autoCut ? FEED_AND_CUT : feedDots(PAGE_GAP_MM * DOTS_PER_MM));
+        pushPicture(parts, packed, rowBytes);
+    });
+    parts.push(autoCut && inked.length > 0 ? FEED_AND_CUT : feedDots(END_FEED_MM * DOTS_PER_MM));
+
+    const job = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
+    let at = 0;
+    for (const p of parts) { job.set(p, at); at += p.length; }
+    return job;
+};
+
+/** One slip's rows → raster commands, blank ends trimmed and long blank stretches fed. */
+const pushPicture = (parts: ArrayLike<number>[], packed: Uint8Array, rowBytes: number): void => {
     const rows = packed.length / rowBytes;
     const isBlank = (y: number) => {
         for (let i = y * rowBytes; i < (y + 1) * rowBytes; i++) if (packed[i]) return false;
@@ -70,7 +96,6 @@ export const buildPrintJob = (packed: Uint8Array, rowBytes: number = ROW_BYTES):
     while (top < end && isBlank(top)) top++;
     while (end > top && isBlank(end - 1)) end--;
 
-    const parts: ArrayLike<number>[] = [[0x1b, 0x40]]; // ESC @ : reset
     let y = top;
     while (y < end) {
         let blank = 0;
@@ -93,12 +118,6 @@ export const buildPrintJob = (packed: Uint8Array, rowBytes: number = ROW_BYTES):
         parts.push(packed.subarray(y * rowBytes, (y + n) * rowBytes));
         y += n;
     }
-    parts.push(feedDots(END_FEED_MM * DOTS_PER_MM));
-
-    const job = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
-    let at = 0;
-    for (const p of parts) { job.set(p, at); at += p.length; }
-    return job;
 };
 
 /** Thermal heads can't print grey, so the watermark is a sparse dot pattern over the packed bill. */
@@ -144,8 +163,11 @@ const stampWatermark = (packed: Uint8Array, headDots: number): void => {
 // ---------------------------------------------------------------------------
 // PDF → print job
 
-/** Turn a 58mm receipt PDF into the bytes the printer needs. */
-export const pdfToPrintJob = async (pdfBlob: Blob, headDots: number = HEAD_DOTS, watermark: boolean = false): Promise<Uint8Array> => {
+/**
+ * Turn a receipt PDF into the bytes the printer needs. Page 1 is the bill;
+ * a page 2 is the kitchen's KOT, printed as its own slip (cut off with autoCut).
+ */
+export const pdfToPrintJob = async (pdfBlob: Blob, headDots: number = HEAD_DOTS, watermark: boolean = false, autoCut: boolean = false): Promise<Uint8Array> => {
     const { pdfjsLib, ensureSharedPdfWorker } = await import('../pdfjs');
     ensureSharedPdfWorker();
     const task = pdfjsLib.getDocument({ data: await pdfBlob.arrayBuffer() });
@@ -165,14 +187,11 @@ export const pdfToPrintJob = async (pdfBlob: Blob, headDots: number = HEAD_DOTS,
             if (!ctx) throw new Error('Canvas not available');
             await page.render({ canvas, canvasContext: ctx, viewport }).promise;
                                     const packed = packRows(ctx.getImageData(0, 0, headDots, canvas.height).data, canvas.height, headDots);
-            if (watermark) stampWatermark(packed, headDots);
+            if (watermark && n === 1) stampWatermark(packed, headDots); // on the bill, not the KOT
             pages.push(packed);
             canvas.width = canvas.height = 0;
         }
-        const all = new Uint8Array(pages.reduce((sum, p) => sum + p.length, 0));
-        let at = 0;
-        for (const p of pages) { all.set(p, at); at += p.length; }
-             return buildPrintJob(all, headDots / 8);
+        return buildPrintJob(pages, headDots / 8, autoCut);
     } finally {
         void task.destroy().catch(() => undefined);
     }

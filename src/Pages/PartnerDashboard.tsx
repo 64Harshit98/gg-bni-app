@@ -8,6 +8,8 @@ import { CustomButton } from '../Components/CustomButton';
 import { ROLES, Variant } from '../enums';
 import { Spinner } from '../constants/Spinner';
 import { LuIndianRupee } from 'react-icons/lu';
+import PartnerAlerts from '../Components/partner/PartnerAlerts';
+import { agentWindowDaysLeft } from '../constants/freePlan';
 
 interface AgentData {
     name: string;
@@ -24,8 +26,10 @@ interface LeadData {
     id: string;
     name: string;
     ownerPhoneNumber: string;
-    status: string;
-    daysRemaining: number;
+    status: 'Paid' | 'Free' | "Sellar's shop";
+    /** Paid: days left on the plan. Free: days left to earn full commission. */
+    daysRemaining: number | null;
+    note: string;
 }
 
 const MANUAL_LEAD_STATUSES = ['New', 'Contacted', 'Interested', 'Converted', 'Lost'] as const;
@@ -141,20 +145,28 @@ const PartnerDashboard: React.FC = () => {
                         const createdAt = data.createdAt?.toDate() || new Date();
                         const expiryDate = data.expiryDate?.toDate() || new Date();
                         const today = new Date();
+                        const isReferralPartner = agentSnap.data()?.kind === 'referral';
 
                         const diffTime = expiryDate.getTime() - today.getTime();
                         const daysRemaining = Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
 
                         const totalPlanDays = Math.ceil((expiryDate.getTime() - createdAt.getTime()) / (1000 * 60 * 60 * 24));
-                        // Free plan shops show as Trial here (not paying yet); hasPaid marks a paid shop
-                        const calculatedStatus = data.hasPaid === true || (data.pack !== 'enterprise_lite' && totalPlanDays >= 360) ? 'Paid' : 'Trial';
+                        const isPaid = data.hasPaid === true || (data.pack !== 'enterprise_lite' && totalPlanDays >= 360);
+                        // Same rules as partnerPayout in functions/lib/freePlan.js.
+                        const windowDays = isReferralPartner ? 0 : agentWindowDaysLeft(createdAt, today);
+                        const lead: Pick<LeadData, 'status' | 'daysRemaining' | 'note'> = data.accountOwner === 'sellar'
+                            ? { status: "Sellar's shop", daysRemaining: null, note: 'You were paid once for this shop' }
+                            : isPaid
+                                ? { status: 'Paid', daysRemaining, note: 'Plan days left' }
+                                : windowDays > 0
+                                    ? { status: 'Free', daysRemaining: windowDays, note: 'Days left for full commission' }
+                                    : { status: 'Free', daysRemaining: null, note: '₹1,000 once if it buys a plan (₹200 for Calci)' };
 
                         fetchedLeads.push({
                             id: docSnap.id,
                             name: data.name || 'Unknown Business',
                             ownerPhoneNumber: data.ownerPhoneNumber || 'N/A',
-                            status: calculatedStatus,
-                            daysRemaining: daysRemaining
+                            ...lead,
                         });
                     });
                     setLeads(fetchedLeads);
@@ -566,6 +578,8 @@ const PartnerDashboard: React.FC = () => {
                     </button>
                 </div>
 
+                {currentUser?.uid && <PartnerAlerts uid={currentUser.uid} />}
+
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                     {/* LEFT COLUMN: Wallet */}
                     <div className="lg:col-span-1 space-y-6">
@@ -596,7 +610,7 @@ const PartnerDashboard: React.FC = () => {
 
                             <div className="mb-6">
                                 <p className={`text-sm font-medium ${theme.textSub}`}>Available to Withdraw</p>
-                                <p className={`text-4xl font-bold ${theme.textMain}`}>₹{agentData?.unpaidBalance || 0}</p>
+                                <p className={`text-4xl font-bold ${theme.textMain}`}>₹{(agentData?.unpaidBalance || 0).toFixed(2)}</p>
                             </div>
 
                             <div className="mb-6 border-t border-gray-100 pt-4">
@@ -659,7 +673,7 @@ const PartnerDashboard: React.FC = () => {
                                             {leads.map((lead) => (
                                                 <div key={lead.id} className="bg-white rounded-xs border border-slate-200 p-3 pt-4 sm:p-4 shadow-sm hover:shadow-md transition relative flex items-center justify-between gap-2 w-full">
                                                     <div className="absolute -top-2.5 left-3">
-                                                        <span className={`text-[9px] uppercase font-bold px-1.5 py-0.5 rounded border tracking-wider whitespace-nowrap shadow-sm bg-white ${lead.status === 'Trial'
+                                                        <span className={`text-[9px] uppercase font-bold px-1.5 py-0.5 rounded border tracking-wider whitespace-nowrap shadow-sm bg-white ${lead.status === 'Free'
                                                             ? 'text-orange-600 border-orange-200'
                                                             : 'text-emerald-600 border-emerald-200'
                                                             }`}>
@@ -670,15 +684,18 @@ const PartnerDashboard: React.FC = () => {
                                                     <div className="min-w-0 flex-1 pr-2">
                                                         <p className="text-sm sm:text-base font-bold text-slate-800 truncate" title={lead.name}>{lead.name}</p>
                                                         <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 truncate">{lead.ownerPhoneNumber}</p>
+                                                        <p className="text-[11px] sm:text-xs text-slate-600 mt-0.5">{lead.note}</p>
                                                     </div>
 
                                                     <div className="flex items-center gap-3 sm:gap-5 shrink-0">
-                                                        <div className="flex items-baseline gap-1.5 text-right">
-                                                            <p className={`text-lg sm:text-xl font-bold leading-none ${lead.status === 'Trial' ? 'text-orange-500' : 'text-slate-800'}`}>
-                                                                {lead.daysRemaining}
-                                                            </p>
-                                                            <p className="text-[9px] text-slate-400 font-bold uppercase tracking-wide mt-1">Days Left</p>
-                                                        </div>
+                                                        {lead.daysRemaining !== null && (
+                                                            <div className="flex items-baseline gap-1.5 text-right">
+                                                                <p className={`text-lg sm:text-xl font-bold leading-none ${lead.status === 'Free' ? 'text-orange-500' : 'text-slate-800'}`}>
+                                                                    {lead.daysRemaining}
+                                                                </p>
+                                                                <p className="text-[9px] text-slate-400 font-bold uppercase tracking-wide mt-1">Days Left</p>
+                                                            </div>
+                                                        )}
 
                                                         {lead.ownerPhoneNumber !== 'N/A' && (
                                                             <a

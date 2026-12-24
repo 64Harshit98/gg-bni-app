@@ -8,6 +8,7 @@ import AppRouter from '../routes/routes';
 import ErrorBoundary from '../context/ErrorBoundary';
 import { NotificationProvider } from '../context/NotificationContext';
 import { ShopHoursGuard } from '../context/ShopHoursGuard';
+import OneLoginGuard from '../context/OneLoginGuard';
 
 // The merchant dashboard (app.sellar.in): full provider tree. Loaded by
 // src/main.tsx only when the visitor is NOT on a merchant storefront
@@ -17,6 +18,7 @@ const AdminApp: React.FC = () => (
     <React.StrictMode>
       <Provider store={store}>
         <AuthProvider>
+          <OneLoginGuard />
           <ShopHoursGuard>
             <NotificationProvider>
               <SettingsProvider>

@@ -34,6 +34,7 @@ import { TutorialStep } from '../../Components/TutorialStep';
 import UpgradePrompt from '../../Components/plan/UpgradePrompt';
 import { FREE_LIMITS, ITEM_LIMIT_MESSAGE, freeItemSlotsLeft } from '../../constants/freePlan';
 import { usePlanUsage } from '../../lib/planUsage';
+import UsageMeter from '../../Components/plan/UsageMeter';
 import { UnitConversionModal } from '../../Components/UnitConversionModal';
 import { validateUnitConversion, alternateUnitsFor, LOOSE_UNITS, parseQty, isLooseUnit, describeConversion, type UnitConversion } from '../../constants/models';
 interface ItemAddProps {
@@ -2447,6 +2448,8 @@ const ItemAdd: React.FC<ItemAddProps> = ({
 
         {/* ================= LEFT: FORM ================= */}
         <div className="ai-left" ref={leftPaneRef}>
+
+          <UsageMeter kind="items" tone={theme === 'orange' ? 'catalogue' : 'pos'} />
 
           {error && <div className="ai-alert ai-alert--danger"><span>{error}</span></div>}
 

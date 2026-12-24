@@ -5,6 +5,8 @@ import { FloatingButton } from '../Components/FloatingButton';
 import { ROUTES } from '../constants/routes.constants';
 import { CatItems, CatMobileNavItems } from '../routes/CatalougeRoutes';
 import { useAuth } from '../context/auth-context';
+import { useCatalogueSettings } from '../context/SettingsContext';
+import { isLitePlan } from '../constants/freePlan';
 import sellarLogo from '../assets/sellar-logo-heading.png';
 import { Share2, Store, Package, Inbox, Wallet, UserPlus, Search, PackagePlus, LayoutTemplate, ArrowLeftRight } from "lucide-react";
 import { useOrderSound } from '../Catalogue/hooks/useOrderSound';
@@ -29,6 +31,7 @@ import { Sidebar, type QuickAction } from '../Components/layout/SideBar';
 import { Header } from '../Components/layout/Header';
 import { CommandPalette, LAYOUT_ACTION_EVENT, type Destination, type LayoutAction } from '../Components/layout/CommandPalette';
 import { SubscriptionBanner, useSubscriptionBanner } from '../Components/layout/SubscriptionBanner';
+import TrialEndedNotice from '../Components/plan/TrialEndedNotice';
 import { InstallAppPrompt } from '../Components/InstallAppPrompt';
 import { StockTransferHost } from '../Components/StockTRnasferHost';
 import { OrderLimitsHost } from '../Catalogue/Settings/OrderLimitsHost';
@@ -51,6 +54,13 @@ const CatalogueLayout = () => {
     const location = useLocation();
     //const isCatalogueHomePage = location.pathname === ROUTES.CHOME;
     const { currentUser } = useAuth();
+    const { catalogueSettings } = useCatalogueSettings();
+    // Requests are locked on the free plan, except approving customers for a shop that uses it (see RequestPage).
+    // Free plan: stock is paid, so Add Stock Transfer shows locked and opens "Stock" on the upgrade screen
+    const transferPermission = isLitePlan(currentUser?.plan) ? Cata_Permissions.ViewStockTransferReport : Cata_Permissions.ManageItems;
+    const requestsPermission = isLitePlan(currentUser?.plan) && catalogueSettings?.requireApproval === true
+        ? Cata_Permissions.ViewCatalogueOrders
+        : Cata_Permissions.ViewCatalogueRequests;
     const banner = useSubscriptionBanner();
     // Simple catalogue view has no sections to edit, so the Store page entry is hidden
     const isSimple = useCatalogueLayout(currentUser?.companyId) === 'simple';
@@ -293,10 +303,10 @@ const CatalogueLayout = () => {
         { key: 'catalog', shortcut: 'alt c', to: `${ROUTES.CHOME}/${ROUTES.ORDER}`, icon: <Store className="size-4" />, label: 'Edit Catalog', permission: Cata_Permissions.ViewShop },
         { key: 'storepage', shortcut: 'alt s', to: `${ROUTES.CHOME}/${ROUTES.CATA_STORE_PAGE}`, icon: <LayoutTemplate className="size-4" />, label: 'Store page', permission: Cata_Permissions.ManageStorePage },
         { key: 'item', shortcut: 'alt i', to: `${ROUTES.CHOME}/${ROUTES.ADD_PRODUCT}`, icon: <PackagePlus className="size-4" />, label: 'Add Item', permission: Cata_Permissions.ManageItems },
-        { key: 'requests', shortcut: 'alt r', to: `${ROUTES.CHOME}/${ROUTES.CATA_REQUEST}`, icon: <Inbox className="size-4" />, label: 'Requests', permission: Cata_Permissions.ViewCatalogueRequests },
+        { key: 'requests', shortcut: 'alt r', to: `${ROUTES.CHOME}/${ROUTES.CATA_REQUEST}`, icon: <Inbox className="size-4" />, label: 'Requests', permission: requestsPermission },
         { key: 'expense', shortcut: 'alt e', icon: <Wallet className="size-4" />, label: 'Add Expense', permission: Cata_Permissions.ViewExpenseReport, onClick: () => setIsExpenseModalOpen(true) },
         { key: 'user', shortcut: 'alt u', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Cata_Permissions.ManageUserSettings, onClick: () => setIsAddUserModalOpen(true) },
-        { key: 'transfer', shortcut: 'alt x', icon: <ArrowLeftRight className="size-4" />, label: 'Add Stock Transfer', permission: Cata_Permissions.ManageItems, onClick: () => setIsTransferOpen(true) },
+        { key: 'transfer', shortcut: 'alt x', icon: <ArrowLeftRight className="size-4" />, label: 'Add Stock Transfer', permission: transferPermission, onClick: () => setIsTransferOpen(true) },
         { key: 'share', icon: <Share2 className="size-4" />, label: 'Share', onClick: handleShare },
     ].filter((a) => !(isSimple && a.key === 'storepage'));
 
@@ -360,7 +370,7 @@ const CatalogueLayout = () => {
                     <span className={fabLabelClass}>Item</span>
                 </Button>
             </ShowWrapper>
-            <ShowWrapper requiredPermission={Cata_Permissions.ViewCatalogueRequests}>
+            <ShowWrapper requiredPermission={requestsPermission}>
                 <Button
                     variant="outline"
                     className={fabActionClass}
@@ -441,7 +451,7 @@ const CatalogueLayout = () => {
             {showBanner && (
                 <SubscriptionBanner
                     variant="mobile" theme="cat"
-                    days={banner.days!} endDate={banner.endDate} isTrial={banner.isTrial} tier={banner.tier!} onClose={banner.dismiss}
+                    days={banner.days!} endDate={banner.endDate} isTrial={banner.isTrial} freeAfterTrial={banner.freeAfterTrial} tier={banner.tier!} onClose={banner.dismiss}
                 />
             )}
 
@@ -479,7 +489,7 @@ const CatalogueLayout = () => {
                 {showBanner && (
                     <SubscriptionBanner
                         variant="desktop" theme="cat"
-                        days={banner.days!} endDate={banner.endDate} isTrial={banner.isTrial} tier={banner.tier!} onClose={banner.dismiss}
+                        days={banner.days!} endDate={banner.endDate} isTrial={banner.isTrial} freeAfterTrial={banner.freeAfterTrial} tier={banner.tier!} onClose={banner.dismiss}
                     />
                 )}
                 <div ref={scrollRef} className="flex-1 overflow-y-auto pb-20 md:pb-4 scroll-smooth">
@@ -543,6 +553,7 @@ const CatalogueLayout = () => {
             />
             <OrderLimitsHost />
             <DueReminderHost />
+            <TrialEndedNotice />
             {isTransferOpen && <StockTransferHost theme="orange" onClose={() => setIsTransferOpen(false)} />}
             <CommandPalette
                 open={isMobileSearchOpen}

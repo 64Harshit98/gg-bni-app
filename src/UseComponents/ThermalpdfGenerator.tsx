@@ -10,6 +10,171 @@ import { makeBillUpiQr, qrPayAmount, scanToPayLabel } from './upiQr';
 import { settleBillTotal, sumExpenses } from './billTotals';
 import { resolveThermalColumns, normalizeExtras, normalizeLabels, type ColKey } from '../Pages/utils/invcoiceColumns';
 
+/** Units that need no label next to the quantity on the KOT. */
+const PLAIN_UNIT = /^(pcs?|nos?|pieces?|units?|n\/a)?$/i;
+/** Space (mm) between two items on the KOT, so the kitchen can tell them apart. */
+const KOT_ITEM_GAP = 5.5;
+/**
+ * Blank paper (mm) between the "cut here" line and the KOT heading. Tearing
+ * by hand wanders a few mm, so this keeps the tear clear of any text. The
+ * same gap sits above the line: the bill page's empty bottom in a normal
+ * print, and the feed between pages over Bluetooth (bluetoothPrinter.ts).
+ */
+const KOT_TEAR_GAP = 12;
+
+/**
+ * KOT (Kitchen Order Ticket): what the kitchen needs to cook. Items, quantity,
+ * add-ons and the bill's note, no prices. Drawn on its own page after the
+ * bill, so a printer with an auto-cutter can cut between the two. Without
+ * one (cutLine), it starts with a "cut here" line to tear along.
+ * With draw = false nothing is drawn: it only returns where the slip would
+ * end, so the page can be made exactly that tall.
+ */
+const drawKot = (doc: jsPDF, data: InvoiceData, paperWidth: number, startY: number, draw: boolean, cutLine: boolean): number => {
+    const margin = 2;
+    const right = paperWidth - margin;
+    const contentWidth = paperWidth - margin * 2;
+    const center = paperWidth / 2;
+    const lineStep = (pt: number) => pt * 0.3528 * 1.3;
+    const text = (...args: Parameters<jsPDF['text']>) => { if (draw) doc.text(...args); };
+    const dashed = (y: number, from = margin, to = right) => {
+        if (!draw) return;
+        doc.setLineWidth(0.1);
+        (doc as any).setLineDash([1, 1], 0);
+        doc.line(from, y, to, y);
+        (doc as any).setLineDash([]);
+    };
+    doc.setLineHeightFactor(1.3);
+
+    const items = data.items.map((item) => {
+        const qty = Number(item.quantity) || 0;
+        const unit = String(item.unit || '').trim();
+        const { baseName, addOnList } = splitAddOns(item);
+        return {
+            name: baseName,
+            qtyText: PLAIN_UNIT.test(unit) ? String(qty) : `${qty} ${unit}`,
+            qty,
+            plainUnit: PLAIN_UNIT.test(unit),
+            addOns: addOnList.map(a => a.name),
+        };
+    });
+
+    let y = startY + 3;
+
+    if (cutLine) {
+        // Line to tear the bill off along, with blank paper below it
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6);
+        const cutLabel = 'cut here';
+        const cutHalf = doc.getTextWidth(cutLabel) / 2 + 1.5;
+        dashed(y, margin, center - cutHalf);
+        text(cutLabel, center, y + 0.8, { align: 'center' });
+        dashed(y, center + cutHalf, right);
+        y += KOT_TEAR_GAP;
+    }
+    y += 5; // baseline of the 14pt heading
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(14);
+    text('KOT', center, y, { align: 'center' });
+    y += 4.5;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    text('Kitchen Order Ticket', center, y, { align: 'center' });
+    y += 2;
+    dashed(y);
+    y += 4.5;
+
+    // Bill number and time
+    doc.setFontSize(8);
+    doc.setFont('helvetica', 'bold');
+    const billText = `Bill No: ${data.invoice.number}`;
+    text(billText, margin, y);
+    const billWidth = doc.getTextWidth(billText);
+    doc.setFont('helvetica', 'normal');
+    const dateText = data.invoice.date || '';
+    if (dateText) {
+        if (billWidth + doc.getTextWidth(dateText) + 2 > contentWidth) y += lineStep(8) + 0.5;
+        text(dateText, right, y, { align: 'right' });
+    }
+    y += lineStep(8) + 0.5;
+
+    if (data.billTo?.name && data.billTo.name !== 'Cash Customer') {
+        const customerLines = doc.splitTextToSize(`Customer: ${data.billTo.name}`, contentWidth);
+        text(customerLines, margin, y);
+        y += customerLines.length * (lineStep(8) + 0.5);
+    }
+
+    y -= 1.5;
+    dashed(y);
+    y += 4;
+
+    // Item rows: big, bold text so the kitchen can read it at a glance
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    const qtyWidth = Math.max(doc.getTextWidth('Qty'), ...items.map(i => doc.getTextWidth(i.qtyText)));
+    const nameWidth = contentWidth - qtyWidth - 3;
+
+    doc.setFontSize(8);
+    text('Item', margin, y);
+    text('Qty', right, y, { align: 'right' });
+    y += 1.8;
+    dashed(y);
+    y += 6;
+
+    items.forEach((item) => {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        text(item.qtyText, right, y, { align: 'right' });
+
+        const nameImg = needsImageText(item.name) ? textToImage(item.name, nameWidth, 10) : null;
+        if (nameImg) {
+            const imgTop = y - 3.2;
+            if (draw) doc.addImage(nameImg.dataUrl, 'PNG', margin, imgTop, nameWidth, nameImg.heightMm);
+            y = Math.max(y + lineStep(10), imgTop + nameImg.heightMm + 3.2);
+        } else {
+            const nameLines = doc.splitTextToSize(item.name, nameWidth);
+            text(nameLines, margin, y);
+            y += nameLines.length * lineStep(10);
+        }
+
+        if (item.addOns.length > 0) {
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8);
+            const addOnLines = item.addOns.flatMap(a => doc.splitTextToSize(`+ ${a}`, nameWidth - 2));
+            text(addOnLines, margin + 2, y - 0.5);
+            y += addOnLines.length * lineStep(8);
+        }
+        y += KOT_ITEM_GAP;
+    });
+
+    y -= KOT_ITEM_GAP - 0.5;
+    dashed(y);
+    y += 4;
+
+    // Count: total quantity only when every line is counted in pieces
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    text(`Items: ${items.length}`, margin, y);
+    if (items.every(i => i.plainUnit)) {
+        const totalQty = items.reduce((s, i) => s + i.qty, 0);
+        text(`Total Qty: ${Number(totalQty.toFixed(3))}`, right, y, { align: 'right' });
+    }
+    y += lineStep(8) + 1;
+
+    if (data.narration?.trim()) {
+        y += 1;
+        text('Note:', margin, y);
+        y += lineStep(8);
+        doc.setFont('helvetica', 'normal');
+        const noteLines = doc.splitTextToSize(data.narration.trim(), contentWidth);
+        text(noteLines, margin, y);
+        y += noteLines.length * lineStep(8);
+    }
+
+    return y;
+};
+
 export const generateThermalReceipt = async (
     data: InvoiceData,
     action: ACTION.DOWNLOAD | ACTION.PRINT | ACTION.BLOB,
@@ -529,6 +694,19 @@ export const generateThermalReceipt = async (
             doc.setPage(i);
             drawWatermark(doc, paperWidth, actualHeight, "SELLAR.IN", { fitRatio: 0.5 });
         }
+    }
+
+    // --- KOT FOR THE KITCHEN: its own page, so an auto-cutter cuts it off the bill ---
+    // Added after the watermark, which stays on the bill. The page is measured
+    // first on a scratch page, so it is exactly as tall as the slip.
+    if (data.printKot) {
+        const cutLine = !data.printerAutoCut;
+        const kotHeight = drawKot(new jsPDF({ unit: 'mm', format: [paperWidth, 100] }), data, paperWidth, 0, false, cutLine) + 6;
+        // jsPDF swaps the sides to match the orientation, so name the one these sides already have
+        doc.addPage([paperWidth, kotHeight], kotHeight >= paperWidth ? 'portrait' : 'landscape');
+        doc.setTextColor(0, 0, 0);
+        doc.setDrawColor(0, 0, 0);
+        drawKot(doc, data, paperWidth, 0, true, cutLine);
     }
     // --- OUTPUT ROUTING ---
     if (action === ACTION.PRINT) {

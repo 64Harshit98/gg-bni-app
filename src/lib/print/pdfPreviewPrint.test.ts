@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isMobileUserAgent, pageSizeCss, printPdf, ptToMm, renderScaleFor } from './pdfPreviewPrint';
+import { isMobileUserAgent, otherPageSizesCss, pageSizeCss, printPdf, ptToMm, renderScaleFor } from './pdfPreviewPrint';
 
 const UA = {
     android: 'Mozilla/5.0 (Linux; Android 14; SM-A146B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
@@ -33,6 +33,12 @@ describe('page size', () => {
     it('builds a margin-free @page rule with the bill\'s own height', () => {
         expect(pageSizeCss(210, 297)).toBe('@page { size: 210mm 297mm; margin: 0; }');
         expect(pageSizeCss(58, 243.5)).toBe('@page { size: 58mm 243.5mm; margin: 0; }');
+    });
+    it('gives a shorter KOT page its own paper size, and adds nothing for same-size pages', () => {
+        const css = otherPageSizesCss('root', [{ w: 58, h: 240 }, { w: 58, h: 95.5 }]);
+        expect(css).toContain('@page spp-size-2 { size: 58mm 95.5mm; margin: 0; }');
+        expect(css).toContain('.root .spp-page:nth-child(2) { page: spp-size-2; }');
+        expect(otherPageSizesCss('root', [{ w: 210, h: 297 }, { w: 210, h: 297 }])).toBe('');
     });
 });
 

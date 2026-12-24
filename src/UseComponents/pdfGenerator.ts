@@ -40,6 +40,10 @@ export interface InvoiceData {
   pdfColumnLabels?: PdfColumnLabels;
   thermalColumns?: PdfColumns;
   pdfExtras?: PdfExtras;
+  /** 2-inch / 3-inch bills only: print a KOT (items and quantities, no prices) for the kitchen below the bill. */
+  printKot?: boolean;
+  /** The receipt printer has an auto-cutter: Bluetooth printing cuts after the bill and after the KOT. */
+  printerAutoCut?: boolean;
 
   billTo: {
     name: string;

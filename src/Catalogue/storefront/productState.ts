@@ -3,6 +3,7 @@ import { getSlabForQty } from '../../constants/models';
 import type { CatalogueSalesSettings } from '../Settings/CatalogueSalesSetting';
 import { getEffectivePriceInfo, hasMultiplePricing, hasQuantitySlabs } from '../../Pages/utils/pricingUtils';
 import type { LeadStatus } from './useStorefront';
+import { isFreeStore } from './storefrontPlan';
 import { getItemGroupIds, getPriceRounding, roundToInterval } from './storefront.utils';
 
 /** Can this customer see prices? (shop setting + approval) */
@@ -54,7 +55,7 @@ export const productState = (item: Item, settings: CatalogueSalesSettings | null
         discountPercent,
         showDiscount: settings?.showDiscountBadge === true && hasDiscount && priceMode !== 'mrp',
         outOfStock,
-        canNotify: settings?.enableOutOfStockNotification === true && outOfStock,
+        canNotify: settings?.enableOutOfStockNotification === true && outOfStock && !isFreeStore(),
         slabPrice,
         slabs,
         activeSlab,

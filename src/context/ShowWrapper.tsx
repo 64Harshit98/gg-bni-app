@@ -10,6 +10,8 @@ interface WrapperProps {
     children: React.ReactNode;
     requiredPermission: Permissions | Cata_Permissions;
     mode?: 'hide' | 'disable';
+    /** Shown in place of the children when the free plan locks them. Use it for anything with figures in it: dimming would still show them. */
+    locked?: React.ReactNode;
 }
 
 const addClass = (existing: any, extra: string) =>
@@ -17,7 +19,7 @@ const addClass = (existing: any, extra: string) =>
         ? (state: any) => `${existing(state) ?? ''} ${extra}`.trim()
         : `${existing ?? ''} ${extra}`.trim();
 
-const ShowWrapper = ({ children, requiredPermission, mode = 'hide' }: WrapperProps) => {
+const ShowWrapper = ({ children, requiredPermission, mode = 'hide', locked }: WrapperProps) => {
     const { currentUser, hasPermission, hasCataloguePermission } = useAuth();
     const navigate = useNavigate();
 
@@ -32,21 +34,31 @@ const ShowWrapper = ({ children, requiredPermission, mode = 'hide' }: WrapperPro
         // upgrade screen saying what it unlocks.
         const feature = planLockedFeature(currentUser?.plan, requiredPermission, isCataloguePerm);
         if (feature) {
+            if (locked !== undefined) return <>{locked}</>;
             const goUpgrade = (e: React.SyntheticEvent) => {
+                // Only taps on the locked part itself. A tour step inside it draws its
+                // Next and Skip buttons elsewhere on the page, but React sends them here too.
+                if (!e.currentTarget.contains(e.target as Node)) return;
                 e.preventDefault();
                 e.stopPropagation();
                 navigate(upgradeHref(feature));
             };
             const hint = `${UPGRADE_FEATURES[feature].title}: upgrade to unlock`;
-            const child = React.isValidElement(children)
-                ? React.cloneElement(children as React.ReactElement<any>, {
-                    className: addClass((children as React.ReactElement<any>).props.className, 'opacity-60'),
-                    title: hint,
-                    'data-plan-locked': feature,
-                })
-                : children;
+            const element = React.isValidElement(children) ? children as React.ReactElement<any> : null;
+            const lockProps = {
+                className: addClass(element?.props.className, 'opacity-60'),
+                'data-plan-locked': feature,
+            };
+            // A plain HTML element carries the lock itself. A wrapper around it would break
+            // styles that count children, such as the first and last rows of a list.
+            if (element && typeof element.type === 'string') {
+                return React.cloneElement(element, { ...lockProps, title: hint, onClickCapture: goUpgrade });
+            }
+            // A component gets no title: many use that name for their own heading.
+            const child = element ? React.cloneElement(element, lockProps) : children;
             return (
-                <span className="contents" onClickCapture={goUpgrade} title={hint}>
+                // The child selector dims parts that don't take a className themselves.
+                <span className="contents [&>*]:opacity-60" data-plan-lock="" onClickCapture={goUpgrade} title={hint}>
                     {child}
                 </span>
             );

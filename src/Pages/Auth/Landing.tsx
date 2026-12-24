@@ -8,6 +8,7 @@ import { PLANS } from '../../enums';
 import { Spinner } from '../../constants/Spinner';
 import { LegalModal } from '../../Components/LegalModal';
 import { loginUser } from '../../lib/AuthOperations';
+import { clearSignedOutNote, getSignedOutNote } from '../../lib/oneLogin';
 import { useEmailCheck } from '../../lib/useEmailCheck';
 import { useAuth } from '../../context/auth-context';
 import {
@@ -15,6 +16,7 @@ import {
   ErrorBanner,
   Field,
   NAVY,
+  NoticeBanner,
   PANEL_MUTED,
   PasswordInput,
     supportWhatsappUrl,
@@ -200,6 +202,7 @@ const LoginPage: React.FC = () => {
   const [keepLoggedIn, setKeepLoggedIn] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice] = useState(getSignedOutNote);
   const emailCheck = useEmailCheck(email);
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -213,6 +216,7 @@ const LoginPage: React.FC = () => {
     setLoading(true);
     try {
       await loginUser(email.trim(), password, keepLoggedIn);
+      clearSignedOutNote();
     } catch (err) {
       // 🚨 CRITICAL: DO NOT PUT ANY navigate('/') OR navigate(ROUTES.HOME) HERE! 🚨
       // The Firebase login will trigger the AuthProvider,
@@ -278,7 +282,7 @@ const LoginPage: React.FC = () => {
               <form onSubmit={handleLogin} noValidate className="flex flex-col gap-4 short:gap-3 tiny:gap-2.5">
                 <h1 className="mb-1 text-[26px] font-semibold leading-[34px] tracking-[-0.02em] short:mb-0 short:text-[22px] short:leading-[30px] lg:mb-2 lg:text-[30px] lg:leading-[38px]">Log in</h1>
 
-                {error && <ErrorBanner>{error}</ErrorBanner>}
+                {error ? <ErrorBanner>{error}</ErrorBanner> : notice && <NoticeBanner>{notice}</NoticeBanner>}
 
                 <EmailField
                   tall

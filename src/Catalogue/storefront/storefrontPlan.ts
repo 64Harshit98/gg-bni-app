@@ -12,6 +12,16 @@ export const setStorefrontPlanTier = (value: string | null | undefined) => {
 
 export const isFreeStore = (): boolean => tier === 'lite';
 
+/**
+ * What "Ask a question" does. Customer requests are a paid feature, so on a free
+ * store it opens the shop's WhatsApp, or the button is left out (undefined) when
+ * the shop has no number.
+ */
+export const askAction = (ask: () => void, whatsappHref: string | null): (() => void) | undefined => {
+    if (!isFreeStore()) return ask;
+    return whatsappHref ? () => { window.open(whatsappHref, '_blank', 'noopener'); } : undefined;
+};
+
 const createdMs = (item: Item): number => {
     type Stamp = { toMillis?: () => number; seconds?: number } | string | number | Date | null | undefined;
     const t = (item as unknown as { createdAt?: Stamp }).createdAt;

@@ -13,9 +13,9 @@ import {
     PAID_PLANS, PLAN_TAX_RATE, getPlanInfo, perDay, planOrderId,
     type PaidPack, type PlanInfo, type PlanTerm,
 } from '../../constants/planCatalog';
-import { FREE_LIMITS, isLitePlan } from '../../constants/freePlan';
+import { isLitePlan } from '../../constants/freePlan';
+import { PlanUsageRows } from '../../Components/plan/PlanUsageCard';
 import { UPGRADE_FEATURES, isUpgradeFeature } from '../../constants/upgradeFeatures';
-import { usePlanUsage } from '../../lib/planUsage';
 
 // Upgrade / renew screen. Plans come from src/constants/plans.json (the same
 // prices createIciciOrder charges). Free shops pay in the app only.
@@ -66,28 +66,10 @@ const Svg: React.FC<{ d: string; size?: number; stroke?: number }> = ({ d, size 
 const IconCrown = ({ size = 20 }: { size?: number }) => <Svg d="M3 8l4 4 5-7 5 7 4-4-2 11H5z" size={size} />;
 const IconCheck = () => <Svg d="M5 12.5l4.5 4.5L19 7" size={14} stroke={2.5} />;
 
-const UsageRow: React.FC<{ label: string; used: number; limit: number; note?: string }> = ({ label, used, limit, note }) => {
-    const pct = Math.min(100, Math.round((used / limit) * 100));
-    const full = used >= limit;
-    return (
-        <div className="grid gap-1 min-w-0">
-            <div className="flex justify-between gap-2 text-[13px] leading-5">
-                <span className="text-[#45556c]">{label}</span>
-                <b className={`tabular-nums ${full ? 'text-[#d5000c]' : ''}`}>{used} of {limit}</b>
-            </div>
-            <div className="h-1.5 rounded-sm bg-[#e6eeff] overflow-hidden" aria-hidden>
-                <div className={`h-full rounded-sm ${full ? 'bg-[#d5000c]' : pct >= 80 ? 'bg-[#bb4d00]' : 'bg-[#155dfc]'}`} style={{ width: `${pct}%` }} />
-            </div>
-            {note && <span className="text-xs leading-4 text-[#5b6b86]">{note}</span>}
-        </div>
-    );
-};
-
 const SubscriptionPage: React.FC = () => {
     const { currentUser } = useAuth();
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
-    const usage = usePlanUsage();
 
     const subData = (currentUser as any)?.subscription || (currentUser as any)?.Subscription;
     const currentPack: string = subData?.pack || PLANS.POS_BASIC;
@@ -257,12 +239,7 @@ const SubscriptionPage: React.FC = () => {
                         </div>
 
                         {isLite ? (
-                            <div className="grid gap-3 mt-3 sm:grid-cols-3">
-                                <UsageRow label="Bills this month" used={usage.sales} limit={FREE_LIMITS.salesPerMonth} note="Resets on the 1st" />
-                                <UsageRow label="Orders this month" used={usage.orders} limit={FREE_LIMITS.ordersPerMonth}
-                                    note={usage.heldOrders > 0 ? `${usage.heldOrders} more waiting. Upgrade to open them.` : 'Resets on the 1st'} />
-                                <UsageRow label="Items" used={usage.items} limit={FREE_LIMITS.items} note={`${FREE_LIMITS.liveItems} can be live in your store`} />
-                            </div>
+                            <PlanUsageRows className="mt-3" />
                         ) : (
                             <div className="flex flex-wrap gap-x-7 gap-y-2.5 mt-2.5 md:mt-2">
                                 <div className="flex flex-col gap-0.5 text-[13px] leading-5 min-w-0">

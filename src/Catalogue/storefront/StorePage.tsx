@@ -11,6 +11,7 @@ import StorefrontError from './StorefrontError';
 import { needsLead, useStorefrontCart } from './useStorefrontCart';
 import { useCustomerActions } from './useCustomerActions';
 import { canSeePrices, productState } from './productState';
+import { askAction } from './storefrontPlan';
 import { AskSheet, CartBar, Note, ProductCard, StoreFooter, StoreHeader, StoreLoading, StoreMessage, WhatsAppFab } from './StoreUI';
 import { StoreSectionView, storeAddress, type SectionContext } from './StoreSections';
 import { emptySection, starterStorePage, type StorePageDoc } from './storePage.types';
@@ -133,7 +134,7 @@ const StorePage: React.FC = () => {
                 forceOpen={actions.leadOpen} onLeadSubmit={handleLeadSubmit} />
             <StoreHeader name={name} logo={business.companyLogo} tagline={[business.businessCategory, business.city].filter(Boolean).join(' · ')}
                 homeTo={links.home()} cartCount={cart.cartCount} onCart={() => navigate(links.checkout())}
-                onAsk={() => actions.askQuestion()} search={search} />
+                onAsk={askAction(() => actions.askQuestion(), waHref)} search={search} />
 
             <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 pb-10 md:px-10">
                 {approvalEnabled && leadStatus === 'pending' && (

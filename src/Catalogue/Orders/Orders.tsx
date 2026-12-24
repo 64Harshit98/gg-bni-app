@@ -23,6 +23,7 @@ import { useCollapsingPageHeader } from '../../lib/useCollapsingPageHeader';
 import { ORDER_STATUSES } from './orders.types';
 import UsageMeter from '../../Components/plan/UsageMeter';
 import { usePlanUsage } from '../../lib/planUsage';
+import { isLitePlan } from '../../constants/freePlan';
 import { useOrdersList, useOrderEditor, useOrderStatus, useOrderPayment, useOrderDeletion, usePendingRequestCount, useOrderCommunication } from './hooks';
 import { OrderListFilters, PaymentSwitch, OrderEditModal, TransportDetailsModal, ZeroAmountConfirmModal, AdjustmentConfirmModal, StatusConfirmModal, DeleteConfirmModal, OrderActionSheet, PrintSubMenuModal, QrCodeModal, OrderCard, DuplicateItemPromptModal } from './components';
 
@@ -149,7 +150,7 @@ const OrdersPage: React.FC = () => {
     // Same date range currently applied to the Orders list itself, so the
     // "Customer Requests" badge count always agrees with what filtering the
     // Requests page to that same range would show.
-    const pendingRequestCount = usePendingRequestCount(currentUser?.companyId, dateRange.start, dateRange.end);
+    const pendingRequestCount = usePendingRequestCount(currentUser?.companyId, dateRange.start, dateRange.end, isLitePlan(currentUser?.plan));
 
     // ─── Autoscroll: whenever tutorialStep changes, scroll that element into view
     useEffect(() => {
@@ -424,6 +425,7 @@ const OrdersPage: React.FC = () => {
                     customDateRange={customDateRange}
                     setCustomDateRange={setCustomDateRange}
                     handleApplyCustomDate={handleApplyCustomDate}
+                    customRangeLocked={planUsage.isLite}
                     pendingRequestCount={pendingRequestCount}
                     onRequestsClick={() => navigate(`${ROUTES.CHOME}/${ROUTES.CATA_REQUEST}`, {
                         state: {
@@ -444,7 +446,7 @@ const OrdersPage: React.FC = () => {
                 />
 
                 {/* Free plan: orders this month, and any held past the limit */}
-                <UsageMeter kind="orders" className="mx-3 mt-1 md:mx-6 lg:mt-3" />
+                <UsageMeter kind="orders" className="mx-3 mb-2 mt-1 md:mx-6 lg:mt-3" />
 
                 {/* --- 7. ORDERS LIST --- */}
 

@@ -14,6 +14,7 @@ import StorefrontError from './StorefrontError';
 import { needsLead, useStorefrontCart } from './useStorefrontCart';
 import { useCustomerActions } from './useCustomerActions';
 import { canSeePrices, productState } from './productState';
+import { askAction, isFreeStore } from './storefrontPlan';
 import { groupCategories, storeAddress } from './StoreSections';
 import { ProductView } from './ProductView';
 import { AskSheet, CartBar, EmptyState, Note, Photo, ProductCard, ProductCardSkeleton, StoreFooter, StoreHeader, StoreLoading, StoreMessage, WhatsAppFab, btnClass } from './StoreUI';
@@ -101,7 +102,7 @@ const CategoryPage: React.FC = () => {
 
     // Keep NotifyRequests' in-stock flags in step with the catalogue (once per visit)
     useEffect(() => {
-        if (!companyId || !data || notifySynced.has(companyId)) return;
+        if (!companyId || !data || isFreeStore() || notifySynced.has(companyId)) return;
         notifySynced.add(companyId);
         (async () => {
             try {
@@ -220,7 +221,7 @@ const CategoryPage: React.FC = () => {
         );
     };
 
-        const simpleLayout = settings?.catalogueLayout === 'simple';
+    const simpleLayout = settings?.catalogueLayout === 'simple';
     const sideGroups = useMemo(() => {
         const sec = simpleLayout ? undefined : data?.storePage?.sections?.find((s) => s.type === 'categoryGroups');
         return groupCategories(sec?.type === 'categoryGroups' ? sec.data.groups : undefined, groups, liveItems, data?.pinnedCategoryIds || new Set());
@@ -295,8 +296,8 @@ const CategoryPage: React.FC = () => {
                         onAdd={(item, qty, tier, addOns) => requireLead(() => addLine(item, tier, qty, addOns))}
                         onInc={() => cart.updateQuantity(product.id!, 1)} onDec={() => cart.updateQuantity(product.id!, -1)}
                         onNotify={() => actions.notify(product)}
-                        onBulkQuote={() => (approvalEnabled ? requireLead(() => setBulkItem(product)) : setBulkItem(product))}
-                        onAsk={() => actions.askQuestion(product)} onViewCart={() => navigate(links.checkout())}
+                        onBulkQuote={isFreeStore() ? undefined : () => (approvalEnabled ? requireLead(() => setBulkItem(product)) : setBulkItem(product))}
+                        onAsk={askAction(() => actions.askQuestion(product), waHref)} onViewCart={() => navigate(links.checkout())}
                         related={related.length > 0 && (
                             <section className="pt-10 md:pt-14">
                                 <div className="mb-4 flex items-end justify-between gap-4">

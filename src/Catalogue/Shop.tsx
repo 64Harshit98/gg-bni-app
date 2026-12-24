@@ -4,7 +4,7 @@ import { useCatalogueData } from '../context/CatalogueDataContext';
 import type { Item, ItemGroup } from '../constants/models';
 import { Modal } from '../constants/Modal';
 import { State } from '../enums';
-import { Trash2, Send, Pin, Download, Loader2, Copy, Share2, Plus, Pencil, ChevronDown, Link2, Image as ImageIcon, X } from 'lucide-react';
+import { Trash2, Send, Pin, Download, Loader2, Copy, Share2, Plus, Pencil, ChevronDown, Link2, Image as ImageIcon, X, Lock } from 'lucide-react';
 import { fileToCategoryImage, loadImageFromUrl } from '../constants/categoryImage';
 import { db } from '../lib/Firebase';
 import { addDoc, collection, serverTimestamp, doc, getDoc, setDoc } from 'firebase/firestore';
@@ -23,6 +23,7 @@ import useTutorial from './hooks/useTutorial';
 import { completeTutorial } from './hooks/useCompleteTutorial';
 import { TutorialStep } from '../Components/TutorialStep';
 import { freeLiveSlotsLeft, isLitePlan, LIVE_LIMIT_MESSAGE } from '../constants/freePlan';
+import UsageMeter from '../Components/plan/UsageMeter';
 import UpgradePrompt from '../Components/plan/UpgradePrompt';
 
 const TOTAL_STEPS = 5; // 1 = store link (subdomain), 2-5 = normal tour
@@ -151,6 +152,7 @@ const OrderingPage: React.FC = () => {
     // --- States ---
     const navigate = useNavigate()
     const { currentUser, loading: authLoading } = useAuth();
+    const isLite = isLitePlan(currentUser?.plan); // the free plan locks the PDF and the shop's own link
     const companyId = currentUser?.companyId;
     const { businessName: companyName, loading: _nameLoading } = useBusinessName(companyId);
     const dbOperations = useDatabase();
@@ -964,8 +966,8 @@ const OrderingPage: React.FC = () => {
                     >
                         <div className="flex items-center gap-2">
                             <button type="button" onClick={handleDownloadFullCatalogPDF} disabled={realItems.length === 0 || isGeneratingPDF || isTutorialActive}
-                                aria-label="Download catalogue PDF" className={cx(btnClass('secondary'), 'w-10 px-0! md:w-auto md:px-4!')}>
-                                {isGeneratingPDF ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+                                aria-label="Download catalogue PDF" className={cx(btnClass('secondary'), 'w-10 px-0! md:w-auto md:px-4!', isLite && 'opacity-60')}>
+                                {isLite ? <Lock className="size-4" /> : isGeneratingPDF ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
                                 <span className="hidden md:inline">{isGeneratingPDF ? 'Making PDF…' : 'PDF'}</span>
                             </button>
                             {/* STEP 1: Store link (subdomain) */}
@@ -1005,6 +1007,8 @@ const OrderingPage: React.FC = () => {
             </header>
 
             <div className="grid gap-4 px-4 md:px-6">
+                {!isTutorialActive && <UsageMeter kind="live" liveCount={realItems.filter(i => i.isListed === true).length} />}
+
                 {/* --- Live entire catalogue --- */}
                 <ShowWrapper requiredPermission={Cata_Permissions.ViewEditButton}>
                     <div ref={liveToggleRef}>

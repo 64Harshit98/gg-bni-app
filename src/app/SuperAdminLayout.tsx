@@ -2,13 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   LayoutGrid, Building2, LineChart, MessageSquare, Ticket,
-  Users, Tag, MessageCircle, Menu, X, Receipt,
+  Users, Tag, MessageCircle, Menu, X, Receipt, BellRing, Gift,
 } from 'lucide-react';
 import { useAuth } from '../context/auth-context';
 import { ROUTES } from '../constants/routes.constants';
 import { isSuperAdmin } from '../constants/superAdmin';
 import PageLoader from '../Components/PageLoader';
-import { companyStatus, loadCompanies, loadTicketSummary } from '../Pages/Account/superAdmin/data';
+import { companyStatus, loadCompanies, loadOpenAlertCount, loadTicketSummary } from '../Pages/Account/superAdmin/data';
 
 type NavItem = { label: string; to: string; icon: React.ElementType; end?: boolean };
 
@@ -26,6 +26,7 @@ const NAV_GROUPS: { title?: string; items: NavItem[] }[] = [
   {
     title: 'Sales',
     items: [
+      { label: 'Alerts & Flags', to: ROUTES.SUPER_ADMIN_ALERTS, icon: BellRing },
       { label: 'App Signups', to: ROUTES.APP_LEADS, icon: LineChart },
       { label: 'Website Enquiries', to: ROUTES.WEBSITE_QUERY, icon: MessageSquare },
       { label: 'Agents & Partners', to: ROUTES.AGENT_DASHBOARD, icon: Users },
@@ -38,9 +39,19 @@ const NAV_GROUPS: { title?: string; items: NavItem[] }[] = [
   },
   {
     title: 'Settings',
-    items: [{ label: 'WhatsApp Setup', to: ROUTES.SUPER_ADMIN_WHATSAPP, icon: MessageCircle }],
+    items: [
+      { label: 'WhatsApp Setup', to: ROUTES.SUPER_ADMIN_WHATSAPP, icon: MessageCircle },
+      { label: 'Free Plan Move', to: ROUTES.SUPER_ADMIN_FREE_PLAN, icon: Gift },
+    ],
   },
 ];
+
+// What each sidebar count means, and its colour.
+const BADGES: Record<string, { title: string; cls: string }> = {
+  [ROUTES.SUPER_ADMIN]: { title: 'Plans expiring within 7 days', cls: 'bg-amber-100 text-amber-800' },
+  [ROUTES.SUPPORT_TICKET]: { title: 'Open tickets', cls: 'bg-red-100 text-red-700' },
+  [ROUTES.SUPER_ADMIN_ALERTS]: { title: 'Shops for Sellar to call', cls: 'bg-red-100 text-red-700' },
+};
 
 // Shell + access guard for every super-admin page. Pages rendered inside
 // this layout can assume a signed-in super admin.
@@ -58,8 +69,9 @@ const SuperAdminLayout: React.FC = () => {
   const isAdmin = !!currentUser && isSuperAdmin(currentUser.uid);
   useEffect(() => {
     if (!isAdmin) return;
-    Promise.all([loadCompanies(), loadTicketSummary()]).then(([companies, tickets]) => {
+    Promise.all([loadCompanies(), loadTicketSummary(), loadOpenAlertCount()]).then(([companies, tickets, alerts]) => {
       setBadges({
+        [ROUTES.SUPER_ADMIN_ALERTS]: alerts,
         [ROUTES.SUPER_ADMIN]: companies.filter(c => !c.isTestAccount && companyStatus(c) === 'expiring').length,
         [ROUTES.SUPPORT_TICKET]: tickets.open,
       });
@@ -110,8 +122,8 @@ const SuperAdminLayout: React.FC = () => {
                   <span className="truncate flex-1">{label}</span>
                   {!!badges[to] && (
                     <span
-                      title={to === ROUTES.SUPPORT_TICKET ? 'Open tickets' : 'Plans expiring within 7 days'}
-                      className={`text-[11px] font-bold rounded-full min-w-[20px] h-5 px-1.5 flex items-center justify-center ${to === ROUTES.SUPPORT_TICKET ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}
+                      title={BADGES[to]?.title}
+                      className={`text-[11px] font-bold rounded-full min-w-[20px] h-5 px-1.5 flex items-center justify-center ${BADGES[to]?.cls ?? ''}`}
                     >
                       {badges[to]}
                     </span>

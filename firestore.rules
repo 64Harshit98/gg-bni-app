@@ -16,6 +16,31 @@ service cloud.firestore {
       return isCompanyMember(companyId) && request.auth.uid == userId;
     }
 
+    // --- Roles inside a company ---
+    // Read from the member's user doc, not the login token: the token keeps the
+    // role the account was created with, even after the owner changes it.
+    function memberRole(companyId) {
+      return get(/databases/$(database)/documents/companies/$(companyId)/users/$(request.auth.uid)).data.get('role', '');
+    }
+
+    function isOwner(companyId) {
+      return isCompanyMember(companyId)
+        && (companyData(companyId).get('ownerUID', '') == request.auth.uid
+          || memberRole(companyId) in ['Owner', 'owner']);
+    }
+
+    // Whether the owner gave the member's role `permission`, on the Permissions
+    // page (`permissions`) or its catalogue twin (`cata_permissions`). Old docs
+    // hold the list as a JSON string.
+    function roleHas(companyId, collection, permission) {
+      let perms = get(/databases/$(database)/documents/companies/$(companyId)/$(collection)/$(memberRole(companyId))).data.get('allowedPermissions', []);
+      return perms is list ? permission in perms : perms.matches('.*"' + permission + '".*');
+    }
+
+    function canManage(companyId, collection, permission) {
+      return isOwner(companyId) || (isCompanyMember(companyId) && roleHas(companyId, collection, permission));
+    }
+
     // --- Plan helpers (Enterprise Lite = free plan) ---
     // FREE_LIMITS: 50 bills / 10 orders a month, 100 items. Keep in step with
     // src/constants/freePlan.ts.
@@ -82,7 +107,8 @@ service cloud.firestore {
     // Collections with their own rules below. The catch-all at the bottom
     // must not grant members a second, looser way to write them.
     function hasOwnRules(collection) {
-      return collection in ['sales', 'items', 'Orders', 'usage', 'heldOrders'];
+      return collection in ['sales', 'items', 'Orders', 'usage', 'heldOrders',
+        'users', 'permissions', 'cata_permissions'];
     }
 
     // --- Master Admin Access ---
@@ -90,16 +116,50 @@ service cloud.firestore {
       allow read, write: if request.auth.uid == "6vwZ1HRqX7VSnh5KP4JW0TKeuZm2";
       allow read, write: if request.auth.uid == "1AKioGfop8PmHhry6uXOz8Rw6qT2";
       }
+    // Tier, balances and code are set by Cloud Functions and super admins. A
+    // partner starts at zero and can change only their own payout and contact details.
     match /agents/{userId} {
-      allow read, write, create, update: if request.auth != null && request.auth.uid == userId;
+      allow read: if isAuthenticated() && request.auth.uid == userId;
+      allow create: if isAuthenticated() && request.auth.uid == userId
+        && request.resource.data.get('unpaidBalance', 0) == 0
+        && request.resource.data.get('totalEarned', 0) == 0
+        && request.resource.data.get('minPayoutLimit', 500) == 500
+        && request.resource.data.get('tier', 'Bronze') == 'Bronze'
+        && request.resource.data.get('role', '') in ['agent', 'agency'];
+      allow update: if isAuthenticated() && request.auth.uid == userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'upiId', 'hasPendingRequest', 'name', 'phoneNumber', 'address', 'photoURL'
+        ]);
+    }
+    // Devices a partner logs in on, to flag shops they sign up from their own phone.
+    // Read by Cloud Functions only.
+    match /partnerDevices/{userId} {
+      allow create, update: if isAuthenticated() && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['deviceIds', 'updatedAt'])
+        && request.resource.data.deviceIds is list && request.resource.data.deviceIds.size() <= 50;
     }
     match /commissions/{commissionId} {
       allow read: if request.auth != null && resource.data.agentId == request.auth.uid;
     }
 
     match /payoutRequests/{requestId} {
-      allow create: if request.auth != null;
+      // Only for themselves, and never more than they are owed.
+      allow create: if isAuthenticated() && request.resource.data.agentId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.amount > 0
+        && request.resource.data.amount <= get(/databases/$(database)/documents/agents/$(request.auth.uid)).data.get('unpaidBalance', 0);
       allow read: if request.auth != null && resource.data.agentId == request.auth.uid;
+    }
+
+    // Hot leads and export alerts. Sellar's team reads them in Super admin; a
+    // partner sees only their own. Written by Cloud Functions.
+    // `flags` (fraud checks) has no rule: super admins only.
+    match /alerts/{alertId} {
+      allow read: if isAuthenticated() && resource.data.assignee == 'agent' && resource.data.agentId == request.auth.uid;
+      // "Called" ticks it off; nothing else about it can change.
+      allow update: if isAuthenticated() && resource.data.assignee == 'agent' && resource.data.agentId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneAt'])
+        && request.resource.data.status == 'done';
     }
 
     match /manualLeads/{leadId} {
@@ -122,12 +182,15 @@ service cloud.firestore {
       
       // Default rule: Must be a member to read/update the company doc itself
       allow read: if true;
-      // Plan, expiry and referral fields are written only by Cloud Functions
-      // (payments, sign-up, migration) and super admins (bypass above).
+      // Plan, expiry, referral and ownership fields are written only by Cloud
+      // Functions (payments, sign-up, migration) and super admins (bypass above).
+      // ownerPhoneNumber is one of them: password reset by WhatsApp trusts it.
       allow update: if isCompanyMember(companyId)
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'pack', 'expiryDate', 'isTrial', 'validity', 'hasPaid', 'paidAt', 'planTerm',
-          'referralDetails', 'referralCredits', 'lastCommissionPaidAt'
+          'referralDetails', 'referralCredits', 'lastCommissionPaidAt', 'accountOwner',
+          'ownerUID', 'ownerPhoneNumber',
+          'freeAfterTrialAt', 'trialEndedAt', 'movedToFreeAt', 'previousPack', 'previousExpiryDate'
         ]);
       allow read: if request.auth != null && resource.data.referralDetails.referrerId == request.auth.uid;
 
@@ -145,7 +208,9 @@ service cloud.firestore {
             || usageBumped(companyId, request.resource.data.get('usageMonth', ''), 'sales', 50));
         allow update, delete: if isCompanyMember(companyId);
       }
-      match /sales/{saleId}/{rest=**} {
+      // {sub} matters: "/sales/{saleId}/{rest=**}" also matches the bill itself,
+      // which let members skip the limits above.
+      match /sales/{saleId}/{sub}/{rest=**} {
         allow read: if true;
         allow write: if isCompanyMember(companyId);
       }
@@ -196,8 +261,20 @@ service cloud.firestore {
 
       match /users/{userId} {
         allow read: if isCompanyMember(companyId);
-        allow create, update: if isSelf(companyId, userId);
-        allow delete: if false;
+        // Everyone edits their own profile. A role can be changed only by the owner,
+        // or by a role with "Manage users", which can't touch or make an owner.
+        // Accounts are added and removed by Cloud Functions.
+        allow update: if isCompanyMember(companyId)
+          && ((request.auth.uid == userId && !roleFieldsChanged())
+            || isOwner(companyId)
+            || (roleHas(companyId, 'permissions', 'ManageUsers')
+              && !(resource.data.get('role', '') in ['Owner', 'owner'])
+              && !(request.resource.data.get('role', '') in ['Owner', 'owner'])));
+        allow create, delete: if false;
+
+        function roleFieldsChanged() {
+          return request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'companyId', 'disabledByFreePlan']);
+        }
       }
       
       match /users/{userId}/artifacts/{appId}/{collectionId}/{document=**} {
@@ -232,15 +309,27 @@ service cloud.firestore {
         allow create: if isCompanyMember(companyId) && (!isLite(companyId) || itemsBelowLimit(companyId));
       }
 
-      // 2. Orders: Public needs to CREATE, READ, and DELETE (for upcoming orders)
+      // 2. Orders: the public checkout creates them; only the shop sees them.
       // On the free plan a customer can place a confirmed order only (no
       // Upcoming carts), and it must bump usage/{month}.orders, up to 10.
       // Orders the shop enters itself don't count.
       match /Orders/{orderId} {
-        allow read, update, delete: if true;
-        allow create: if isCompanyMember(companyId) || !isLite(companyId)
-          || (request.resource.data.get('status', '') != 'Upcoming'
-            && usageBumped(companyId, request.resource.data.get('usageMonth', ''), 'orders', 10));
+        allow read, update, delete: if isCompanyMember(companyId);
+        // A visitor's cart is kept as one draft, "upcoming_{their key}". The public
+        // page reads, updates and removes that draft and no other order; once the
+        // shop confirms it, it is the shop's.
+        allow get, delete: if isDraftId() && (resource == null || resource.data.get('status', '') == 'Upcoming');
+        allow update: if isDraftId() && resource.data.get('status', '') == 'Upcoming'
+          && request.resource.data.get('status', '') == 'Upcoming';
+        allow create: if isCompanyMember(companyId)
+          || (request.resource.data.get('status', '') in ['Confirmed', 'Upcoming']
+            && (!isLite(companyId)
+              || (request.resource.data.get('status', '') != 'Upcoming'
+                && usageBumped(companyId, request.resource.data.get('usageMonth', ''), 'orders', 10))));
+
+        function isDraftId() {
+          return orderId.matches('upcoming_.*');
+        }
       }
 
       // 2b. Customers: same collection Sales writes to (staff-side, already
@@ -262,9 +351,11 @@ service cloud.firestore {
         allow update: if true; // CRITICAL for the transaction to increment voucher
       }
       
-            // 4. Notify Requests: You'll need this for the "Notify Me" button
+            // 4. Notify Requests: You'll need this for the "Notify Me" button.
+      // Customer requests are a paid feature: a free store takes none, since its shop can't open them.
       match /NotifyRequests/{requestId} {
-        allow read, create, update: if true;
+        allow read: if true;
+        allow create, update: if !isLite(companyId);
       }
 
       // Order number registry: one doc per used order number.
@@ -293,7 +384,7 @@ service cloud.firestore {
       }
       match/BulkQuoteRequests/{documnet=**}{
       allow read: if true;
-        allow create: if true;
+        allow create: if !isLite(companyId);
       }
       match/reffarals/{documnet=**}{
       allow read: if true;
@@ -301,12 +392,17 @@ service cloud.firestore {
       }
       match/PersonalizationRequests/{documnet=**}{
       allow read: if true;
-        allow create: if true;
+        allow create: if !isLite(companyId);
       }
       
+      // Who can do what. Changed by the owner, or a role given that permission.
       match /permissions/{role} {
          allow read: if isCompanyMember(companyId);
-         allow write: if isCompanyMember(companyId); 
+         allow write: if canManage(companyId, 'permissions', 'SetPermissions');
+      }
+      match /cata_permissions/{role} {
+         allow read: if isCompanyMember(companyId);
+         allow write: if canManage(companyId, 'cata_permissions', 'ManagePermissions');
       }
 
       // Purchases remain private

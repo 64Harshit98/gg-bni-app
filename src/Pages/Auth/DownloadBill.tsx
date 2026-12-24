@@ -6,6 +6,7 @@ import { fetchPosPreviousBalance } from '../../lib/partyBalance';
 import { generatePdf } from '../../UseComponents/pdfGenerator';
 import { ACTION, PLANS } from '../../enums';
 import { normalizePlan } from '../../context/Plan';
+import { watermarkSetting } from '../../Components/pdfWatermark';
 import { resolveCompanyLogoBase64 } from '../../Catalogue/hooks/useCompanyLogo';
 import type { PdfData } from '../Journal/journal.types';
 import { Spinner } from '../../constants/Spinner';
@@ -166,6 +167,8 @@ const DownloadBill: React.FC = () => {
         const pdfData: PdfData = {
           printFormat,
           enableTriplicate: billSettings.enableTriplicate || false,
+          // Free plan bills always carry the watermark; paid shops choose in Bill Settings
+          enableWatermark: watermarkSetting(normalizedPlan, billSettings.enableWatermark),
           enableItemImages: false, // item photos need item master; skipped on public page
           // The bill's own saved scheme; live settings only for bills saved without one
           gstScheme: invoiceData.gstScheme || salesSettings?.gstScheme || '',

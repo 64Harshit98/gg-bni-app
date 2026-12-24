@@ -9,6 +9,8 @@ import { doc, getDoc } from 'firebase/firestore';
 import { ROUTES } from '../constants/routes.constants';
 import { Permissions } from '../enums';
 import ShowWrapper from '../context/ShowWrapper';
+import { planLockedFeature } from '../context/Plan';
+import PlanUsageCard from '../Components/plan/PlanUsageCard';
 //import ShinyText from '../Components/ShinyText';
 //import NotificationBell from '../Components/NotificationBell';
 //import { useMemo } from 'react';
@@ -66,8 +68,11 @@ const RowLink: React.FC<{
   title: string;
   desc: string;
   children: React.ReactNode;
-}> = ({ to, tint, title, desc, children }) => (
-  <Link to={to} className="flex items-center gap-3 px-4 py-3 text-[#0f172b] no-underline">
+  /** Free plan: shows a lock in place of the arrow. ShowWrapper dims it (className) and opens the upgrade screen. */
+  locked?: boolean;
+  className?: string;
+}> = ({ to, tint, title, desc, children, locked, className = '' }) => (
+  <Link to={to} className={`flex items-center gap-3 px-4 py-3 text-[#0f172b] no-underline ${className}`}>
     <span className={`inline-grid h-10 w-10 shrink-0 place-items-center rounded-sm ${TINTS[tint]}`}>
       <Ico className="h-5 w-5">{children}</Ico>
     </span>
@@ -76,7 +81,7 @@ const RowLink: React.FC<{
       <span className="block text-xs leading-[18px] text-[#5b6b86]">{desc}</span>
     </span>
     <Ico className="h-4 w-4 shrink-0 text-[#5b6b86]">
-      <path d="m9 6 6 6-6 6" />
+      {locked ? <><path d="M6 11h12v9H6z" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></> : <path d="m9 6 6 6-6 6" />}
     </Ico>
   </Link>
 );
@@ -94,7 +99,10 @@ const CELL =
 
 const Account: React.FC = () => {
   const navigate = useNavigate();
-  const { currentUser, loading: loadingAuth } = useAuth();
+  const { currentUser, loading: loadingAuth, hasPermission } = useAuth();
+  const planLocks = (p: Permissions) => !!planLockedFeature(currentUser?.plan, p, false);
+  // A row the role can't open is left out of the grid; one the free plan locks stays, with a lock.
+  const showRow = (p: Permissions) => hasPermission(p) || planLocks(p);
 
   // Profile & Referral State
   const [profileData, setProfileData] = useState<UserProfile | null>(null);
@@ -466,6 +474,8 @@ const Account: React.FC = () => {
             </div>
           </div>
 
+          <PlanUsageCard />
+
           {/* Settings group */}
           <div className="min-w-0">
             <div className="mb-2 px-1 text-[11px] font-semibold uppercase leading-4 tracking-[0.08em] text-[#5b6b86] md:hidden">
@@ -473,9 +483,9 @@ const Account: React.FC = () => {
             </div>
             <div className={`rounded-sm border border-[#dfe6fb] bg-[#dfe6fb] ${SHADOW_CARD}`}>
               <div className="grid grid-cols-1 gap-px lg:grid-cols-2">
-                <ShowWrapper requiredPermission={Permissions.ViewReports}>
-                  {/* Step 3 — Reports */}
-                  <div ref={reportsRef} className={CELL}>
+                {/* Step 3 — Reports */}
+                {showRow(Permissions.ViewReports) && <div ref={reportsRef} className={CELL}>
+                  <ShowWrapper requiredPermission={Permissions.ViewReports}>
                     <TutorialStep
                       step={3}
                       currentStep={tutorialStep}
@@ -484,13 +494,13 @@ const Account: React.FC = () => {
                       onSkip={skip}
                       mobileArrowAlign="left"
                     >
-                      <RowLink to={ROUTES.REPORTS} tint="green" title="Reports" desc="Sales and business reports">
+                      <RowLink to={ROUTES.REPORTS} locked={planLocks(Permissions.ViewReports)} tint="green" title="Reports" desc="Sales and business reports">
                         <path d="M3 3v18h18" />
                         <path d="M8 16v-4M13 16V8M18 16v-6" />
                       </RowLink>
                     </TutorialStep>
-                  </div>
-                </ShowWrapper>
+                  </ShowWrapper>
+                </div>}
 
                 {/* Settings is gated on its own: on the free plan Reports is locked but Settings is not */}
                 <ShowWrapper requiredPermission={Permissions.ManageSalesSetting}>
@@ -554,7 +564,7 @@ const Account: React.FC = () => {
                 </div>
 
                 {/* Step 7 — Users & staff */}
-                <div ref={usersRef} className={CELL}>
+                {showRow(Permissions.ManageUsers) && <div ref={usersRef} className={CELL}>
                   <ShowWrapper requiredPermission={Permissions.ManageUsers}>
                     <TutorialStep
                       step={7}
@@ -564,16 +574,16 @@ const Account: React.FC = () => {
                       onSkip={skip}
                       mobileArrowAlign="left"
                     >
-                      <RowLink to={ROUTES.USERSETTING} tint="magenta" title="Users & staff" desc="Add salespeople and set access">
+                      <RowLink to={ROUTES.USERSETTING} locked={planLocks(Permissions.ManageUsers)} tint="magenta" title="Users & staff" desc="Add salespeople and set access">
                         <circle cx="9" cy="8" r="4" />
                         <path d="M2 21a7 7 0 0 1 14 0M16 3.5a4 4 0 0 1 0 8M22 21a7 7 0 0 0-4-6.3" />
                       </RowLink>
                     </TutorialStep>
                   </ShowWrapper>
-                </div>
+                </div>}
 
                 {/* Step 8 — Add Ons */}
-                <div ref={addOnsRef} className={CELL}>
+                {showRow(Permissions.ViewAddons) && <div ref={addOnsRef} className={CELL}>
                   <ShowWrapper requiredPermission={Permissions.ViewAddons}>
                     <TutorialStep
                       step={8}
@@ -583,13 +593,13 @@ const Account: React.FC = () => {
                       onSkip={skip}
                       isLast
                     >
-                      <RowLink to={ROUTES.ADDITIONAL_FEATURES} tint="magenta" title="Add Ons" desc="Unlock extra features for your business">
+                      <RowLink to={ROUTES.ADDITIONAL_FEATURES} locked={planLocks(Permissions.ViewAddons)} tint="magenta" title="Add Ons" desc="Unlock extra features for your business">
                         <path d="M21 8 12 3 3 8v8l9 5 9-5z" />
                         <path d="M3 8l9 5 9-5M12 13v8" />
                       </RowLink>
                     </TutorialStep>
                   </ShowWrapper>
-                </div>
+                </div>}
               </div>
             </div>
           </div>

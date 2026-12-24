@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { resolveVisibleColumns, resolveThermalColumns, normalizeExtras, A5_COLUMNS, type ColKey, type PdfColumns, type PdfExtras } from '../../Pages/utils/invcoiceColumns';
+import { resolveVisibleColumns, resolveThermalColumns, normalizeExtras, normalizeLabels, applyColumnLabels, A5_COLUMNS, type ColKey, type PdfColumns, type PdfExtras, type PdfColumnLabels } from '../../Pages/utils/invcoiceColumns';
 import { shouldDrawWatermark } from '../../Components/pdfWatermark';
 
 // Sample bill drawn with the same layouts as the real printed bills. Used by the
@@ -17,6 +17,10 @@ export interface BillSettingsData {
     discountDisplayFormat?: 'amount' | 'percentage';
     enableItemImages?: boolean;
     enableWatermark?: boolean;
+    /** Print a KOT for the kitchen below 2-inch / 3-inch bills printed from Sales. */
+    enableKot?: boolean;
+    /** The receipt printer cuts paper itself: Bluetooth printing cuts after the bill and the KOT. */
+    printerAutoCut?: boolean;
     pdfColumns?: PdfColumns;
     columnLabels?: PdfColumnLabels;
     thermalColumns?: PdfColumns;

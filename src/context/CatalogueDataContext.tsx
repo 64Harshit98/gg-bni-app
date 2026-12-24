@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../lib/Firebase';
-import { useAuth, useDatabase } from './auth-context';
+import { useDatabase, useShopUser } from './auth-context';
 import { Role, type User } from '../Role/permission';
 import type { Item, ItemGroup } from '../constants/models';
 
@@ -25,7 +25,7 @@ const CatalogueDataContext = createContext<CatalogueDataContextType | undefined>
 // which get reconstructed on auth token refresh) so it can't be re-fired by
 // auth-object churn the way each page's own fetch effect could be.
 export const CatalogueDataProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-    const { currentUser } = useAuth();
+    const currentUser = useShopUser();
     const dbOperations = useDatabase();
     const companyId = currentUser?.companyId;
 

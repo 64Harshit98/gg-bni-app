@@ -151,6 +151,8 @@ export const getPackCataloguePermissions = (packName: string): Cata_Permissions[
 // --- Free plan upgrade moments ----------------------------------------------
 // A permission the free plan leaves out becomes an upgrade button instead of
 // vanishing. Only permissions listed here do; the rest stay hidden.
+// ViewAttendance is not here: the check-in card is for staff, and the owner
+// doesn't get it on a paid plan either (EXCLUDED_OWNER_PERMISSIONS).
 const UPGRADE_BY_PERMISSION: Partial<Record<string, UpgradeFeature>> = {
     [Permissions.ViewReports]: 'reports', [Permissions.ViewItemReport]: 'reports', [Permissions.ViewSalesReport]: 'reports',
     [Permissions.ViewPurchaseReport]: 'reports', [Permissions.ViewPNLReport]: 'reports', [Permissions.ViewItemSoldReport]: 'reports',
@@ -161,7 +163,7 @@ const UPGRADE_BY_PERMISSION: Partial<Record<string, UpgradeFeature>> = {
     [Permissions.Viewrestockcard]: 'stock', [Permissions.ViewRestockReport]: 'stock', [Permissions.ViewStockTransferReport]: 'stock',
     [Permissions.ViewExpenseReport]: 'expenses',
     [Permissions.PrintQR]: 'labels', [Permissions.ManageBarcodeSetting]: 'labels',
-    [Permissions.CreateUsers]: 'staff', [Permissions.ManageUsers]: 'staff', [Permissions.ViewAttendance]: 'staff',
+    [Permissions.CreateUsers]: 'staff', [Permissions.ManageUsers]: 'staff',
     [Permissions.SetPermissions]: 'staff', [Permissions.SalesmanwiseBilling]: 'staff', [Permissions.ViewTopSalesperson]: 'dashboard',
     [Permissions.ViewTopSoldItems]: 'dashboard', [Permissions.ViewTopCustomers]: 'dashboard',
     [Permissions.ViewSalesbarchart]: 'dashboard', [Permissions.ViewFilter]: 'dashboard',

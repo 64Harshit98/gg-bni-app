@@ -1,5 +1,7 @@
 import React from 'react';
-import { FiSearch, FiX, FiChevronRight, FiMessageSquare, FiCalendar, FiFilter } from 'react-icons/fi';
+import { useNavigate } from 'react-router-dom';
+import { FiSearch, FiX, FiChevronRight, FiMessageSquare, FiCalendar, FiFilter, FiLock } from 'react-icons/fi';
+import { upgradeHref } from '../../../constants/upgradeFeatures';
 import { IconFilter } from '../../../constants/Icons';
 import { TutorialStep } from '../../../Components/TutorialStep';
 //import NotificationBell from '../../../Components/NotificationBell';
@@ -60,6 +62,8 @@ interface OrderListFiltersProps {
     customDateRange: { start: string; end: string };
     setCustomDateRange: React.Dispatch<React.SetStateAction<{ start: string; end: string }>>;
     handleApplyCustomDate: () => void;
+    /** Free plan: Custom range is a locked row that opens the upgrade screen (same as Transactions). */
+    customRangeLocked?: boolean;
 
     // customer requests nav
     pendingRequestCount: number;
@@ -110,6 +114,7 @@ export const OrderListFilters: React.FC<OrderListFiltersProps> = ({
     customDateRange,
     setCustomDateRange,
     handleApplyCustomDate,
+    customRangeLocked = false,
     pendingRequestCount,
     onRequestsClick,
     orderStatuses,
@@ -121,6 +126,7 @@ export const OrderListFilters: React.FC<OrderListFiltersProps> = ({
     paymentCounts,
     isDesktop,
 }) => {
+    const navigate = useNavigate();
     const activeIdx = Math.max(0, orderStatuses.indexOf(activeStatusTab));
     // The connector runs from the first circle's centre to the last one's.
     const halfCol = `${100 / (orderStatuses.length * 2)}%`;
@@ -130,18 +136,29 @@ export const OrderListFilters: React.FC<OrderListFiltersProps> = ({
             <ul className="pb-1">
                 {dateFilters.map((filter) => (
                     <li key={filter.value}>
-                        <button
-                            onClick={() => handleDateFilterSelect(filter.value)}
-                            className={`w-full text-left px-3 py-2 text-sm rounded-sm transition ${activeDateFilter === filter.value
-                                ? 'bg-[#ffedd5] text-[#9a3412] font-semibold'
-                                : 'text-slate-700 hover:bg-[#fff8f2]'}`}
-                        >
-                            {filter.label}
-                        </button>
+                        {customRangeLocked && filter.value === 'custom' ? (
+                            <button
+                                onClick={() => { setIsFilterOpen(false); navigate(upgradeHref('history')); }}
+                                title="Custom range: upgrade to unlock"
+                                className="w-full flex items-center justify-between gap-2 text-left px-3 py-2 text-sm rounded-sm text-slate-500 opacity-80 hover:bg-[#fff8f2] transition"
+                            >
+                                {filter.label} · Upgrade
+                                <FiLock className="w-3.5 h-3.5 shrink-0" />
+                            </button>
+                        ) : (
+                            <button
+                                onClick={() => handleDateFilterSelect(filter.value)}
+                                className={`w-full text-left px-3 py-2 text-sm rounded-sm transition ${activeDateFilter === filter.value
+                                    ? 'bg-[#ffedd5] text-[#9a3412] font-semibold'
+                                    : 'text-slate-700 hover:bg-[#fff8f2]'}`}
+                            >
+                                {filter.label}
+                            </button>
+                        )}
                     </li>
                 ))}
             </ul>
-            {activeDateFilter === 'custom' && (
+            {activeDateFilter === 'custom' && !customRangeLocked && (
                 <CustomRangePopover
                     start={customDateRange.start}
                     end={customDateRange.end}

@@ -750,8 +750,9 @@ const Journal: React.FC = () => {
             <div className="grid gap-2 px-4 pt-3 lg:px-6">
               <UsageMeter kind="bills" />
               <PlanLockNote feature="history">
-                Showing today and this month, plus every unpaid bill. Older bills are in{' '}
-                <Link to={ROUTES.DATA_EXPORT} className="font-semibold text-[#155dfc]">Export my data</Link>.
+                Showing today and this month, plus every unpaid bill. Last month's bills:{' '}
+                <Link to={`${ROUTES.DATA_EXPORT}?range=lastMonth`} className="font-semibold text-[#155dfc]">Download</Link>.
+                See every bill here with a paid plan:
               </PlanLockNote>
             </div>
           )}

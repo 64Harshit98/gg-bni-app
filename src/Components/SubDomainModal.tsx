@@ -30,7 +30,7 @@ export default function SubdomainClaimModal(props: SubdomainClaimModalProps) {
     return <ClaimModal {...props} />;
 }
 
-function ClaimModal({ companyId, forceOpen, onClose }: SubdomainClaimModalProps) {
+function ClaimModal({ companyId, forceOpen, autoOpen = true, onClose }: SubdomainClaimModalProps) {
     const [isVisible, setIsVisible] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
     const [copied, setCopied] = useState(false);

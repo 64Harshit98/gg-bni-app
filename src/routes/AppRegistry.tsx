@@ -173,6 +173,8 @@ export interface AppRoute {
     path?: string;
     component: React.ElementType;
     permission: Permissions | Cata_Permissions | null;
+    /** Checked instead of `permission` on the free plan. */
+    litePermission?: Permissions | Cata_Permissions;
     isIndex?: boolean;
 }
 
@@ -246,7 +248,7 @@ export const AppRegistry: AppModule[] = [
             { path: ROUTES.CHOME, component: CHome, permission: Cata_Permissions.ViewCatalogueDashboard },
             { path: ROUTES.CATALOGUE_ACCOUNTS, component: CatalogueAccounts, permission: Cata_Permissions.ViewCatalogueAccounts },
             { path: ROUTES.ORDERDETAILS, component: OrderDetails, permission: Cata_Permissions.ViewCatalogueOrders },
-            { path: `${ROUTES.CHOME}/${ROUTES.CATA_REQUEST}`, component: RequestPage, permission: Cata_Permissions.ViewCatalogueRequests },
+            { path: `${ROUTES.CHOME}/${ROUTES.CATA_REQUEST}`, component: RequestPage, permission: Cata_Permissions.ViewCatalogueRequests, litePermission: Cata_Permissions.ViewCatalogueOrders },
             { path: `${ROUTES.CHOME}/${ROUTES.CAT_ITEM_GROUP}`, component: CatalogueItemGroupWrapper, permission: Cata_Permissions.ManageItemGroup },
             { path: `${ROUTES.CHOME}/${ROUTES.CATALOGUE_REPORTS}`, component: CatalogueReports, permission: Cata_Permissions.ViewReports },
             { path: `${ROUTES.CHOME}/${ROUTES.CATALOGUE_ITEMS}`, component: CatlogueItems, permission: Cata_Permissions.ViewItemReport },
@@ -262,7 +264,7 @@ export const AppRegistry: AppModule[] = [
             { path: `${ROUTES.CHOME}/${ROUTES.CATA_EDIT}`, component: CatalogueEditProfile, permission: Cata_Permissions.ManageEditProfile },
             { path: `${ROUTES.CHOME}/${ROUTES.CATA_STORE_PAGE}`, component: StoreBuilder, permission: Cata_Permissions.ManageStorePage },
             { path: `${ROUTES.CHOME}/${ROUTES.CATA_PRODUCT_PAGE}/:itemId`, component: ProductPageBuilder, permission: Cata_Permissions.EditItems },
-            { path: `${ROUTES.CHOME}/${ROUTES.CATA_MASTERS}`, component: CatalogueMasters, permission: Cata_Permissions.ViewReports },
+            { path: `${ROUTES.CHOME}/${ROUTES.CATA_MASTERS}`, component: CatalogueMasters, permission: Cata_Permissions.ViewReports, litePermission: Cata_Permissions.ManageMasters },
             { path: `${ROUTES.CHOME}/${ROUTES.CATA_SALE_SETTING}`, component: CatalogueSalesSettings, permission: Cata_Permissions.ManageSalesSettings },
             { path: `${ROUTES.CHOME}/${ROUTES.CATA_BILL_SETTING}`, component: CatalogueBillSetting, permission: Cata_Permissions.ManageBillSettings },
             { path: `${ROUTES.CHOME}/${ROUTES.CATA_CUSTOMER_PRICING}`, component: CustomerPricingPage, permission: Cata_Permissions.ManageCustomerPricing },
@@ -276,7 +278,7 @@ export const AppRegistry: AppModule[] = [
             { path: `${ROUTES.CHOME}/${ROUTES.MYSHOP}/:groupId`, component: MyShop, permission: Cata_Permissions.ViewShopItems },
             { path: `${ROUTES.CHOME}/${ROUTES.ADD_PRODUCT}`, component: CatalogueItemAddWrapper, permission: Cata_Permissions.ManageItems },
             { path: `${ROUTES.CHOME}/${ROUTES.CATA_SUPPORT}`, component: Catasupport, permission: null },
-            { path: `${ROUTES.CHOME}/${ROUTES.CATA_ADDITIONAL_SERVICES}`, component: CatalogueAdditionalServices, permission: null },
+            { path: `${ROUTES.CHOME}/${ROUTES.CATA_ADDITIONAL_SERVICES}`, component: CatalogueAdditionalServices, permission: null, litePermission: Permissions.ViewAddons },
             { path: `${ROUTES.CHOME}/${ROUTES.CATALOGUE_EXPENSE_REPORT}`, component: CatalogueExpenseReport, permission: Cata_Permissions.ViewExpenseReport },
             { path: `${ROUTES.CHOME}/${ROUTES.CATALOGUE_STOCK_TRANSFER}`, component: CatalogueStockTransferReport, permission: Cata_Permissions.ViewStockTransferReport },
             { path: `${ROUTES.CHOME}/${ROUTES.CATALOGUE_RESTOCK_REPORT}`, component: CatalogueRestockReport, permission: Cata_Permissions.ViewRestockReport },

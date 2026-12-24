@@ -1,6 +1,7 @@
-import { collection, collectionGroup, getDocs } from 'firebase/firestore';
+import { collection, collectionGroup, doc, getCountFromServer, getDocs, limit, orderBy, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import { db } from '../../../lib/Firebase';
 import { PLANS } from '../../../enums';
+import { PAID_PLANS } from '../../../constants/planCatalog';
 import { MAX_EXPIRY_YEARS_AHEAD } from '../superAdminExpiryGuard';
 import { OFFICIAL_WHATSAPP_PLANS, SELLAR_WHATSAPP_PLANS } from '../../Additional/Whatsapp/SellarWhatsappPlans';
 
@@ -10,13 +11,9 @@ import { OFFICIAL_WHATSAPP_PLANS, SELLAR_WHATSAPP_PLANS } from '../../Additional
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
-// Mirrors PLAN_PRICING in functions/lib/index.js (yearly, pre-GST).
-export const PLAN_PRICE_YEARLY: Record<string, number> = {
-  [PLANS.POS_BASIC]: 999,
-  [PLANS.POS_PRO]: 2999,
-  [PLANS.CATALOGUE_PRO]: 4999,
-  [PLANS.ENTERPRISE]: 7999,
-};
+// Yearly prices before GST, from the same plan list the upgrade screen uses.
+export const PLAN_PRICE_YEARLY: Record<string, number> =
+  Object.fromEntries(PAID_PLANS.map(p => [p.pack, p.prices['1y']]));
 
 export const PLAN_META: Record<string, { label: string; color: string }> = {
   [PLANS.POS_BASIC]: { label: 'POS_BASIC', color: 'bg-blue-300' },
@@ -188,6 +185,9 @@ export const looksLikeTest = (c: AdminCompany) => !c.isTestAccount && /\btest/i.
 
 // A company counts as paying when it's on a paid plan that is live (not free, not trial).
 export const isPaying = (c: AdminCompany) => !c.isFree && !c.isTrial && companyStatus(c) !== 'expired';
+
+// Became a paying customer at some point. A free shop hasn't, even though it isn't on a trial.
+export const hasConverted = (c: AdminCompany) => c.hasPaid || (!c.isTrial && !c.isFree);
 
 // ─── Payments ─────────────────────────────────────────────
 export interface PaidOrder {
@@ -372,7 +372,7 @@ export const buildLeads = (raw: any[], companies: AdminCompany[]): AdminLead[] =
 
     let stage: LeadStage = 'details';
     if (completed) {
-      if (company && (company.hasPaid || (!company.isTrial && !company.isFree))) stage = 'paid';
+      if (company && hasConverted(company)) stage = 'paid';
       else if (company && !company.isFree && companyStatus(company) === 'expired') stage = 'trial_ended';
       else stage = 'trial';
     }
@@ -550,3 +550,79 @@ export const loadTicketSummary = () => cached<{ open: number }>('tickets', async
   const snap = await getDocs(collection(db, 'support_tickets'));
   return { open: snap.docs.filter(d => normalizeTicketStatus(d.data().status) !== 'solved').length };
 });
+
+// ─── Alerts and flags ─────────────────────────────────────
+// Written by Cloud Functions. An alert is a shop to call today; a flag is a shop
+// that looks like a duplicate or a workaround, for a person to check.
+export interface AdminAlert {
+  id: string;
+  type: string;
+  message: string;
+  companyId: string;
+  companyName: string;
+  phone: string;
+  agentId: string | null;
+  /** 'agent' while it is the agent's shop, else Sellar's team calls. */
+  assignee: 'agent' | 'sellar';
+  whatsapp: string;
+  done: boolean;
+  createdAt: Date | null;
+}
+
+export interface AdminFlag {
+  id: string;
+  type: string;
+  reason: string;
+  companyId: string;
+  companyName: string;
+  phone: string;
+  matchedCompanyId: string | null;
+  agentId: string | null;
+  done: boolean;
+  createdAt: Date | null;
+}
+
+export const ALERT_LABEL: Record<string, string> = {
+  hot_lead: 'Hot lead',
+  export_intent: 'Exporting data',
+};
+
+export const FLAG_LABEL: Record<string, string> = {
+  possible_duplicate: 'Same name + pincode',
+  same_device: 'Same phone or browser',
+  agent_phone: "Agent's own number",
+  agent_device: "Agent's own phone",
+  many_deletes: 'Many deleted bills',
+};
+
+/** Every open row plus the latest 200, newest first. */
+const loadRows = async (name: 'alerts' | 'flags') => {
+  const [open, latest] = await Promise.all([
+    getDocs(query(collection(db, name), where('status', '==', 'open'))),
+    getDocs(query(collection(db, name), orderBy('createdAt', 'desc'), limit(200))),
+  ]);
+  const rows = new Map([...latest.docs, ...open.docs].map(d => [d.id, d.data()]));
+  return Array.from(rows, ([id, x]) => ({ id, x, at: toDate(x.createdAt) }))
+    .sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0));
+};
+
+export const loadAlerts = async (): Promise<AdminAlert[]> => (await loadRows('alerts')).map(({ id, x, at }) => ({
+  id, type: x.type || '', message: x.message || '', companyId: x.companyId || '', companyName: x.companyName || x.companyId || 'Unknown shop',
+  phone: x.ownerPhone || '', agentId: x.agentId || null, assignee: x.assignee === 'agent' ? 'agent' : 'sellar',
+  whatsapp: x.whatsapp || '', done: x.status === 'done', createdAt: at,
+}));
+
+export const loadFlags = async (): Promise<AdminFlag[]> => (await loadRows('flags')).map(({ id, x, at }) => ({
+  id, type: x.type || '', reason: x.reason || '', companyId: x.companyId || '', companyName: x.companyName || x.companyId || 'Unknown shop',
+  phone: x.ownerPhone || '', matchedCompanyId: x.matchedCompanyId || null, agentId: x.agentId || null,
+  done: x.status === 'done', createdAt: at,
+}));
+
+export const setRowDone = async (name: 'alerts' | 'flags', id: string, done: boolean) => {
+  await updateDoc(doc(db, name, id), { status: done ? 'done' : 'open', doneAt: done ? serverTimestamp() : null });
+  delete cache.openAlerts;
+};
+
+/** Open alerts Sellar's team has to call. */
+export const loadOpenAlertCount = () => cached<number>('openAlerts', async () =>
+  (await getCountFromServer(query(collection(db, 'alerts'), where('assignee', '==', 'sellar'), where('status', '==', 'open')))).data().count);

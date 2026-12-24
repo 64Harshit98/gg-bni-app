@@ -291,14 +291,23 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
       taxableAmt = finalAmount - taxAmt;
     }
 
-    if (mrp === 0 && qty > 0 && taxableAmt > 0) {
-      mrp = taxableAmt / qty;
+    // Sale rate BEFORE bill discount (finalPrice / amount are pre-bill-discount)
+    const grossLine = Number((item as any).finalPrice || item.amount || (item as any).total || 0);
+    const isInclusive = String((item as any).taxType || safeTaxType).toUpperCase() === 'INCLUSIVE';
+    const preTaxRatio = isInclusive && taxableAmt + taxAmt > 0 ? taxableAmt / (taxableAmt + taxAmt) : 1;
+    const netUnitRate = qty > 0 ? taxableAmt / qty : 0;
+    const saleUnitRate = totalBillDiscount > 0 && qty > 0
+      ? Math.max(netUnitRate, (grossLine * preTaxRatio) / qty)
+      : netUnitRate;
+
+    if (mrp === 0 && saleUnitRate > 0) {
+      mrp = saleUnitRate;
     }
 
     // FIX: PRICE MARKUP BUG
     const effectiveUnitRate = qty > 0 ? (taxableAmt / qty) : 0;
-    if (effectiveUnitRate > mrp) {
-      mrp = effectiveUnitRate;
+    if (saleUnitRate > mrp) {
+      mrp = saleUnitRate;
     }
 
     // --- FIX: DISCOUNT 1 + DISCOUNT 2 dono ko ₹ amount mein dikhana ---
@@ -379,7 +388,7 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
       qty,
       unit: item.unit || 'PCS',
       price: mrp.toFixed(2),
-      salePrice: effectiveUnitRate.toFixed(2),
+      salePrice: saleUnitRate.toFixed(2),
       discount: itemDiscDisplay,
       billDisc: billDisc.toFixed(2),
       taxable: taxableAmt.toFixed(2),

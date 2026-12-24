@@ -328,6 +328,7 @@ const CatalogueBillSettings: React.FC = () => {
                     enableDuplicate: sData.enableDuplicate ?? !!sData.enableTriplicate,
                     enableTriplicate: sData.enableTriplicate || false,
                     enableWatermark: sData.enableWatermark ?? true,
+                    enableItemImages: sData.enableItemImages ?? false,
                     discountDisplayFormat: sData.discountDisplayFormat || 'amount',
                     pdfColumns: normalizeColumns(sData.cataloguePdfColumns),
                     pdfExtras: normalizeExtras(sData.cataloguePdfExtras),
@@ -427,6 +428,7 @@ const CatalogueBillSettings: React.FC = () => {
                 enableDuplicate: settings.enableDuplicate || false,
                 enableTriplicate: settings.enableDuplicate ? (settings.enableTriplicate || false) : false,
                 enableWatermark: settings.enableWatermark ?? true,
+                enableItemImages: settings.enableItemImages ?? false,
 
                 // Editable settings (independent per bill type)
                 catalogueTermsAndConditions: settings.termsAndConditions,
@@ -502,7 +504,7 @@ const CatalogueBillSettings: React.FC = () => {
                 case 'bs-payment':
                     return { ...prev, upiId: '' };
                 case 'bs-print':
-                    return { ...prev, printFormat: 'A4', enableDuplicate: false, enableTriplicate: false, enableWatermark: true, discountDisplayFormat: 'amount' };
+                    return { ...prev, printFormat: 'A4', enableDuplicate: false, enableTriplicate: false, enableWatermark: true, enableItemImages: false, discountDisplayFormat: 'amount' };
                 case 'bs-columns':
                     return { ...prev, pdfColumns: normalizeColumns(), columnLabels: {} };
                 case 'bs-extras':
@@ -601,6 +603,7 @@ const CatalogueBillSettings: React.FC = () => {
         extras: !!base && JSON.stringify(normalizeExtras(settings.pdfExtras)) !== JSON.stringify(normalizeExtras(base.pdfExtras)),
         labels: !!base && JSON.stringify(normalizeLabels(settings.columnLabels)) !== JSON.stringify(normalizeLabels(base.columnLabels)),
         signature: !!base && sigDirty,
+        images: !!base && !!settings.enableItemImages !== !!base.enableItemImages,
         whatsapp: !!base && (settings.whatsappExtraMessage || '') !== (base.whatsappExtraMessage || ''),
         terms: !!base && settings.termsAndConditions !== base.termsAndConditions,
     };
@@ -610,6 +613,7 @@ const CatalogueBillSettings: React.FC = () => {
     if (chg.duplicate) changeLabels.push('Duplicate bill');
     if (chg.triplicate) changeLabels.push('Print 3 copies');
     if (chg.watermark) changeLabels.push('Watermark');
+    if (chg.images) changeLabels.push('Item images');
     if (chg.discount) changeLabels.push('Discount display');
     if (chg.columns || chg.labels) changeLabels.push('Bill columns');
     if (chg.extras) changeLabels.push('Extra rows');
@@ -628,6 +632,10 @@ const CatalogueBillSettings: React.FC = () => {
         : settings;
     const shownBusiness: BusinessInfoData = freeBill ? { ...businessInfo, companyLogo: '' } : businessInfo;
     const paidSection = (id: string) => freeBill && (id === 'bs-columns' || id === 'bs-extras' || id === 'bs-terms');
+    const previewSettings: BillSettingsData = {
+        ...shown,
+        pdfColumns: { ...normalizeColumns(shown.pdfColumns), image: !!shown.enableItemImages },
+    };
 
     return (
         <div className="min-h-full bg-orange-50 text-slate-900 flex flex-col relative">
@@ -636,7 +644,7 @@ const CatalogueBillSettings: React.FC = () => {
             {/* Print-only, full-size sample bill. Rendered in <body> so app layout can't add blank pages */}
             {createPortal(
                 <div className="bs-print-root hidden print:block">
-                    <BillPaper business={shownBusiness} settings={shown} />
+                    <BillPaper business={shownBusiness} settings={previewSettings} />
                 </div>,
                 document.body
             )}
@@ -942,6 +950,18 @@ const CatalogueBillSettings: React.FC = () => {
                                 />
                             </div>
                         )}
+
+                        {/* Item images toggle */}
+                        <div className={`${OPT} ${optBg(chg.images)}`}>
+                            <div>
+                                <div className={OPT_T}><Icon name="doc" />Show item images{chg.images && <ChangedTag />}</div>
+                                <div className={OPT_D}>Item image column on A4 bills.</div>
+                            </div>
+                            <Toggle
+                                checked={!!settings.enableItemImages}
+                                onChange={v => setSettings(prev => ({ ...prev, enableItemImages: v }))}
+                            />
+                        </div>
 
                         {/* Watermark: paid shops choose; free plan bills always carry it (toggle shown locked) */}
                         <div className={`${OPT} ${optBg(chg.watermark)}`}>
@@ -1353,7 +1373,7 @@ const CatalogueBillSettings: React.FC = () => {
                 <aside className="lg:col-start-2 xl:col-start-3 xl:row-start-1 xl:sticky xl:top-[84px] xl:self-start min-w-0">
                     <BillPreview
                         business={shownBusiness}
-                        settings={shown}
+                        settings={previewSettings}
                         gstinBad={gstinBad}
                         onPrintTest={handlePrintTestBill}
                     />

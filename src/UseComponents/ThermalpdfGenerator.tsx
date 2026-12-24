@@ -327,7 +327,16 @@ export const generateThermalReceipt = async (
             name: baseName, nameImg, addOnText: addOnPdfText, qty, rate: displayPrice, hasMrp, amount: finalAmount,
             // Tax is listed below the items (Sub Total + CGST/SGST), so each line shows its amount before tax
             printAmount: showTaxDetails ? taxableAmt : finalAmount,
-            saleRate: qty > 0 ? taxableAmt / qty : 0,
+            // Sale rate BEFORE bill discount
+            saleRate: (() => {
+                const netRate = qty > 0 ? taxableAmt / qty : 0;
+                if (!hasSavedValues || qty <= 0 || !(Number(data.billDiscount) > 0)) return netRate;
+                const grossLine = Number((item as any).finalPrice || item.amount || (item as any).total || 0);
+                const isInclusive = String((item as any).taxType || safeTaxType).toUpperCase() === 'INCLUSIVE';
+                const savedTax = Number((item as any).taxAmount || 0);
+                const preTaxRatio = isInclusive ? taxableAmt / (taxableAmt + savedTax) : 1;
+                return Math.max(netRate, (grossLine * preTaxRatio) / qty);
+            })(),
             discount: discountAmt,
             discountPct: (mrp * qty) > 0 ? (discountAmt / (mrp * qty)) * 100 : 0,
         };

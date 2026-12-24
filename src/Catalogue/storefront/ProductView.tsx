@@ -170,7 +170,11 @@ export const ProductView: React.FC<Props> = (p) => {
                 <ShoppingCart className="size-4" />View cart
             </button>
             : <button type="button" onClick={onBuyClick} disabled={p.inCart >= capQty} className={cx(btnClass('primary', 'lg', true), 'min-w-0')}>
-                <ShoppingCart className="size-4 shrink-0" /><span className="min-w-0 truncate">Add to cart{pricesVisible ? ` · ${formatINR((unitPrice + addOnExtra) * qty)}` : ''}</span>
+                <ShoppingCart className="size-4 shrink-0 max-[359px]:hidden" />
+                <span className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 leading-4">
+                    <span className="whitespace-nowrap">Add to cart</span>
+                    {pricesVisible && <span className="whitespace-nowrap tabular-nums">{formatINR((unitPrice + addOnExtra) * qty)}</span>}
+                </span>
             </button>;
 
     // Breadcrumb / category links: plain text in the builder's preview

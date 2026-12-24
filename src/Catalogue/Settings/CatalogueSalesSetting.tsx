@@ -33,7 +33,7 @@ import {
   ArrowDownUp,
   BadgePercent,
   Ticket,
-   Plus,
+  Plus,
   Trash2,
   LayoutGrid,
 } from 'lucide-react';
@@ -72,7 +72,7 @@ export interface CatalogueSalesSettings {
   maxOrderQtyAll?: number;                         // sab items par limit
   maxOrderQtyByCategory?: Record<string, number>;  // groupId -> max qty
   maxOrderQtyByItem?: Record<string, number>;      // itemId  -> max qty
-   offers?: StoreOffer[];                           // product page offers (display only for now)
+  offers?: StoreOffer[];                           // product page offers (display only for now)
   catalogueLayout?: 'simple' | 'detailed';         // storefront home/category look. Missing = 'detailed'
 }
 
@@ -103,7 +103,7 @@ export const getDefaultCatalogueSalesSettings = (companyId: string): CatalogueSa
   enableDiscount2: false,
   hideOutOfStock: false,
   enableTransportDetails: false,
-   enableCustomerPricing: false,
+  enableCustomerPricing: false,
   offers: [],
   catalogueLayout: 'detailed',
 });
@@ -196,12 +196,13 @@ interface SectionProps {
   icon: React.ReactNode;
   action?: React.ReactNode;
   children: React.ReactNode;
+  className?: string;
 }
 
-const Section: React.FC<SectionProps> = ({ id, title, subtitle, icon, action, children }) => (
+const Section: React.FC<SectionProps> = ({ id, title, subtitle, icon, action, children, className = '' }) => (
   <section
     id={id}
-    className={`min-w-0 scroll-mt-[132px] overflow-hidden border border-[#f6e3d0] bg-white p-0 rounded-sm lg:scroll-mt-[88px] ${CARD_SHADOW}`}
+    className={`min-w-0 scroll-mt-[132px] overflow-hidden border border-[#f6e3d0] bg-white p-0 rounded-sm lg:scroll-mt-[88px] ${CARD_SHADOW} ${className}`}
   >
     <div className="flex items-center gap-3 border-b border-[#f6e3d0] px-3.5 py-3 lg:px-[18px] lg:py-3.5">
       <span className="inline-grid h-8 w-8 flex-none place-items-center bg-[#ffedd5] text-[#C2410C] rounded-sm">
@@ -292,6 +293,110 @@ const SegBtn: React.FC<{ active: boolean; large?: boolean; onClick: () => void; 
       }`}
   >
     {children}
+  </button>
+);
+
+/* ── Catalogue view previews (static mini wireframes, UI only) ─────────────── */
+const PreviewShell: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div aria-hidden="true" className="pointer-events-none overflow-hidden rounded-sm border border-[#f6e3d0] bg-[#fff7ed]">
+    <div className="flex h-3.5 items-center gap-1 border-b border-[#f6e3d0] bg-white px-1.5">
+      <span className="h-1.5 w-1.5 rounded-sm bg-[#ffedd5]" />
+      <span className="h-1 w-8 rounded-full bg-[#f6e3d0]" />
+      <span className="ml-auto h-1.5 w-5 rounded-sm border border-[#f6e3d0]" />
+    </div>
+    <div className="grid gap-1.5 p-1.5">{children}</div>
+  </div>
+);
+
+const DetailedPreview: React.FC = () => (
+  <PreviewShell>
+    {/* banner */}
+    <div className="flex h-10 flex-col justify-center gap-1 rounded-sm bg-gradient-to-r from-[#F97316] to-[#fdba74] px-2">
+      <span className="h-1.5 w-16 rounded-full bg-white" />
+      <span className="h-1 w-10 rounded-full bg-white/70" />
+      <span className="h-1.5 w-6 rounded-sm bg-white" />
+    </div>
+    {/* round category tiles */}
+    <div className="grid grid-cols-5 gap-1">
+      {Array.from({ length: 5 }).map((_, i) => (
+        <span key={i} className="aspect-square rounded-sm bg-[#ffedd5]" />
+      ))}
+    </div>
+    {/* pinned products */}
+    <span className="h-1.5 w-12 rounded-full bg-[#0f172b]/70" />
+    <div className="grid grid-cols-3 gap-1">
+      {Array.from({ length: 3 }).map((_, i) => (
+        <div key={i} className="grid gap-0.5 rounded-sm border border-[#f6e3d0] bg-white p-0.5">
+          <span className="aspect-square rounded-sm bg-[#ffedd5]" />
+          <span className="h-0.5 w-full rounded-full bg-[#f6e3d0]" />
+          <span className="h-1.5 w-full rounded-sm border border-[#F97316]" />
+        </div>
+      ))}
+    </div>
+    {/* facts strip */}
+    <div className="grid grid-cols-4 gap-1 rounded-sm border border-[#f6e3d0] bg-white p-1">
+      {Array.from({ length: 4 }).map((_, i) => (
+        <span key={i} className="flex items-center gap-0.5">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#F97316]" />
+          <span className="h-0.5 flex-1 rounded-full bg-[#f6e3d0]" />
+        </span>
+      ))}
+    </div>
+  </PreviewShell>
+);
+
+const SimplePreview: React.FC = () => (
+  <PreviewShell>
+    {/* centered heading + underline */}
+    <div className="grid justify-items-center gap-0.5 pt-0.5">
+      <span className="h-1.5 w-16 rounded-full bg-[#0f172b]/70" />
+      <span className="h-0.5 w-5 rounded-full bg-[#F97316]" />
+    </div>
+    {/* category collage cards */}
+    <div className="grid grid-cols-3 gap-1">
+      {Array.from({ length: 6 }).map((_, i) => (
+        <div key={i} className="grid gap-0.5 rounded-sm border border-[#f6e3d0] bg-white p-0.5">
+          <span className="grid aspect-square grid-cols-2 gap-px overflow-hidden rounded-sm bg-white">
+            <span className="bg-[#ffedd5]" />
+            <span className="bg-[#fdba74]/60" />
+            <span className="bg-[#fdba74]/60" />
+            <span className="bg-[#ffedd5]" />
+          </span>
+          <span className="flex items-center justify-between">
+            <span className="h-0.5 w-5 rounded-full bg-[#C2410C]" />
+            <span className="h-2 w-2 rounded-full bg-[#F97316]" />
+          </span>
+        </div>
+      ))}
+    </div>
+  </PreviewShell>
+);
+
+const LayoutChoice: React.FC<{
+  active: boolean;
+  title: string;
+  hint: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}> = ({ active, title, hint, onClick, children }) => (
+  <button
+    type="button"
+    role="radio"
+    aria-checked={active}
+    onClick={onClick}
+    className={`relative flex min-w-0 cursor-pointer flex-col gap-2 rounded-sm border-2 p-2 text-left transition-colors ${FOCUS_RING} ${active ? 'border-[#F97316] bg-[#fff7ed]' : 'border-[#f6e3d0] bg-white hover:border-[#7a8aa3]'
+      }`}
+  >
+    {active && (
+      <span className="absolute right-3.5 top-3.5 z-10 inline-grid h-5 w-5 place-items-center rounded-full bg-[#F97316] text-white shadow-sm">
+        <FiCheck size={12} />
+      </span>
+    )}
+    {children}
+    <span className="px-0.5 pb-0.5">
+      <b className="block text-[13px] font-semibold leading-5 text-[#0f172b]">{title}</b>
+      <span className="block text-xs leading-[18px] text-[#5b6b86]">{hint}</span>
+    </span>
   </button>
 );
 
@@ -984,8 +1089,9 @@ const CatalogueSalesSettings: React.FC = () => {
               {/* Inventory / Customer access / Order & delivery / Voucher numbering.
                   2×2 grid on wide screens: each row stretches both cards to the same
                   height, so there is no empty gap under the shorter column. */}
-              <div className="grid grid-cols-1 items-stretch gap-3 xl:grid-cols-2 xl:gap-4">
+              <div className="grid grid-cols-1 items-stretch gap-3 xl:grid-cols-2 xl:grid-rows-[auto_1fr_auto] xl:gap-4">
                 <Section
+                  className={query.trim() ? '' : 'xl:col-start-1 xl:row-start-1'}
                   id="inventory"
                   title="Inventory & stock"
                   subtitle="What happens when an item is out of stock"
@@ -1020,6 +1126,7 @@ const CatalogueSalesSettings: React.FC = () => {
                 </Section>
 
                 <Section
+                  className={query.trim() ? '' : 'xl:col-start-2 xl:row-start-1 xl:row-span-2'}
                   id="access"
                   title="Customer access"
                   subtitle="What customers can see on the catalogue"
@@ -1033,7 +1140,7 @@ const CatalogueSalesSettings: React.FC = () => {
                     checked={settings.hidePrice ?? false}
                     onChange={(checked) => handleCheckboxChange('hidePrice', checked)}
                   />
-                                    <Opt
+                  <Opt
                     id="require-approval"
                     label="Require Customer Approval"
                     description="Customers fill a lead form and you manually approve or decline them before they can view prices or add items to cart."
@@ -1043,41 +1150,40 @@ const CatalogueSalesSettings: React.FC = () => {
                   />
                   <Opt
                     label="Catalogue view"
-                    description="Simple shows your categories in one plain grid. Detailed shows banners, highlights, pinned products and your own sections. Product pages, cart and checkout work the same in both."
+                    description="Pick how your shared catalogue home looks. Product pages, cart and checkout work the same in both."
                     icon={ico(LayoutGrid)}
                   >
-                    {isLite ? (
-                      // Free store: always Simple (the public store forces it too, storefrontClient.ts).
-                      // Detailed is built from store page sections, which only paid plans can edit.
-                      <div inert className="opacity-60">
-                        <SegGroup large>
-                          <SegBtn large active={false} onClick={() => {}}>Detailed</SegBtn>
-                          <SegBtn large active onClick={() => {}}>Simple</SegBtn>
-                        </SegGroup>
-                      </div>
-                    ) : (
-                      <SegGroup large>
-                        <SegBtn
-                          large
-                          active={(settings.catalogueLayout ?? 'detailed') === 'detailed'}
-                          onClick={() => handleChange('catalogueLayout', 'detailed')}
-                        >
-                          Detailed
-                        </SegBtn>
-                        <SegBtn
-                          large
-                          active={settings.catalogueLayout === 'simple'}
-                          onClick={() => handleChange('catalogueLayout', 'simple')}
-                        >
-                          Simple
-                        </SegBtn>
-                      </SegGroup>
-                    )}
+                    {/* Free store: always Simple (the public store forces it too, storefrontClient.ts).
+                        Detailed is built from store page sections, which only paid plans can edit. */}
+                    <div
+                      role="radiogroup"
+                      aria-label="Catalogue view"
+                      inert={isLite}
+                      className={`grid grid-cols-2 gap-3 ${isLite ? 'opacity-60' : ''}`}
+                    >
+                      <LayoutChoice
+                        active={!isLite && (settings.catalogueLayout ?? 'detailed') === 'detailed'}
+                        title="Detailed"
+                        hint="Banners, pinned products and your own sections"
+                        onClick={() => handleChange('catalogueLayout', 'detailed')}
+                      >
+                        <DetailedPreview />
+                      </LayoutChoice>
+                      <LayoutChoice
+                        active={isLite || settings.catalogueLayout === 'simple'}
+                        title="Simple"
+                        hint="One clean grid of your categories"
+                        onClick={() => handleChange('catalogueLayout', 'simple')}
+                      >
+                        <SimplePreview />
+                      </LayoutChoice>
+                    </div>
                   </Opt>
                   {isLite && <PlanLockNote feature="storeDesign" className="m-3">Free stores use the Simple view. The Detailed view, with your own banners, images and sections, comes with a paid plan.</PlanLockNote>}
                 </Section>
 
                 <Section
+                  className={query.trim() ? '' : 'xl:col-start-1 xl:row-start-2'}
                   id="order"
                   title="Order & delivery"
                   subtitle="Order limits and transport fields"
@@ -1114,6 +1220,7 @@ const CatalogueSalesSettings: React.FC = () => {
 
                 {/* Voucher numbering */}
                 <Section
+                  className="xl:col-span-2"
                   id="voucher"
                   title="Voucher numbering"
                   subtitle="How catalogue orders are numbered"

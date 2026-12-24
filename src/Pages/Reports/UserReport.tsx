@@ -84,7 +84,8 @@ const DonutChart: React.FC<{ cash: number; upi: number; card: number; total: num
 };
 
 // ─── Efficiency Ring ───────────────────────────────────────────────────────────
-const EfficiencyRing: React.FC<{ score: number; theme: UserReportTheme }> = ({ score, theme: t }) => {
+const EfficiencyRing: React.FC<{ score: number; na?: boolean; theme: UserReportTheme }> = ({ score: rawScore, na, theme: t }) => {
+  const score = na ? 0 : rawScore;
   const r = 52;
   const circ = 2 * Math.PI * r;
   const offset = circ - (score / 100) * circ;
@@ -94,7 +95,7 @@ const EfficiencyRing: React.FC<{ score: number; theme: UserReportTheme }> = ({ s
       <circle cx={70} cy={70} r={r} fill="none" className={t.strokePrimary} strokeWidth={12}
         strokeDasharray={circ} strokeDashoffset={offset}
         strokeLinecap="round" transform="rotate(-90 70 70)" />
-      <text x={70} y={68} textAnchor="middle" className="fill-slate-900 font-sans font-semibold" fontSize={30}>{score}</text>
+      <text x={70} y={68} textAnchor="middle" className="fill-slate-900 font-sans font-semibold" fontSize={30}>{na ? '—' : score}</text>
       <text x={70} y={85} textAnchor="middle" className="fill-slate-500 font-sans" fontSize={10} letterSpacing={1}>OUT OF 100</text>
     </svg>
   );
@@ -150,7 +151,7 @@ const UserReport: React.FC<{ theme?: UserReportTheme }> = ({ theme: t = blueThem
     setCustomEndDate,
     appliedFilters,
     setAppliedFilters,
-      summary,
+    summary,
     adjustments,
     topItems,
     isLoading,
@@ -391,6 +392,17 @@ const UserReport: React.FC<{ theme?: UserReportTheme }> = ({ theme: t = blueThem
       {/* Data loaded */}
       {!isLoading && appliedFilters && summary && (
         <>
+          {summary.missedCheckouts.length > 0 && (
+            <div role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-sm px-4 py-3 mb-3 text-sm">
+              <p className="font-semibold">Missed check-out</p>
+              <p>
+                No check-out for: {summary.missedCheckouts
+                  .map((ms) => new Date(ms).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }))
+                  .join(', ')}. Hours are counted only up to shop closing time, where available.
+              </p>
+            </div>
+          )}
+
           {/* ── KPI TILES ──────────────────────────────────────────────────── */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
             <KpiTile
@@ -402,7 +414,7 @@ const UserReport: React.FC<{ theme?: UserReportTheme }> = ({ theme: t = blueThem
             />
             <KpiTile
               theme={t}
-              title="Total sales"
+              title="Total orders"
               value={summary.totalOrders.toString()}
               icon={ICONS.receipt}
               chip="bg-green-50 text-green-700"
@@ -457,13 +469,15 @@ const UserReport: React.FC<{ theme?: UserReportTheme }> = ({ theme: t = blueThem
                 {/* Efficiency */}
                 <div className={`${CARD} p-4 flex flex-col items-center text-center`}>
                   <p className={`${OVERLINE} mb-3`}>Staff efficiency rating</p>
-                  <EfficiencyRing score={summary.efficiencyScore} theme={t} />
+                  <EfficiencyRing score={summary.efficiencyScore} na={summary.missedCheckouts.length > 0} theme={t} />
                   <p className="text-slate-900 font-semibold text-lg mt-3">
-                    {summary.efficiencyScore >= 90
-                      ? 'Excellent performance'
-                      : summary.efficiencyScore >= 70
-                        ? 'Good performance'
-                        : 'Needs improvement'}
+                    {summary.missedCheckouts.length > 0
+                      ? 'Incomplete attendance data'
+                      : summary.efficiencyScore >= 90
+                        ? 'Excellent performance'
+                        : summary.efficiencyScore >= 70
+                          ? 'Good performance'
+                          : 'Needs improvement'}
                   </p>
                   <p className="text-slate-500 text-xs mt-1">
                     Based on sales output and active time
@@ -471,7 +485,7 @@ const UserReport: React.FC<{ theme?: UserReportTheme }> = ({ theme: t = blueThem
                   <div className="grid grid-cols-2 gap-2 mt-4 w-full">
                     <div className={`${t.sunken} rounded-sm px-3 py-2.5 text-left`}>
                       <p className={OVERLINE}>Efficiency</p>
-                      <p className="text-slate-900 font-semibold text-xl tabular-nums">{summary.efficiencyPct}%</p>
+                      <p className="text-slate-900 font-semibold text-xl tabular-nums">{summary.missedCheckouts.length > 0 ? '—' : `${summary.efficiencyPct}%`}</p>
                     </div>
                     <div className={`${t.sunken} rounded-sm px-3 py-2.5 text-left`}>
                       <p className={OVERLINE}>Active time</p>
@@ -514,12 +528,12 @@ const UserReport: React.FC<{ theme?: UserReportTheme }> = ({ theme: t = blueThem
                       <div>
                         <div className="flex justify-between items-baseline mb-1">
                           <span className={OVERLINE}>Sales / hr</span>
-                          <span className="text-sm font-semibold text-slate-900 tabular-nums">₹{Number(summary.salesPerHr).toLocaleString('en-IN')}</span>
+                          <span className="text-sm font-semibold text-slate-900 tabular-nums">{summary.missedCheckouts.length > 0 ? '—' : `₹${summary.salesPerHr.toLocaleString('en-IN')}`}</span>
                         </div>
                         <div className={`h-1.5 ${t.soft} rounded-full overflow-hidden`}>
                           <div
                             className={`h-full ${t.primaryBg} rounded-full`}
-                            style={{ width: `${Math.min(100, (summary.salesPerHr / 1000) * 100)}%` }}
+                            style={{ width: `${summary.missedCheckouts.length > 0 ? 0 : Math.min(100, (summary.salesPerHr / 1000) * 100)}%` }}
                           />
                         </div>
                       </div>
@@ -579,7 +593,7 @@ const UserReport: React.FC<{ theme?: UserReportTheme }> = ({ theme: t = blueThem
                   </div>
                 </div>
               </div>
-                          <div className={`${CARD} p-4 mb-3`}>
+              <div className={`${CARD} p-4 mb-3`}>
                 <h2 className="text-base font-semibold text-slate-900 mb-2">Discounts and returns</h2>
                 {adjustments.details.length === 0 ? (
                   <p className="text-sm text-slate-500">Nothing in this period.</p>
@@ -653,8 +667,9 @@ const UserReport: React.FC<{ theme?: UserReportTheme }> = ({ theme: t = blueThem
             </div>
           )}
         </>
-      )}
-    </div>
+      )
+      }
+    </div >
   );
 };
 

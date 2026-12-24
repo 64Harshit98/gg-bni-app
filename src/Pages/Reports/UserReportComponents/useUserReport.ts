@@ -65,7 +65,8 @@ export interface UserReportSummary {
   workingHours: string;
   attendancePct: number;
   lateLogin: boolean;
-  activeTime: string;
+   activeTime: string;
+  missedCheckouts: number[]; // check-in timestamps without a check-out
 
   // Derived
   efficiencyScore: number;
@@ -105,6 +106,7 @@ const tsToTime = (ms: number | null): string => {
 const SHIFT_START_HOUR = 9; // 9:00 AM
 const SHIFT_START_MINUTE = 0;
 const LATE_THRESHOLD_MINUTES = 10;
+const MAX_SHIFT_HOURS = 12;
 
 // ─── Main Hook ─────────────────────────────────────────────────────────────────
 
@@ -120,7 +122,10 @@ export default function useUserReport() {
   const [allSales, setAllSales] = useState<RawSale[]>([]);
   const [attendance, setAttendance] = useState<RawAttendance | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(null);
+  const [shopHours, setShopHours] = useState<{
+    enabled?: boolean; openTime?: string; closeTime?: string;
+  } | null>(null);
 
   // ── Date filter (mirrors PurchaseReport) ──
   const [datePreset, setDatePreset] = useState('today');
@@ -172,7 +177,14 @@ export default function useUserReport() {
     fetchStaff();
   }, [authLoading, currentUser]);
 
-  // ── 2. Fetch all sales for company once ───────────────────────────────────
+    useEffect(() => {
+    if (authLoading || !currentUser?.companyId) return;
+    getDoc(doc(db, 'companies', currentUser.companyId, 'settings', 'shop-hours'))
+      .then((snap) => setShopHours(snap.exists() ? snap.data() : null))
+      .catch((e) => console.error('useUserReport: failed to fetch shop hours', e));
+  }, [authLoading, currentUser]);
+
+  // ── 2. Fetch all sales for company once ───
   useEffect(() => {
     if (authLoading || !currentUser?.companyId) return;
 
@@ -370,18 +382,47 @@ export default function useUserReport() {
     let clockOut = '—';
     let workingSeconds = 0;
     let lateLogin = false;
-    let attendancePct = 0;
+      let attendancePct = 0;
+    const missedCheckouts: number[] = [];
 
     if (attendance) {
       // Calculate from log entries directly (more accurate for short/active sessions)
       const now = Date.now();
       let computedSeconds = 0;
-      (attendance.log ?? []).forEach((entry) => {
+            (attendance.log ?? []).forEach((entry) => {
         const checkIn = entry.checkIn;
-        const checkOut = entry.checkOut ?? (attendance.status === 'Checked In' ? now : null);
-        if (checkIn && checkOut) {
-          computedSeconds += Math.floor((checkOut - checkIn) / 1000);
+        if (!checkIn) return;
+        let checkOut = entry.checkOut;
+                if (!checkOut) {
+          let closeAt: number | null = null;
+          let liveUntil = checkIn + MAX_SHIFT_HOURS * 3600 * 1000;
+
+          if (shopHours?.enabled) {
+            const openTime = shopHours.openTime ?? '10:00';
+            const closeTime = shopHours.closeTime ?? '21:00';
+            const [h, m] = closeTime.split(':').map(Number);
+            const close = new Date(checkIn);
+            close.setHours(h, m, 0, 0);
+            // overnight shop, e.g. 20:00 -> 02:00
+            if (openTime >= closeTime && close.getTime() <= checkIn) {
+              close.setDate(close.getDate() + 1);
+            }
+            const lockAt = close.getTime() + 3600 * 1000;
+            if (checkIn < lockAt) {
+              closeAt = close.getTime();
+              liveUntil = lockAt;
+            }
+          }
+
+          if (attendance.status === 'Checked In' && now <= liveUntil) {
+            checkOut = now;
+          } else {
+            missedCheckouts.push(checkIn);
+            if (closeAt === null) return;
+            checkOut = Math.max(checkIn, closeAt);
+          }
         }
+        computedSeconds += Math.floor((checkOut - checkIn) / 1000);
       });
       workingSeconds = computedSeconds > 0
         ? computedSeconds
@@ -410,8 +451,8 @@ export default function useUserReport() {
       const lastLog = attendance.log?.[attendance.log.length - 1];
       if (lastLog?.checkOut) {
         clockOut = tsToTime(lastLog.checkOut);
-      } else if (attendance.status === 'Checked In') {
-        clockOut = 'Active';
+            } else if (lastLog?.checkIn) {
+        clockOut = missedCheckouts.includes(lastLog.checkIn) ? 'Not checked out' : 'Active';
       }
 
       const startDay = new Date(appliedFilters.start);
@@ -436,7 +477,8 @@ export default function useUserReport() {
         : 0;
     }
 
-    const workingHours = secondsToHm(workingSeconds);
+        const workingHours =
+      missedCheckouts.length > 0 && workingSeconds === 0 ? '—' : secondsToHm(workingSeconds);
     const activeTime = workingHours;
 
     // Velocity (based on working hours; fallback to 8h)
@@ -471,11 +513,12 @@ export default function useUserReport() {
       workingHours,
       attendancePct,
       lateLogin,
-      activeTime,
+            activeTime,
+      missedCheckouts,
       efficiencyScore,
       efficiencyPct,
     };
-   }, [allSales, appliedFilters, selectedUserId, attendance, adjustments]);
+     }, [allSales, appliedFilters, selectedUserId, attendance, adjustments, shopHours]);
 
   // ── 5. Top items from filtered sales ─────────────────────────────────────
   const topItems = useMemo(() => {

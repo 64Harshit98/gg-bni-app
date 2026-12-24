@@ -153,6 +153,19 @@ const buildPaymentHistory = (data: any, creationMillis: number): PaymentRecord[]
     });
     return history.sort((a, b) => (a.timestamp || Date.parse(a.date) || 0) - (b.timestamp || Date.parse(b.date) || 0));
 };
+// Return ke item amounts me se us return ka bill discount minus karo (sirf display)
+const withBillDiscount = (history: any[]) => (history || []).map((h) => {
+    const items: any[] = h.returnedItems || [];
+    const gross = items.reduce((s, i) => s + (Number(i.amount) || 0), 0);
+    const discount = Number(h.discountDeducted) || 0;
+    if (gross <= 0 || discount <= 0) return h;
+    const factor = Math.max(0, gross - discount) / gross;
+    return {
+        ...h,
+        returnedItems: items.map((i) => ({ ...i, amount: Math.round((Number(i.amount) || 0) * factor * 100) / 100 })),
+    };
+});
+
 export default function usePartyLedger() {
     const { currentUser, loading: authLoading } = useAuth();
     const [transactions, setTransactions] = useState<LedgerTransaction[]>([]);
@@ -238,7 +251,7 @@ export default function usePartyLedger() {
                         type: 'sale' as const,
                         items: data.items || [],                    // NEW
                         paymentMethods: data.paymentMethods || {},   // NEW
-                        returnHistory: mapReturnHistory(data.returnHistory), // NEW
+                        returnHistory: mapReturnHistory(withBillDiscount(data.returnHistory)), // NEW
                     } as LedgerTransaction;
                 });
 

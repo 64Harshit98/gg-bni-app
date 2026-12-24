@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowRight, Search } from 'lucide-react';
+import { ArrowRight, Lock, Search } from 'lucide-react';
 
 import { ROUTES } from '../../constants/routes.constants';
 import { ROLES, Permissions } from '../../enums';
 import { useAuth } from '../../context/auth-context';
+import { planLockedFeature } from '../../context/Plan';
+import { upgradeHref, UPGRADE_FEATURES, type UpgradeFeature } from '../../constants/upgradeFeatures';
 import { AppRegistry } from '../../routes/AppRegistry';
 import { Cata_Permissions } from '../../Catalogue/enum/cata_permissions.enum';
 import { useCatalogueLayout } from '../../Catalogue/hooks/useCatalogueLayout';
+import { isCataloguePath } from '../../lib/catalogueArea';
+import { isLitePlan } from '../../constants/freePlan';
+import { useCatalogueSettings } from '../../context/SettingsContext';
 
 /**
  * Some destinations are NOT pages — they open a modal that lives in the layout
@@ -26,7 +31,12 @@ export interface Destination {
   state?: Record<string, unknown>; // router state passed on navigate (e.g. open a modal on the target page)
   ownerOnly?: boolean; // hide for non-owner roles
   permission?: Permissions | Cata_Permissions | null; // overrides the route's own permission
+  /** Free plan only: overrides the route's `litePermission` (the same field the route guard reads). */
+  litePermission?: Permissions | Cata_Permissions;
 }
+
+/** A destination as listed: `locked` is set when the free plan locks it. */
+type PaletteEntry = Destination & { locked?: UpgradeFeature };
 
 // If TypeScript says a ROUTES key doesn't exist, just delete that line.
 export const DESTINATIONS: Destination[] = [
@@ -42,7 +52,9 @@ export const DESTINATIONS: Destination[] = [
   { label: 'Add Purchase', hint: 'Record a purchase', to: ROUTES.PURCHASE, keywords: 'buy supplier' },
   { label: 'Purchase Return', hint: 'Return items to supplier', to: ROUTES.PURCHASE_RETURN, keywords: 'return debit note' },
   { label: 'Print Barcode', hint: 'Generate item barcodes', to: ROUTES.PRINTQR, keywords: 'qr label' },
-  { label: 'Add Expense', hint: 'Record a new expense', action: 'add-expense', keywords: 'kharcha spend cost' },
+  // Same permission as the sidebar and FAB "Add Expense" (MainLayout)
+  // Free plan: the expense permission, so the lock says "Expenses" rather than "Reports"
+  { label: 'Add Expense', hint: 'Record a new expense', action: 'add-expense', keywords: 'kharcha spend cost', permission: Permissions.ViewReports, litePermission: Permissions.ViewExpenseReport },
 
   // --- Items & Users ---
   { label: 'Add Item', hint: 'Add a new catalogue item', to: ROUTES.ITEM_ADD, keywords: 'product' },
@@ -95,26 +107,29 @@ export const DESTINATIONS: Destination[] = [
   { label: 'Plans', hint: 'Manage your subscription', to: ROUTES.SUBSCRIPTION_PAGE, keywords: 'subscription upgrade' },
   { label: 'Support', hint: 'Get help from our team', to: ROUTES.SUPPORT_PAGE, keywords: 'help ticket' },
   { label: 'Add-ons', hint: 'Unlock extra features', to: ROUTES.ADDITIONAL_FEATURES, keywords: 'additional services' },
-  { label: 'WhatsApp', hint: 'WhatsApp messaging service', to: ROUTES.WHATSAPP_LANDING, keywords: 'message' },
-  { label: 'WhatsApp Message Log', hint: 'Sent message history', to: ROUTES.WHATSAPP_MESSAGE_LOG },
+  // These routes live in routes.tsx, not AppRegistry, so their free-plan lock is repeated here
+  { label: 'WhatsApp', hint: 'WhatsApp messaging service', to: ROUTES.WHATSAPP_LANDING, keywords: 'message', litePermission: Permissions.ViewAddons },
+  { label: 'WhatsApp Message Log', hint: 'Sent message history', to: ROUTES.WHATSAPP_MESSAGE_LOG, litePermission: Permissions.ViewAddons },
 ];
 
 const C = ROUTES.CHOME;
+const requestsPath = `${C}/${ROUTES.CATA_REQUEST}`;
 
 export const CATALOGUE_DESTINATIONS: Destination[] = [
   { label: 'Catalogue Home', hint: 'Catalogue dashboard', to: C, keywords: 'dashboard' },
   { label: 'Accounts', hint: 'Catalogue account & plans', to: ROUTES.CATALOGUE_ACCOUNTS, keywords: 'profile' },
   { label: 'Edit Profile', hint: 'Update store profile', to: `${C}/${ROUTES.CATA_EDIT}` },
   { label: 'Orders', hint: 'Order details', to: ROUTES.ORDERDETAILS },
-  { label: 'Requests', hint: 'Customer requests', to: `${C}/${ROUTES.CATA_REQUEST}` },
+  { label: 'Requests', hint: 'Customer requests', to: requestsPath },
   { label: 'Shop', hint: 'Browse shop & place order', to: `${C}/${ROUTES.ORDER}` },
   { label: 'Orders Return', hint: 'Returned orders', to: `${C}/${ROUTES.ORDER_RETURN}` },
   { label: 'Store page', hint: 'Edit what customers see first', to: `${C}/${ROUTES.CATA_STORE_PAGE}`, keywords: 'storefront landing design' },
   { label: 'Add Product', hint: 'Add a new product', to: `${C}/${ROUTES.ADD_PRODUCT}`, keywords: 'item' },
   { label: 'Item Group', hint: 'Manage item groups', to: `${C}/${ROUTES.CAT_ITEM_GROUP}`, keywords: 'category' },
   { label: 'Manage Items', hint: 'Edit or delete items', to: `${C}/${ROUTES.CATALOGUE_MANAGE_ITEMS}` },
-  { label: 'Add Expense', hint: 'Record a new expense', action: 'add-expense', keywords: 'kharcha spend cost' },
-  { label: 'Add User', hint: 'Invite a team member', action: 'add-user', keywords: 'staff employee' },
+  // Same permissions as the sidebar and FAB actions (CatalougeLayout)
+  { label: 'Add Expense', hint: 'Record a new expense', action: 'add-expense', keywords: 'kharcha spend cost', permission: Cata_Permissions.ViewExpenseReport },
+  { label: 'Add User', hint: 'Invite a team member', action: 'add-user', keywords: 'staff employee', permission: Cata_Permissions.ManageUserSettings },
 
   { label: 'Reports', hint: 'All catalogue reports', to: `${C}/${ROUTES.CATALOGUE_REPORTS}` },
   { label: 'Items', hint: 'Items & stock', to: `${C}/${ROUTES.CATALOGUE_ITEMS}`, keywords: 'stock' },
@@ -164,15 +179,6 @@ const abs = (p: string) => (p.startsWith('/') ? p : `/${p}`);
 // '/sales' and 'sales' should match: compare paths without slashes
 const normalizePath = (p: string) => p.replace(/^\/+|\/+$/g, '').toLowerCase();
 
-// Catalogue area = anything under CHOME, plus Orders & Accounts pages of catalogue
-const isCataloguePath = (pathname: string) => {
-  const p = pathname.toLowerCase();
-  const roots = [ROUTES.CHOME, ROUTES.ORDERDETAILS, ROUTES.CATALOGUE_ACCOUNTS]
-    .filter(Boolean)
-    .map((r) => abs(r).toLowerCase());
-  return roots.some((r) => p === r || p.startsWith(`${r}/`));
-};
-
 export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
@@ -181,6 +187,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const isOwner = currentUser?.role === ROLES.OWNER;
   const isSimple =
     useCatalogueLayout(isCataloguePath(pathname) ? currentUser?.companyId : null) === 'simple';
+  const { catalogueSettings } = useCatalogueSettings();
 
   // Path decides the list: Catalogue pages -> CATALOGUE_DESTINATIONS, else POS.
   // (The old `destinations` prop passed by the Catalogue header is intentionally ignored.)
@@ -190,20 +197,33 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
     // route path -> permission, taken from the same registry the route guard uses
     const routes = AppRegistry.find((m) => m.id === (isCata ? 'catalogue' : 'pos'))?.routes ?? [];
-    const permByPath = new Map(
-      routes.filter((r) => r.path).map((r) => [normalizePath(r.path!), r.permission]),
-    );
+    const routeByPath = new Map(routes.filter((r) => r.path).map((r) => [normalizePath(r.path!), r]));
+    const isLite = isLitePlan(currentUser?.plan);
 
-    const canOpen = (d: Destination) => {
-      if (d.ownerOnly && !isOwner) return false;
-      const perm = d.permission !== undefined ? d.permission : d.to ? permByPath.get(normalizePath(d.to)) : null;
-      if (!perm) return true; // no permission needed (or route not in registry)
-      return isCata ? hasCataloguePermission(perm as Cata_Permissions) : hasPermission(perm as Permissions);
-    };
-
-    // Simple catalogue view has no store sections to edit, so hide the Store page entry
-    return list.filter((d) => canOpen(d) && !(isCata && isSimple && d.label === 'Store page'));
-  }, [pathname, isOwner, hasPermission, hasCataloguePermission, isSimple]);
+    // Free plan: a paid feature stays in the list with a lock and opens the upgrade
+    // screen, like the sidebar (ShowWrapper). Anything else not allowed is hidden.
+    const entries: PaletteEntry[] = [];
+    for (const d of list) {
+      if (d.ownerOnly && !isOwner) continue;
+      // Simple catalogue view has no store sections to edit, so hide the Store page entry
+      if (isCata && isSimple && d.label === 'Store page') continue;
+      const route = d.to ? routeByPath.get(normalizePath(d.to)) : undefined;
+      // Free plan: the route guard (PermissionWrapper) checks litePermission first; do the same
+      let litePerm = isLite ? (d.litePermission ?? route?.litePermission) : undefined;
+      // Requests on free open only for approving customers, like the sidebar (CatalougeLayout)
+      if (litePerm && isCata && d.to === requestsPath && catalogueSettings?.requireApproval !== true) {
+        litePerm = Cata_Permissions.ViewCatalogueRequests;
+      }
+      const perm = litePerm ?? (d.permission !== undefined ? d.permission : route?.permission ?? null);
+      if (!perm) { entries.push(d); continue; } // no permission needed (or route not in registry)
+      const isCataPerm = Object.values(Cata_Permissions).includes(perm as Cata_Permissions);
+      const allowed = isCataPerm ? hasCataloguePermission(perm as Cata_Permissions) : hasPermission(perm as Permissions);
+      if (allowed) { entries.push(d); continue; }
+      const locked = planLockedFeature(currentUser?.plan, perm, isCataPerm);
+      if (locked) entries.push({ ...d, locked });
+    }
+    return entries;
+  }, [pathname, isOwner, currentUser?.plan, catalogueSettings?.requireApproval, hasPermission, hasCataloguePermission, isSimple]);
 
   useEffect(() => {
     if (!open) setQuery('');
@@ -224,8 +244,12 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     );
   }, [query, activeDestinations]);
 
-  const go = (d: Destination) => {
+  const go = (d: PaletteEntry) => {
     onOpenChange(false);
+    if (d.locked) {
+      navigate(upgradeHref(d.locked));
+      return;
+    }
     if (d.action) {
       // Layout owns these modals (AddUserModal / ExpenseModal) — same ones as the quick actions
       window.dispatchEvent(new CustomEvent<LayoutAction>(LAYOUT_ACTION_EVENT, { detail: d.action }));
@@ -263,13 +287,18 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
               key={`${d.action ?? d.to}-${d.label}`}
               type="button"
               onClick={() => go(d)}
+              title={d.locked ? `${UPGRADE_FEATURES[d.locked].title}: upgrade to unlock` : undefined}
               className="group flex w-full items-center justify-between rounded-sm px-3 py-2.5 text-left text-sm transition-colors hover:bg-slate-100"
             >
-              <span>
+              <span className={d.locked ? 'opacity-60' : undefined}>
                 <span className="block font-medium text-slate-800">{d.label}</span>
-                <span className="block text-xs text-slate-500">{d.hint}</span>
+                <span className="block text-xs text-slate-500">{d.locked ? `${d.hint} · Upgrade to unlock` : d.hint}</span>
               </span>
-              <ArrowRight className="size-4 shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100" />
+              {d.locked ? (
+                <Lock className="size-4 shrink-0 text-slate-400" aria-label="Locked on the free plan" />
+              ) : (
+                <ArrowRight className="size-4 shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100" />
+              )}
             </button>
           ))}
         </div>

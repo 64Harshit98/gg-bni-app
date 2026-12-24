@@ -5,11 +5,14 @@ import { ROUTES } from '../constants/routes.constants';
 import { Permissions, PLANS, ROLES } from '../enums';
 import { Cata_Permissions } from '../Catalogue/enum/cata_permissions.enum';
 import { planLockedFeature } from './Plan';
+import { isLitePlan } from '../constants/freePlan';
 import UpgradeRequired from '../Components/plan/UpgradeRequired';
 
 interface RouteHandle {
     isPublic?: boolean;
     requiredPermission?: Permissions | Cata_Permissions | null;
+    /** Checked instead of requiredPermission on the free plan. */
+    litePermission?: Permissions | Cata_Permissions;
 }
 
 const PermissionWrapper = () => {
@@ -37,8 +40,8 @@ const PermissionWrapper = () => {
     }
 
     // 3. PROTECTED ROUTES: Permission Check
-    if (routeConfig?.requiredPermission) {
-        const required = routeConfig.requiredPermission;
+    const required = (isLitePlan(currentUser.plan) && routeConfig?.litePermission) || routeConfig?.requiredPermission;
+    if (required) {
 
         // Check which domain the permission belongs to
         const isCataloguePerm = Object.values(Cata_Permissions).includes(required as any);

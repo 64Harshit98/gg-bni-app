@@ -10,6 +10,8 @@ import { Spinner } from '../../constants/Spinner';
 import { Modal } from '../../constants/Modal';
 import { State } from '../../enums';
 import { useAuth } from '../../context/auth-context';
+import { isLitePlan } from '../../constants/freePlan';
+import PlanLockNote from '../../Components/plan/PlanLockNote';
 import { FiCheck } from 'react-icons/fi';
 //import { Cata_Permissions } from '../enum/cata_permissions.enum';
 //import CataShowWrapper from '../../context/CataShowWrapper';
@@ -319,6 +321,7 @@ const formatRupees = (n: number) =>
 
 const CatalogueSalesSettings: React.FC = () => {
   const { currentUser } = useAuth();
+  const isLite = isLitePlan(currentUser?.plan);
 
   const [settings, setSettings] = useState<CatalogueSalesSettings | null>(null);
   const loadedVoucherNumber = useRef<number | undefined>(undefined); // value at load time
@@ -1009,9 +1012,11 @@ const CatalogueSalesSettings: React.FC = () => {
                     label="Enable 'Notify Me' Button"
                     description="Customers see a 'Notify Me' button instead of 'Add to Cart' for out-of-stock items. Their requests appear in the Pre-Order Requests page."
                     icon={ico(BellRing)}
-                    checked={settings.enableOutOfStockNotification ?? false}
+                    checked={!isLite && (settings.enableOutOfStockNotification ?? false)}
                     onChange={(checked) => handleCheckboxChange('enableOutOfStockNotification', checked)}
+                    disabled={isLite}
                   />
+                  {isLite && <PlanLockNote feature="requests" className="m-3">Free stores show "Out of stock" without the 'Notify Me' button.</PlanLockNote>}
                 </Section>
 
                 <Section
@@ -1041,23 +1046,35 @@ const CatalogueSalesSettings: React.FC = () => {
                     description="Simple shows your categories in one plain grid. Detailed shows banners, highlights, pinned products and your own sections. Product pages, cart and checkout work the same in both."
                     icon={ico(LayoutGrid)}
                   >
-                    <SegGroup large>
-                      <SegBtn
-                        large
-                        active={(settings.catalogueLayout ?? 'detailed') === 'detailed'}
-                        onClick={() => handleChange('catalogueLayout', 'detailed')}
-                      >
-                        Detailed
-                      </SegBtn>
-                      <SegBtn
-                        large
-                        active={settings.catalogueLayout === 'simple'}
-                        onClick={() => handleChange('catalogueLayout', 'simple')}
-                      >
-                        Simple
-                      </SegBtn>
-                    </SegGroup>
+                    {isLite ? (
+                      // Free store: always Simple (the public store forces it too, storefrontClient.ts).
+                      // Detailed is built from store page sections, which only paid plans can edit.
+                      <div inert className="opacity-60">
+                        <SegGroup large>
+                          <SegBtn large active={false} onClick={() => {}}>Detailed</SegBtn>
+                          <SegBtn large active onClick={() => {}}>Simple</SegBtn>
+                        </SegGroup>
+                      </div>
+                    ) : (
+                      <SegGroup large>
+                        <SegBtn
+                          large
+                          active={(settings.catalogueLayout ?? 'detailed') === 'detailed'}
+                          onClick={() => handleChange('catalogueLayout', 'detailed')}
+                        >
+                          Detailed
+                        </SegBtn>
+                        <SegBtn
+                          large
+                          active={settings.catalogueLayout === 'simple'}
+                          onClick={() => handleChange('catalogueLayout', 'simple')}
+                        >
+                          Simple
+                        </SegBtn>
+                      </SegGroup>
+                    )}
                   </Opt>
+                  {isLite && <PlanLockNote feature="storeDesign" className="m-3">Free stores use the Simple view. The Detailed view, with your own banners, images and sections, comes with a paid plan.</PlanLockNote>}
                 </Section>
 
                 <Section

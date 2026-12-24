@@ -4,6 +4,7 @@ import MainLayout from '../app/MainLayout';
 import CatalogueLayout from '../app/CatalougeLayout';
 import SuperAdminLayout from '../app/SuperAdminLayout';
 import { ROUTES } from '../constants/routes.constants';
+import { Permissions } from '../enums';
 import PermissionWrapper from '../context/PermissionWrapper';
 import { RequireSubscription } from '../UseComponents/RequiredSubscription';
 import Loading from '../Pages/Loading/Loading';
@@ -26,6 +27,8 @@ const SuperAdminCompanies = lazy(() => import('../Pages/Account/SuperAdmin'));
 const SuperAdminBillingActivity = lazy(() => import('../Pages/Account/SuperAdminBillingActivity'));
 const SuperAdminCoupons = lazy(() => import('../Pages/Account/SuperAdminCoupons'));
 const SuperAdminWhatsapp = lazy(() => import('../Pages/Account/SuperAdminWhatsapp'));
+const SuperAdminAlerts = lazy(() => import('../Pages/Account/SuperAdminAlerts'));
+const SuperAdminFreePlan = lazy(() => import('../Pages/Account/SuperAdminFreePlan'));
 // Customer-facing storefront: the Store page is the home; a category page also shows single products
 const StorePage = lazy(() => import('../Catalogue/storefront/StorePage'));
 const CategoryPage = lazy(() => import('../Catalogue/storefront/CategoryPage'));
@@ -54,7 +57,7 @@ const generateDynamicRoutes = (layoutType: 'MAIN' | 'CATALOGUE') => {
       index: route.isIndex,
       path: route.isIndex ? undefined : route.path,
       element: <route.component />,
-      handle: { requiredPermission: route.permission },
+      handle: { requiredPermission: route.permission, litePermission: route.litePermission },
     })),
   }));
 };
@@ -105,17 +108,19 @@ const router = createBrowserRouter(
                   { path: ROUTES.AGENT_DASHBOARD, element: <AgentDashboard /> },
                   { path: ROUTES.SUPER_ADMIN_COUPONS, element: <SuperAdminCoupons /> },
                   { path: ROUTES.SUPER_ADMIN_WHATSAPP, element: <SuperAdminWhatsapp /> },
+                  { path: ROUTES.SUPER_ADMIN_ALERTS, element: <SuperAdminAlerts /> },
+                  { path: ROUTES.SUPER_ADMIN_FREE_PLAN, element: <SuperAdminFreePlan /> },
                 ],
               },
               {
                 children: [
-                  { path: ROUTES.WHATSAPP_LANDING, element: <WALanding />, handle: { isPublic: false } },
-                  { path: ROUTES.WHATSAPP_CHOOSE, element: <WAChooseProvider />, handle: { isPublic: false } },
-                  { path: ROUTES.WHATSAPP_OFFICIAL_SETUP, element: <WAOfficialSetup />, handle: { isPublic: false } },
-                  { path: ROUTES.WHATSAPP_MESSAGE_LOG, element: <WhatsappMessageLog />, handle: { isPublic: false } },
-                  { path: ROUTES.WHATSAPP_PLAN, element: <WAPlan />, handle: { isPublic: false } },
-                  { path: ROUTES.WHATSAPP_DETAILS, element: <WADetails />, handle: { isPublic: false } },
-                  { path: ROUTES.WHATSAPP_VERIFICATION, element: <WAVerification />, handle: { isPublic: false } },
+                  { path: ROUTES.WHATSAPP_LANDING, element: <WALanding />, handle: { isPublic: false, litePermission: Permissions.ViewAddons } },
+                  { path: ROUTES.WHATSAPP_CHOOSE, element: <WAChooseProvider />, handle: { isPublic: false, litePermission: Permissions.ViewAddons } },
+                  { path: ROUTES.WHATSAPP_OFFICIAL_SETUP, element: <WAOfficialSetup />, handle: { isPublic: false, litePermission: Permissions.ViewAddons } },
+                  { path: ROUTES.WHATSAPP_MESSAGE_LOG, element: <WhatsappMessageLog />, handle: { isPublic: false, litePermission: Permissions.ViewAddons } },
+                  { path: ROUTES.WHATSAPP_PLAN, element: <WAPlan />, handle: { isPublic: false, litePermission: Permissions.ViewAddons } },
+                  { path: ROUTES.WHATSAPP_DETAILS, element: <WADetails />, handle: { isPublic: false, litePermission: Permissions.ViewAddons } },
+                  { path: ROUTES.WHATSAPP_VERIFICATION, element: <WAVerification />, handle: { isPublic: false, litePermission: Permissions.ViewAddons } },
                 ],
               },
               // 2. PUBLIC/AUTH ROUTES (Standard pathing)
@@ -134,13 +139,13 @@ const router = createBrowserRouter(
 
                   {
                     children: [
-                      { path: ROUTES.WHATSAPP_LANDING, element: <WALanding />, handle: { isPublic: false } },
-                      { path: ROUTES.WHATSAPP_CHOOSE, element: <WAChooseProvider />, handle: { isPublic: false } },
-                      { path: ROUTES.WHATSAPP_OFFICIAL_SETUP, element: <WAOfficialSetup />, handle: { isPublic: false } },
-                  { path: ROUTES.WHATSAPP_MESSAGE_LOG, element: <WhatsappMessageLog />, handle: { isPublic: false } },
-                      { path: ROUTES.WHATSAPP_PLAN, element: <WAPlan />, handle: { isPublic: false } },
-                      { path: ROUTES.WHATSAPP_DETAILS, element: <WADetails />, handle: { isPublic: false } },
-                      { path: ROUTES.WHATSAPP_VERIFICATION, element: <WAVerification />, handle: { isPublic: false } },
+                      { path: ROUTES.WHATSAPP_LANDING, element: <WALanding />, handle: { isPublic: false, litePermission: Permissions.ViewAddons } },
+                      { path: ROUTES.WHATSAPP_CHOOSE, element: <WAChooseProvider />, handle: { isPublic: false, litePermission: Permissions.ViewAddons } },
+                      { path: ROUTES.WHATSAPP_OFFICIAL_SETUP, element: <WAOfficialSetup />, handle: { isPublic: false, litePermission: Permissions.ViewAddons } },
+                  { path: ROUTES.WHATSAPP_MESSAGE_LOG, element: <WhatsappMessageLog />, handle: { isPublic: false, litePermission: Permissions.ViewAddons } },
+                      { path: ROUTES.WHATSAPP_PLAN, element: <WAPlan />, handle: { isPublic: false, litePermission: Permissions.ViewAddons } },
+                      { path: ROUTES.WHATSAPP_DETAILS, element: <WADetails />, handle: { isPublic: false, litePermission: Permissions.ViewAddons } },
+                      { path: ROUTES.WHATSAPP_VERIFICATION, element: <WAVerification />, handle: { isPublic: false, litePermission: Permissions.ViewAddons } },
                     ],
                   },
                 ],

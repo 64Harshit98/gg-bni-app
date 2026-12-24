@@ -17,6 +17,7 @@ import { migrateCataPermissions, type Cata_Permissions } from '../Catalogue/enum
 import { getDefaultCataPermissions } from '../Catalogue/Settings/CataloguePermissionSetting';
 import { isMerchantSubdomain } from '../lib/subdomain';
 import { authRetryDelayMs, isTransientAuthError } from '../lib/authErrors';
+import { rememberPartnerDevice } from '../lib/deviceId';
 
 const AUTH_RESOLUTION_TIMEOUT_MS = 8000;
 
@@ -264,6 +265,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
           setDbOperations(null);
           commit({ status: 'authenticated', user: partnerUser });
+          void rememberPartnerDevice(firebaseUser.uid);
           return;
         }
 
@@ -376,6 +378,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             isActive: isSubscriptionActive,
             expiryDate: isLite ? undefined : expiryDate,
             hasPaid: cData.hasPaid === true,
+            // Not for a suspended shop: it stays locked rather than moving to free.
+            freeAfterTrial: !!cData.freeAfterTrialAt && cData.isTrial === true && cData.validity !== 'inactive',
+            trialEndedAt: cData.trialEndedAt?.toDate ? cData.trialEndedAt.toDate() : undefined,
           }
         };
         setDbOperations(getFirestoreOperations(companyId!));

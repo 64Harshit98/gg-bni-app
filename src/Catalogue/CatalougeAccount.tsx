@@ -13,8 +13,12 @@ import BusinessCard from './BusinessCards/BusinessCard';
 import { TutorialStep } from '../Components/TutorialStep';
 import { FiCopy, FiCheck } from 'react-icons/fi';
 import ShowWrapper from '../context/ShowWrapper';
+import { planLockedFeature } from '../context/Plan';
+import PlanLock from '../Components/plan/PlanLock';
+import PlanUsageCard from '../Components/plan/PlanUsageCard';
 import { Cata_Permissions } from './enum/cata_permissions.enum';
-import { ROLES } from '../enums';
+import { Permissions, ROLES } from '../enums';
+import { isLitePlan } from '../constants/freePlan';
 
 interface UserProfile {
     name: string;
@@ -66,8 +70,11 @@ const RowLink: React.FC<{
     title: string;
     desc: string;
     children: React.ReactNode;
-}> = ({ to, tint, title, desc, children }) => (
-    <Link to={to} className="flex items-center gap-3 px-4 py-3 text-[#0f172b] no-underline">
+    /** Free plan: shows a lock in place of the arrow. ShowWrapper dims it (className) and opens the upgrade screen. */
+    locked?: boolean;
+    className?: string;
+}> = ({ to, tint, title, desc, children, locked, className = '' }) => (
+    <Link to={to} className={`flex items-center gap-3 px-4 py-3 text-[#0f172b] no-underline ${className}`}>
         <span className={`inline-grid h-10 w-10 shrink-0 place-items-center rounded-sm ${TINTS[tint]}`}>
             <Ico className="h-5 w-5">{children}</Ico>
         </span>
@@ -76,7 +83,7 @@ const RowLink: React.FC<{
             <span className="block text-xs leading-[18px] text-[#5b6b86]">{desc}</span>
         </span>
         <Ico className="h-4 w-4 shrink-0 text-[#5b6b86]">
-            <path d="m9 6 6 6-6 6" />
+            {locked ? <><path d="M6 11h12v9H6z" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></> : <path d="m9 6 6 6-6 6" />}
         </Ico>
     </Link>
 );
@@ -96,6 +103,7 @@ const Account: React.FC = () => {
     const navigate = useNavigate();
 
     const { currentUser, loading: loadingAuth } = useAuth();
+    const planLocks = (p: Cata_Permissions) => !!planLockedFeature(currentUser?.plan, p, true);
     const isOwner = currentUser?.role === ROLES.OWNER;
     const [profileData, setProfileData] = useState<UserProfile | null>(null);
     const [loadingProfile, setLoadingProfile] = useState(true);
@@ -472,6 +480,8 @@ const Account: React.FC = () => {
                         </div>
                     </div>
 
+                    <PlanUsageCard tone="catalogue" />
+
                     {/* Settings group */}
                     <div className="min-w-0">
                         <div className="mb-2 px-1 text-[11px] font-semibold uppercase leading-4 tracking-[0.08em] text-[#5b6b86] md:hidden">
@@ -479,31 +489,36 @@ const Account: React.FC = () => {
                         </div>
                         <div className={`rounded-sm border border-[#f6e1d0] bg-[#f6e1d0] ${SHADOW_CARD}`}>
                             <div className="grid grid-cols-1 gap-px lg:grid-cols-2">
-                                <ShowWrapper requiredPermission={Cata_Permissions.ViewReports}>
-                                    {/* Step 3 — Reports */}
-                                    <div ref={reportsRef} className={CELL}>
-                                        <TutorialStep
-                                            step={3}
-                                            currentStep={tutorialStep}
-                                            text="View detailed sales and business reports here."
-                                            onNext={() => next(4)}
-                                            onSkip={skip}
-                                            mobileArrowAlign="left"
-                                        >
-                                            <RowLink
-                                                to={`${ROUTES.CHOME}/${ROUTES.CATALOGUE_REPORTS}`}
-                                                tint="green"
-                                                title="Reports"
-                                                desc="Sales and business reports"
+                                {/* Step 3 — Reports */}
+                                <div ref={reportsRef} className={CELL}>
+                                    <ShowWrapper requiredPermission={Cata_Permissions.ViewReports}>
+                                        <div>
+                                            <TutorialStep
+                                                step={3}
+                                                currentStep={tutorialStep}
+                                                text="View detailed sales and business reports here."
+                                                onNext={() => next(4)}
+                                                onSkip={skip}
+                                                mobileArrowAlign="left"
                                             >
-                                                <path d="M3 3v18h18" />
-                                                <path d="M8 16v-4M13 16V8M18 16v-6" />
-                                            </RowLink>
-                                        </TutorialStep>
-                                    </div>
+                                                <RowLink
+                                                    to={`${ROUTES.CHOME}/${ROUTES.CATALOGUE_REPORTS}`}
+                                                    locked={planLocks(Cata_Permissions.ViewReports)}
+                                                    tint="green"
+                                                    title="Reports"
+                                                    desc="Sales and business reports"
+                                                >
+                                                    <path d="M3 3v18h18" />
+                                                    <path d="M8 16v-4M13 16V8M18 16v-6" />
+                                                </RowLink>
+                                            </TutorialStep>
+                                        </div>
+                                    </ShowWrapper>
+                                </div>
 
-                                    {/* Step 4 — Settings */}
-                                    <div ref={settingRef} className={CELL}>
+                                {/* Step 4 — Settings. The free plan has Settings but no reports; paid shops open both with "View reports". */}
+                                <div ref={settingRef} className={CELL}>
+                                    <ShowWrapper requiredPermission={isLitePlan(currentUser?.plan) ? Cata_Permissions.ManageMasters : Cata_Permissions.ViewReports}>
                                         <TutorialStep
                                             step={4}
                                             currentStep={tutorialStep}
@@ -523,8 +538,16 @@ const Account: React.FC = () => {
                                                 <circle cx="18" cy="18" r="2" />
                                             </RowLink>
                                         </TutorialStep>
-                                    </div>
-                                </ShowWrapper>
+                                    </ShowWrapper>
+                                </div>
+
+                                {/* Export: open on every plan (same row as the POS Account page) */}
+                                <div className={CELL}>
+                                    <RowLink to={`${ROUTES.DATA_EXPORT}?from=catalogue`} tint="green" title="Export my data" desc="Bills, items, customers and orders in Excel">
+                                        <path d="M12 3v12M7 10l5 5 5-5" />
+                                        <path d="M4 19h16" />
+                                    </RowLink>
+                                </div>
 
                                 {/* Step 5 — Plans */}
                                 <div ref={plansRef} className={CELL}>
@@ -566,7 +589,7 @@ const Account: React.FC = () => {
                                 {/* Step 7 — Users & staff (owner only, same as Settings page) */}
                                 <div ref={usersRef} className={CELL}>
                                     {isOwner && (
-                                        <TutorialStep
+                                        <PlanLock permission={Cata_Permissions.ManageUserSettings}><TutorialStep
                                             step={7}
                                             currentStep={tutorialStep}
                                             text="Add your staff and salespeople, and set their access here."
@@ -576,6 +599,7 @@ const Account: React.FC = () => {
                                         >
                                             <RowLink
                                                 to={`${ROUTES.CHOME}/${ROUTES.CATA_USER_SETTING}`}
+                                                locked={planLocks(Cata_Permissions.ManageUserSettings)}
                                                 tint="magenta"
                                                 title="Users & staff"
                                                 desc="Add salespeople and set access"
@@ -583,13 +607,13 @@ const Account: React.FC = () => {
                                                 <circle cx="9" cy="8" r="4" />
                                                 <path d="M2 21a7 7 0 0 1 14 0M16 3.5a4 4 0 0 1 0 8M22 21a7 7 0 0 0-4-6.3" />
                                             </RowLink>
-                                        </TutorialStep>
+                                        </TutorialStep></PlanLock>
                                     )}
                                 </div>
 
                                 {/* Step 8 — Add Ons */}
                                 <div ref={addOnsRef} className={CELL}>
-                                    <TutorialStep
+                                    <PlanLock permission={Permissions.ViewAddons}><TutorialStep
                                         step={8}
                                         currentStep={tutorialStep}
                                         text="Unlock extra features for your business with Add Ons."
@@ -599,6 +623,7 @@ const Account: React.FC = () => {
                                     >
                                         <RowLink
                                             to={`${ROUTES.CHOME}/${ROUTES.CATA_ADDITIONAL_SERVICES}`}
+                                            locked={!!planLockedFeature(currentUser?.plan, Permissions.ViewAddons, false)}
                                             tint="magenta"
                                             title="Add Ons"
                                             desc="Unlock extra features for your business"
@@ -606,7 +631,7 @@ const Account: React.FC = () => {
                                             <path d="M21 8 12 3 3 8v8l9 5 9-5z" />
                                             <path d="M3 8l9 5 9-5M12 13v8" />
                                         </RowLink>
-                                    </TutorialStep>
+                                    </TutorialStep></PlanLock>
                                 </div>
                             </div>
                         </div>

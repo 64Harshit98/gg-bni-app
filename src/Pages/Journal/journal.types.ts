@@ -98,6 +98,8 @@ export interface PdfData {
   enableTriplicate?: boolean;
   enableItemImages?: boolean;
   enableWatermark?: boolean;
+  /** The receipt printer has an auto-cutter: Bluetooth printing cuts after the bill. */
+  printerAutoCut?: boolean;
   gstScheme: string;
   taxType: string;
   companyName: string;

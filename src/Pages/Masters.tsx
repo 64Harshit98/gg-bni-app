@@ -1,6 +1,7 @@
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { ROUTES } from '../constants/routes.constants';
+import PlanLock from '../Components/plan/PlanLock';
 import ShowWrapper from '../context/ShowWrapper';
 import { Permissions } from '../enums';
 import BackButton from '../Components/BackButton';
@@ -57,6 +58,7 @@ const ICONS = {
   tag: ['M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z', 'M9 15l6-6M9.5 9.5h.01M14.5 14.5h.01'],
   star: ['m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z'],
   chevron: ['m9 6 6 6-6 6'],
+  lock: ['M6 11h12v9H6z', 'M8 11V8a4 4 0 0 1 8 0v3'],
   search: ['M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z', 'm20 20-3.5-3.5'],
   setup: ['M4 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16', 'M14 10h5a1 1 0 0 1 1 1v10M3 21h18M8 8h2M8 12h2M8 16h2'],
 };
@@ -71,10 +73,15 @@ type ItemProps = {
   onClick?: () => void;
   value?: string; // live value line (blue), e.g. "PUR-7 next"
   valueTone?: 'primary' | 'warn';
+  // Set by ShowWrapper when the free plan locks this setting
+  className?: string;
+  'data-plan-locked'?: string;
 };
 
-const SettingItem = ({ title, desc, tint, icon, to, onClick, value, valueTone = 'primary' }: ItemProps) => {
+const SettingItem = ({ title, desc, tint, icon, to, onClick, value: liveValue, valueTone = 'primary', className = '', 'data-plan-locked': planLocked }: ItemProps) => {
+  const value = planLocked ? undefined : liveValue; // a locked setting shows no values
   const cls =
+    `${className} ` +
     'flex w-full items-center gap-3 px-4 py-3 text-left no-underline text-[#0f172b] bg-white ' +
     'hover:bg-[#f5f7ff] transition-colors ' +
     'md:rounded-sm md:border md:border-[#dfe6fb] md:p-4 md:shadow-[0_1px_2px_rgba(21,48,140,0.05),0_2px_6px_rgba(21,48,140,0.06)] ' +
@@ -104,7 +111,7 @@ const SettingItem = ({ title, desc, tint, icon, to, onClick, value, valueTone = 
           </span>
         )}
       </span>
-      <Icon paths={ICONS.chevron} className="w-4 h-4 text-[#5b6b86]" />
+      <Icon paths={planLocked ? ICONS.lock : ICONS.chevron} className="w-4 h-4 text-[#5b6b86]" />
     </>
   );
 
@@ -130,6 +137,7 @@ const Group = ({ title, children }: { title: string; children: React.ReactNode }
     </h2>
     <div
       className="bg-white border border-[#dfe6fb] rounded-sm overflow-hidden divide-y divide-[#dfe6fb]
+                 max-md:[&>[data-plan-lock]:not(:last-child)>*]:border-b max-md:[&>[data-plan-lock]>*]:border-[#dfe6fb]
                  shadow-[0_1px_2px_rgba(21,48,140,0.05),0_2px_6px_rgba(21,48,140,0.06)]
                  md:bg-transparent md:border-0 md:rounded-none md:overflow-visible md:divide-y-0 md:shadow-none
                  md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-3"
@@ -425,14 +433,14 @@ const Masters = () => {
                   </ShowWrapper>
                 )}
                 {match(K.barcode) && (
-                  <SettingItem
+                  <PlanLock permission={Permissions.ManageBarcodeSetting}><SettingItem
                     to={ROUTES.BARCODE_SETTING}
                     tint="blue"
                     icon={ICONS.barcode}
                     title="Barcode / Label Setting"
                     value={barcodeValue}
                     desc="Label size, format and what prints on it"
-                  />
+                  /></PlanLock>
                 )}
               </Group>
             )}
@@ -440,23 +448,23 @@ const Masters = () => {
             {showTeam && (
               <Group title="Team & access">
                 {match(K.users) && (
-                  <SettingItem
+                  <PlanLock permission={Permissions.ManageUsers}><SettingItem
                     to={ROUTES.USERSETTING}
                     tint="magenta"
                     icon={ICONS.users}
                     title="Users (Salesman, Admin)"
                     value={usersValue}
                     desc="Add staff, reset passwords, remove access"
-                  />
+                  /></PlanLock>
                 )}
                 {match(K.perm) && (
-                  <SettingItem
+                  <PlanLock permission={Permissions.SetPermissions}><SettingItem
                     to={ROUTES.PERMSETTING}
                     tint="green"
                     icon={ICONS.permission}
                     title="Permission Setting"
                     desc="What each role can see and change"
-                  />
+                  /></PlanLock>
                 )}
               </Group>
             )}

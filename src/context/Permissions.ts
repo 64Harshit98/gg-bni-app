@@ -39,11 +39,17 @@ export const syncCompanyPermissions = async (
     }
 
     // Document doesn't exist yet (first-ever login for this role) — seed it with defaults.
+    // Only the owner (or a role allowed to set permissions) may write it: anyone else
+    // logs in with the defaults and the doc is saved when the owner next logs in.
     const docRef = doc(db, 'companies', companyId, 'permissions', role);
-    await setDoc(docRef, {
-        allowedPermissions: defaults,
-        lastAutoSync: new Date()
-    }, { merge: true });
+    try {
+        await setDoc(docRef, {
+            allowedPermissions: defaults,
+            lastAutoSync: new Date()
+        }, { merge: true });
+    } catch (err) {
+        console.error(`Failed to seed permissions for ${role}`, err);
+    }
 
     return defaults;
 };

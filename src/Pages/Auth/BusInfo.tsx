@@ -178,6 +178,7 @@ const BusinessInfoPage: React.FC = () => {
   const [pinStatus, setPinStatus] = useState<PinStatus>('idle');
   const [showBills, setShowBills] = useState(false); // phone: bill slideshow opened
   const [referralStatus, setReferralStatus] = useState<ReferralStatus>('idle');
+  const [referralError, setReferralError] = useState(''); // the server's reason, when it refused the code
   const [emailTaken, setEmailTaken] = useState(false);
   const pinLookup = useRef<AbortController | null>(null);
   const referralSeq = useRef(0);
@@ -231,6 +232,7 @@ const BusinessInfoPage: React.FC = () => {
   useEffect(() => {
     const code = referralCode.trim();
     const seq = ++referralSeq.current;
+    setReferralError('');
     if (!code) {
       setReferralStatus('idle');
       return;
@@ -393,7 +395,8 @@ const BusinessInfoPage: React.FC = () => {
         createdAt: new Date(),
       };
 
-      // The plan is set by the server: every new shop starts on the free plan.
+      // The plan is set by the server: every new shop gets the full Enterprise
+      // plan for 3 days, then moves to the free plan by itself.
 
       let mappedGstScheme = 'none';
       let mappedTaxType = 'exclusive';
@@ -434,11 +437,11 @@ const BusinessInfoPage: React.FC = () => {
 
       const currentUid = auth.currentUser?.uid;
       await saveLeadProgress(previousData.email, {
-        status: 'Free Plan',
+        status: 'Trial Plan',
         currentStep: 'Completed',
         userId: currentUid,
         convertedAt: new Date(),
-        plan: 'Enterprise Lite (free)',
+        plan: 'Enterprise Trial (3 days, then free)',
       });
 
       setAwaitingAuth(true);
@@ -460,6 +463,7 @@ const BusinessInfoPage: React.FC = () => {
         setError(err.message);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else if (err instanceof SignupError && err.field === 'referral') {
+        setReferralError(err.message);
         setReferralStatus('invalid');
         window.setTimeout(() => document.getElementById('referralCode')?.focus());
       } else {
@@ -741,7 +745,7 @@ const BusinessInfoPage: React.FC = () => {
                 label="Referral code"
                 htmlFor="referralCode"
                 optional
-                error={referralStatus === 'invalid' ? REFERRAL_INVALID : undefined}
+                error={referralStatus === 'invalid' ? referralError || REFERRAL_INVALID : undefined}
                 help={REFERRAL_NOTES[referralStatus]}
                 className="sm:max-w-[300px]"
               >

@@ -7,7 +7,7 @@ import type { PaidPack } from './planCatalog';
 export type UpgradeFeature =
     | 'bills' | 'orders' | 'items' | 'liveItems' | 'staff'
     | 'reports' | 'purchases' | 'stock' | 'expenses' | 'labels'
-    | 'history' | 'dashboard' | 'billLook' | 'addons' | 'loyalty' | 'pricing'
+    | 'history' | 'dashboard' | 'billLook' | 'addons' | 'loyalty' | 'pricing' | 'support'
     | 'storeDesign' | 'customLink' | 'requests' | 'cataloguePdf' | 'upcoming' | 'catalogueReports';
 
 export const UPGRADE_FEATURES: Record<UpgradeFeature, { title: string; unlocks: string; pack: PaidPack }> = {
@@ -23,10 +23,11 @@ export const UPGRADE_FEATURES: Record<UpgradeFeature, { title: string; unlocks: 
     labels: { title: 'Barcode and label printing', unlocks: 'Print barcodes and price labels.', pack: 'pos_pro' },
     history: { title: 'Full bill history', unlocks: 'See every bill from any date, with all filters.', pack: 'pos_pro' },
     dashboard: { title: 'Full dashboard', unlocks: 'Any date range, top items, top customers and salesmen.', pack: 'pos_pro' },
-    billLook: { title: 'Your own bill look', unlocks: 'Your logo, colours and terms on every bill.', pack: 'pos_pro' },
+    billLook: { title: 'Your own bill look', unlocks: 'Your logo, your terms, your own columns and rows, and bills without the watermark if you want.', pack: 'pos_pro' },
     addons: { title: 'Add-ons', unlocks: 'WhatsApp messages, chatbot, inventory setup, bill and label design.', pack: 'pos_pro' },
     loyalty: { title: 'Loyalty points', unlocks: 'Reward customers with points on every bill.', pack: 'pos_pro' },
     pricing: { title: 'Customer pricing', unlocks: 'Fixed prices and tiers for regular customers.', pack: 'pos_pro' },
+    support: { title: 'Support on WhatsApp', unlocks: 'Chat with the Sellar team, join the support group and get free setup.', pack: 'pos_pro' },
     storeDesign: { title: 'Store design', unlocks: 'Design your store with sections, images and text.', pack: 'enterprise' },
     customLink: { title: 'Your own store link', unlocks: 'A store link with your shop name.', pack: 'enterprise' },
     requests: { title: 'Customer requests', unlocks: 'Bulk pricing, pre-order and out-of-stock requests.', pack: 'enterprise' },

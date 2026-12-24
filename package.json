@@ -12,6 +12,7 @@
     "lint:fix": "eslint . --ext .ts,.tsx --fix",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-sellar \"vitest run --config vitest.rules.config.ts\"",
     "deploy:all": "npm run build && firebase deploy",
     "deploy:prod:app": "firebase deploy --only apphosting:newapp -P production",
     "deploy:prod:functions": "firebase deploy --only functions -P production",
@@ -83,6 +84,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.25.0",
+    "@firebase/rules-unit-testing": "^5.0.0",
     "@types/file-saver": "^2.0.7",
     "@types/node": "^24.0.15",
     "@types/papaparse": "^5.5.2",

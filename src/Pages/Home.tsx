@@ -22,6 +22,7 @@ import { CACHE_DURATION } from '../lib/fetchDashboardData';
 import useTutorial from '../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../Catalogue/hooks/useCompleteTutorial';
 import UsageMeter from '../Components/plan/UsageMeter';
+import LockedCard from '../Components/plan/LockedCard';
 
 const NEW_SALE_ROUTE = ROUTES.SALES;
 const ADD_USER_ROUTE = ROUTES.USER_ADD;
@@ -488,8 +489,8 @@ const DashboardContent = () => {
               <div className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-3 md:gap-5">
                 {/* Step 5 */}
                 <TutorialStep step={5} currentStep={tutorialStep} text="This chart shows your daily sales performance over the selected date range." onNext={() => next(6)} onSkip={skip}>
-                  <div ref={setTutorialRef(5)} className="order-1 h-full min-h-0 md:col-span-2">
-                    <ShowWrapper requiredPermission={Permissions.ViewSalesbarchart}>
+                  <div ref={setTutorialRef(5)} className="order-1 h-full min-h-0 [&>*]:h-full md:col-span-2">
+                    <ShowWrapper requiredPermission={Permissions.ViewSalesbarchart} locked={<LockedCard feature="dashboard" title="Daily performance" text="See your sales for every day on a chart." />}>
                       <div className="h-full min-h-0 [&>*]:h-full">
                         <SalesBarChartReport isDataVisible={effectiveDataVisible} data={displayData?.salesByDate || []} />
                       </div>
@@ -514,7 +515,7 @@ const DashboardContent = () => {
                 {/* Step 7 */}
                 <TutorialStep step={7} currentStep={tutorialStep} text="See your top 5 best-selling items for the selected period. Switch between amount and quantity." onNext={() => next(8)} onSkip={skip}>
                   <div ref={setTutorialRef(7)} className="h-full [&>*]:h-full">
-                    <ShowWrapper requiredPermission={Permissions.ViewTopSoldItems}>
+                    <ShowWrapper requiredPermission={Permissions.ViewTopSoldItems} locked={<LockedCard feature="dashboard" title="Top items" text="See which items sell the most." />}>
                       <TopSoldItemsCard isDataVisible={effectiveDataVisible} items={displayData?.topItems || []} />
                     </ShowWrapper>
                   </div>
@@ -523,7 +524,7 @@ const DashboardContent = () => {
                 {/* Step 8 */}
                 <TutorialStep step={8} currentStep={tutorialStep} text="Your top 5 salespeople, ranked by sales amount or number of bills." onNext={() => next(9)} onSkip={skip}>
                   <div ref={setTutorialRef(8)} className="h-full [&>*]:h-full">
-                    <ShowWrapper requiredPermission={Permissions.ViewTopSalesperson}>
+                    <ShowWrapper requiredPermission={Permissions.ViewTopSalesperson} locked={<LockedCard feature="dashboard" title="Top salespeople" text="See who in your team sells the most." />}>
                       <TopSalespersonCard isDataVisible={effectiveDataVisible} salesmen={displayData?.topSalesmen || []} addUserRoute={ADD_USER_ROUTE} />
                     </ShowWrapper>
                   </div>
@@ -548,7 +549,7 @@ const DashboardContent = () => {
                   onSkip={skip}
                 >
                   <div ref={setTutorialRef(9)} className="h-full [&>*]:h-full">
-                    <ShowWrapper requiredPermission={Permissions.ViewTopCustomers}>
+                    <ShowWrapper requiredPermission={Permissions.ViewTopCustomers} locked={<LockedCard feature="dashboard" title="Top customers" text="See who buys the most from you." />}>
                       <TopEntitiesList isDataVisible={effectiveDataVisible} titleOverride="Top customers" items={displayData?.topCustomers || []} />
                     </ShowWrapper>
                   </div>

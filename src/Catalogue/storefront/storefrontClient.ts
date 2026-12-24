@@ -234,8 +234,13 @@ export const loadStorefront = (target: StorefrontTarget): Promise<StorefrontData
   if (existing) return existing;
 
   const promise = loadUncached(target, key).then(
-    (data) => {
-      setStorefrontPlanTier(data.planTier);
+    (raw) => {
+      setStorefrontPlanTier(raw.planTier);
+      // Free store: always the Simple view. Detailed is built from store page sections
+      // (banners, images, text), which only paid plans can edit, so it would look empty.
+      const data: StorefrontData = raw.planTier === 'lite'
+        ? { ...raw, catalogueSettings: { ...(raw.catalogueSettings ?? {}), catalogueLayout: 'simple' } as CatalogueSalesSettings }
+        : raw;
       resolved.set(key, data);
       return data;
     },

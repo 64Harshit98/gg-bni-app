@@ -8,6 +8,10 @@ import {
 import { collection, doc, updateDoc, deleteDoc, onSnapshot, getDoc, query, limit } from "firebase/firestore";
 import { db } from '../lib/Firebase';
 import { useAuth } from "../context/auth-context";
+import { useCatalogueSettings } from '../context/SettingsContext';
+import { isLitePlan } from '../constants/freePlan';
+import UpgradeRequired from '../Components/plan/UpgradeRequired';
+import PlanLockNote from '../Components/plan/PlanLockNote';
 import { State } from '../enums'
 import { Modal } from '../constants/Modal'
 import { botMasterService } from '../Pages/Additional/Whatsapp/WhatsappApi';
@@ -222,10 +226,11 @@ const dateFilters = [
     { label: 'Custom Range', value: 'custom' },
 ];
 
-function RequestPage() {
+function RequestsView() {
     const navigate = useNavigate()
     const location = useLocation()
     const { currentUser } = useAuth();
+    const approvalsOnly = isLitePlan(currentUser?.plan); // free plan: see RequestPage below
     const companyId = currentUser?.companyId;
     const { provider: whatsappProvider } = useWhatsappProvider(companyId);
     const isDesktop = useMediaQuery('(min-width: 1280px)'); // two-pane needs room: sidebar + 380px list + detail
@@ -269,7 +274,7 @@ function RequestPage() {
     const isTutorialActive = tutorialStep > 0;
 
     // Approval tab only exists when approval is required
-    const tab: 'notify' | 'approval' = requireApproval ? requestType : 'notify';
+    const tab: 'notify' | 'approval' = approvalsOnly ? 'approval' : requireApproval ? requestType : 'notify';
 
     useEffect(() => {
         if (!companyId) return;
@@ -400,6 +405,8 @@ function RequestPage() {
             mergeAndSet();
         });
 
+        if (approvalsOnly) return unsubApproval;
+
         const unsubNotify = onSnapshot(query(notifyRef, limit(1000)), (snap) => {
             notifyData = snap.docs.map((docSnap) => {
                 const data = docSnap.data() as Partial<RequestType>;
@@ -429,7 +436,7 @@ function RequestPage() {
             unsubBulk();
             unsubPersonalization();
         };
-    }, [companyId]);
+    }, [companyId, approvalsOnly]);
 
     // Real data normally; sample data while the tutorial is active
     const srcRequests = isTutorialActive ? SAMPLE_REQUESTS : requests;
@@ -594,6 +601,7 @@ function RequestPage() {
 
     // All steps this page can show. The tutorial switches tabs itself (see effect below).
     const stepsAvailable = useMemo(() => {
+        if (approvalsOnly) return [1, 5];
         const s = [1];
         if (requireApproval) s.push(2);
         // sample data guarantees rows exist during the tutorial
@@ -601,7 +609,7 @@ function RequestPage() {
         if (isDesktop) s.push(4);
         if (requireApproval) s.push(5);
         return s;
-    }, [requireApproval, isDesktop]);
+    }, [approvalsOnly, requireApproval, isDesktop]);
 
     // Move to the tab that the current step lives on
     useEffect(() => {
@@ -1365,7 +1373,17 @@ function RequestPage() {
                         onSkip={skip}
                         isLast={isLastStep(2)}
                     >
-                        {requireApproval ? (
+                        {approvalsOnly ? (
+                            <div className="grid gap-3">
+                                <div className="inline-flex items-center gap-2 h-10 px-4 rounded-sm bg-orange-700 text-white text-sm font-medium justify-self-start max-md:w-full max-md:justify-center">
+                                    <UserPlus size={16} /> Approval requests
+                                    <span className="grid place-items-center min-w-[22px] h-5 px-1.5 rounded-sm text-[11px] font-semibold bg-white/25">
+                                        {pendingApprovals.length}
+                                    </span>
+                                </div>
+                                <PlanLockNote feature="requests">Pre-order, bulk price and question requests come with a paid plan. Customers can still message you on WhatsApp from your store.</PlanLockNote>
+                            </div>
+                        ) : requireApproval ? (
                             <>
                                 {/* phone: segmented */}
                                 <div className={cx(SEG, 'grid grid-cols-2 w-full md:hidden')} role="group">
@@ -1592,6 +1610,20 @@ function RequestPage() {
             </main>
         </div>
     )
+}
+
+/**
+ * Customer requests are a paid feature. Approving customers is not: with "Require
+ * Customer Approval" on, nobody can order until the shop approves them here, so a
+ * free shop that uses it gets this page with the approvals only.
+ */
+function RequestPage() {
+    const { currentUser } = useAuth();
+    const { catalogueSettings, loadingSettings } = useCatalogueSettings();
+    if (isLitePlan(currentUser?.plan) && catalogueSettings?.requireApproval !== true) {
+        return loadingSettings ? null : <UpgradeRequired feature="requests" />;
+    }
+    return <RequestsView />;
 }
 
 export default RequestPage

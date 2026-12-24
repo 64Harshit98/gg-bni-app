@@ -11,12 +11,15 @@ interface Props {
   position?: 'top' | 'bottom';
   arrowAlign?: 'left' | 'right';
   mobileArrowAlign?: 'left' | 'right';
+  /** Passed on to the highlighted element, so a lock around a step (ShowWrapper) can dim it. Left off while the step shows. */
+  className?: string;
 }
 
 export const TutorialStep: React.FC<Props> = ({
   step, currentStep, text, onNext, onSkip, children, isLast, position = 'bottom',
   arrowAlign = 'right',
   mobileArrowAlign = 'right',
+  className,
 }) => {
   const isActive = step === currentStep;
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -25,8 +28,9 @@ export const TutorialStep: React.FC<Props> = ({
   const updateRect = () => {
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
-    const firstChild = wrapper.firstElementChild as HTMLElement | null;
-    const target = firstChild ?? wrapper;
+    let target: Element = wrapper.firstElementChild ?? wrapper;
+    // A feature locked on the free plan sits in a `display: contents` span, which has no size of its own.
+    while (target.firstElementChild && getComputedStyle(target).display === 'contents') target = target.firstElementChild;
     const r = target.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) return;
     setRect(r);
@@ -99,7 +103,9 @@ export const TutorialStep: React.FC<Props> = ({
   return (
     <>
       <div ref={wrapperRef} style={{ display: "contents" }}>
-        {children}
+        {className && !isActive && React.isValidElement<{ className?: string }>(children)
+          ? React.cloneElement(children, { className: `${children.props.className ?? ''} ${className}`.trim() })
+          : children}
       </div>
 
       {isActive && rect && createPortal(

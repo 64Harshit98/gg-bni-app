@@ -12,6 +12,7 @@ import {
   setPersistence,
   browserLocalPersistence,
   browserSessionPersistence,
+  indexedDBLocalPersistence,
   type ConfirmationResult,
 } from 'firebase/auth';
 import type { User } from 'firebase/auth';
@@ -21,6 +22,7 @@ import { db } from './Firebase';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { clearOrdersCache } from '../Catalogue/Orders/ordersSync';
 import { clearJournalCache } from '../Pages/Journal/journalCache';
+import { getDeviceId } from './deviceId';
 
 // Sign-up draft (both steps, including the password) kept between Signup and BusInfo.
 export const ONBOARDING_STORAGE_KEY = 'sellar_onboarding_data';
@@ -64,6 +66,8 @@ export const registerUserWithDetails = async (
     catalogueSalesSettings,
     items,
     referralCode: finalReferralCode,
+    // Flags a second shop made on the same phone or browser. Never blocks.
+    deviceId: getDeviceId(),
   };
 
   let data: unknown;
@@ -131,6 +135,9 @@ const signupErrorFrom = (error: unknown): SignupError => {
   if (code === 'functions/failed-precondition' && message === 'PHONE_NOT_VERIFIED') {
     return new SignupError('Verify your mobile number again with the WhatsApp code, then finish setup.', 'phone');
   }
+  if (code === 'functions/failed-precondition' && message === 'AGENT_DAILY_LIMIT') {
+    return new SignupError("This partner has reached today's sign-up limit. Try again tomorrow, or leave the code empty.", 'referral');
+  }
   if (code === 'functions/already-exists' && message && message !== 'Email registered.') {
     // One shop per mobile number and per GSTIN; the server says which.
     return new SignupError(message, /^This GSTIN/.test(message) ? 'gstin' : 'phone');
@@ -151,7 +158,7 @@ const signupErrorFrom = (error: unknown): SignupError => {
 /** True when this email + password already log in to a company: the sign-up went through. */
 const signInIfRegistered = async (email: string, password: string): Promise<boolean> => {
   try {
-    await setPersistence(auth, browserLocalPersistence);
+    await keepLogin(true);
     const cred = await signInWithEmailAndPassword(auth, email, password);
     const { claims } = await cred.user.getIdTokenResult(true);
     if (claims.companyId) return true;
@@ -244,10 +251,30 @@ export const inviteUser = async (fullName: string, phoneNumber: string, email: s
   }
 };
 
+/** Can this browser save to IndexedDB? Some private windows and in-app browsers can't, or never answer. */
+const canUseIndexedDb = (): Promise<boolean> => new Promise((resolve) => {
+  setTimeout(() => resolve(false), 1500);
+  try {
+    const request = indexedDB.open('sellar_probe');
+    request.onsuccess = () => { request.result.close(); resolve(true); };
+    request.onerror = () => resolve(false);
+  } catch {
+    resolve(false);
+  }
+});
+
+// Where the login is kept. IndexedDB is where Firebase itself looks first. When it was kept in
+// localStorage, the next tab to open moved it to IndexedDB, and that logged the first tab out.
+const keepLogin = async (remember: boolean): Promise<void> => {
+  const place = !remember ? browserSessionPersistence
+    : (await canUseIndexedDb()) ? indexedDBLocalPersistence : browserLocalPersistence;
+  await setPersistence(auth, place);
+};
+
 // `remember` false keeps the session only until the tab closes ("Keep me logged in" unticked).
 // Errors are rethrown as-is so callers can read the Firebase `code`.
 export const loginUser = async (email: string, password: string, remember = true): Promise<User> => {
-  await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence);
+  await keepLogin(remember);
   const userCredential = await signInWithEmailAndPassword(auth, email, password);
   clearOnboardingDraft(); // drop any half-finished sign-up left on this device
   return userCredential.user;

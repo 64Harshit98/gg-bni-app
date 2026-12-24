@@ -67,6 +67,21 @@ export const liveSlotsLeft = async (firestore: Firestore, companyId: string, pla
     return Math.max(0, FREE_LIMITS.liveItems - await countLiveItems(firestore, companyId));
 };
 
+/** Live products of the signed-in shop, counted once when `enabled`. Null until it is known. */
+export const useLiveItemCount = (enabled: boolean): number | null => {
+    const companyId = useAuth().currentUser?.companyId;
+    const [count, setCount] = useState<number | null>(null);
+    useEffect(() => {
+        if (!enabled || !companyId) return;
+        let gone = false;
+        countLiveItems(db, companyId)
+            .then(n => { if (!gone) setCount(n); })
+            .catch(err => console.error('live product count failed', err));
+        return () => { gone = true; };
+    }, [enabled, companyId]);
+    return count;
+};
+
 /** Thrown inside a save transaction when a Lite shop is at its monthly limit. */
 export class FreeLimitError extends Error {
     constructor(public readonly limit: 'sales' | 'orders' | 'items' | 'liveItems') {
@@ -81,6 +96,7 @@ export interface PlanUsage {
     monthKey: string;
     sales: number;
     orders: number;
+    /** Every order still waiting for an upgrade, from earlier months too. */
     heldOrders: number;
     items: number;
     limits: typeof FREE_LIMITS;
@@ -90,7 +106,7 @@ export interface PlanUsage {
     itemsAtLimit: boolean;
 }
 
-const EMPTY = { sales: 0, orders: 0, heldOrders: 0, items: 0 };
+const EMPTY = { sales: 0, orders: 0 };
 
 /**
  * Live usage for the signed-in shop. Paid plans get isLite=false and never
@@ -101,7 +117,8 @@ export const usePlanUsage = (): PlanUsage => {
     const companyId = currentUser?.companyId;
     const isLite = isLitePlan(currentUser?.plan);
     const [monthKey, setMonthKey] = useState(istMonthKey);
-    const [month, setMonth] = useState<{ sales: number; orders: number; heldOrders: number } | null>(null);
+    const [month, setMonth] = useState<{ sales: number; orders: number } | null>(null);
+    const [held, setHeld] = useState<number | null>(null);
     const [items, setItems] = useState<number | null>(null);
 
     // Roll over at midnight on the 1st while the app stays open.
@@ -116,7 +133,7 @@ export const usePlanUsage = (): PlanUsage => {
         setMonth(null);
         const unsubMonth = onSnapshot(usageMonthRef(db, companyId, monthKey), snap => {
             const d = snap.data() || {};
-            setMonth({ sales: Number(d.sales) || 0, orders: Number(d.orders) || 0, heldOrders: Number(d.heldOrders) || 0 });
+            setMonth({ sales: Number(d.sales) || 0, orders: Number(d.orders) || 0 });
         }, err => console.error('usage listener failed', err));
         const unsubTotals = onSnapshot(usageTotalsRef(db, companyId), snap => {
             setItems(Number(snap.data()?.items) || 0);
@@ -124,15 +141,25 @@ export const usePlanUsage = (): PlanUsage => {
         return () => { unsubMonth(); unsubTotals(); };
     }, [isLite, companyId, monthKey]);
 
+    // The month's counts start again on the 1st, but a held order waits until the shop
+    // upgrades. So these are added up over every month that has any.
+    useEffect(() => {
+        if (!isLite || !companyId) return;
+        const monthsWithHeld = query(collection(db, 'companies', companyId, 'usage'), where('heldOrders', '>', 0));
+        return onSnapshot(monthsWithHeld, snap => {
+            setHeld(snap.docs.reduce((sum, d) => sum + (Number(d.data().heldOrders) || 0), 0));
+        }, err => { console.error('held orders listener failed', err); setHeld(0); });
+    }, [isLite, companyId]);
+
     const m = month ?? EMPTY;
     const itemCount = items ?? 0;
     return {
         isLite,
-        loading: isLite && (month === null || items === null),
+        loading: isLite && (month === null || items === null || held === null),
         monthKey,
         sales: m.sales,
         orders: m.orders,
-        heldOrders: m.heldOrders,
+        heldOrders: held ?? 0,
         items: itemCount,
         limits: FREE_LIMITS,
         salesLeft: Math.max(0, FREE_LIMITS.salesPerMonth - m.sales),

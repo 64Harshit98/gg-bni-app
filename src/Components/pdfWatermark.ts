@@ -1,12 +1,16 @@
 import jsPDF from "jspdf";
+import { isLitePlan } from "../constants/freePlan";
 
-// Every bill carries the SELLAR.IN watermark, on every plan (Enterprise Lite
-// launch, Jan 2027). Set to false to let the old per-shop setting decide again.
-export const WATERMARK_ALWAYS_ON = true;
+// Free plan (Enterprise Lite) bills always carry the SELLAR.IN watermark.
+// Paid shops choose in Bill Settings ("Show watermark"; on unless turned off).
 
-/** Whether a bill gets the watermark, given the shop's stored setting. */
+/** Whether a bill gets the watermark, given the setting it was built with. */
 export const shouldDrawWatermark = (enableWatermark: boolean | undefined | null): boolean =>
-    WATERMARK_ALWAYS_ON || enableWatermark !== false;
+    enableWatermark !== false;
+
+/** The setting a bill is built with: always on for the free plan, the shop's own choice on paid plans. */
+export const watermarkSetting = (plan: string | null | undefined, enableWatermark: boolean | undefined | null): boolean =>
+    isLitePlan(plan) || enableWatermark !== false;
 
 export const drawWatermark = (
     doc: jsPDF,

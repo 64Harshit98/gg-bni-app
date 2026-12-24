@@ -25,6 +25,15 @@ export const useAuth = () => {
   return context as AuthContextType;
 };
 
+/** `companyId` of a partner login. Partners have no shop, so there is no shop data to load. */
+export const PARTNER_COMPANY_ID = 'PARTNER_ACCOUNT';
+
+/** The signed-in shop user; null for a partner. For providers that listen to a shop's data, which the server refuses to partners. */
+export const useShopUser = () => {
+  const { currentUser } = useAuth();
+  return currentUser?.companyId === PARTNER_COMPANY_ID ? null : currentUser;
+};
+
 type DbOperationsType = ReturnType<typeof getFirestoreOperations> | null;
 
 export const DatabaseContext = createContext<DbOperationsType>(null);

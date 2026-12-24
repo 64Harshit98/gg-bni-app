@@ -32,7 +32,7 @@ export const useBluetoothPrint = (setModal: SetModal) => {
             const is80 = data.printFormat === 'THERMAL80';
             const blob = await generatePdf({ ...data, printFormat: is80 ? 'THERMAL80' : 'THERMAL58', enableWatermark: false }, ACTION.BLOB);
             if (!(blob instanceof Blob)) throw new Error('Could not build the bill');
-                        return pdfToPrintJob(blob, is80 ? HEAD_DOTS_80 : HEAD_DOTS, data.enableWatermark ?? true);
+            return pdfToPrintJob(blob, is80 ? HEAD_DOTS_80 : HEAD_DOTS, data.enableWatermark ?? true, !!data.printerAutoCut);
         })();
         const entry = { inputs, job };
         built.current = entry;

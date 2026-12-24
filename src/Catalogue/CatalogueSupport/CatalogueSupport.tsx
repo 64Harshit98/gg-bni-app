@@ -14,6 +14,9 @@ import {
 } from 'lucide-react';
 import { ROUTES } from '../../constants/routes.constants';
 import BackButton from '../../Components/BackButton';
+import PlanLockNote from '../../Components/plan/PlanLockNote';
+import { useAuth } from '../../context/auth-context';
+import { isLitePlan } from '../../constants/freePlan';
 
 interface FaqEntry {
   id: string;
@@ -124,6 +127,8 @@ const ContactCard: React.FC<ContactCardProps> = ({
 
 // --- MAIN PAGE COMPONENT ---
 const CatalogueSupport: React.FC = () => {
+  const { currentUser } = useAuth();
+  const isLite = isLitePlan(currentUser?.plan);
   const [openSection, setOpenSection] = useState<string | null>('faq-1');
   const [query, setQuery] = useState('');
 
@@ -160,17 +165,19 @@ const CatalogueSupport: React.FC = () => {
       searchText: 'multiple devices phone tablet laptop cloud sync',
       answer: (
         <>
-          Yes! Our platform is cloud-based. You can log in from your phone, tablet, or laptop. Data syncs automatically across all devices in real-time.
+          {isLite
+            ? 'You can log in from your phone, tablet, or laptop, one at a time on the free plan: logging in on a new device logs out the old one. Your data is the same on every device. Paid plans work on all your devices together.'
+            : 'Yes! Our platform is cloud-based. You can log in from your phone, tablet, or laptop. Data syncs automatically across all devices in real-time.'}
         </>
       )
     },
     {
       id: 'faq-3',
       title: 'How do I reset my password?',
-      searchText: 'reset password forgot login email',
+      searchText: 'reset password forgot login email whatsapp code',
       answer: (
         <>
-          Click "Forgot Password" on the login screen and follow the instructions sent to your registered email to reset your password.
+          Click "Forgot Password" on the login screen. You can reset it with a code sent to your shop's WhatsApp number, or with a link sent to your registered email.
         </>
       )
     },
@@ -303,22 +310,28 @@ const CatalogueSupport: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-3 rounded-sm border border-[#f6e1d0] bg-[#fff8f2] px-3 py-2.5">
-              <span className={`h-8 w-8 ${TINT_GREEN}`}>
-                <MessageCircle className="h-[18px] w-[18px]" aria-hidden="true" />
-              </span>
-              <div>
-                <span className={`block ${OVERLINE}`}>WhatsApp Support</span>
-                <a
-                  className="break-all font-medium text-[#008236] no-underline hover:underline"
-                  href={WHATSAPP_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  +91 9818815838
-                </a>
+            {isLite ? (
+              <PlanLockNote feature="support">
+                WhatsApp support comes with a paid plan. The answers on this page are open to you, and you can email us any time.
+              </PlanLockNote>
+            ) : (
+              <div className="flex items-center gap-3 rounded-sm border border-[#f6e1d0] bg-[#fff8f2] px-3 py-2.5">
+                <span className={`h-8 w-8 ${TINT_GREEN}`}>
+                  <MessageCircle className="h-[18px] w-[18px]" aria-hidden="true" />
+                </span>
+                <div>
+                  <span className={`block ${OVERLINE}`}>WhatsApp Support</span>
+                  <a
+                    className="break-all font-medium text-[#008236] no-underline hover:underline"
+                    href={WHATSAPP_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    +91 9818815838
+                  </a>
+                </div>
               </div>
-            </div>
+            )}
           </ContactCard>
 
           <ContactCard

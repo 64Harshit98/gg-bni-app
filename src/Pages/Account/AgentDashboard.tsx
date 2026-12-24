@@ -8,7 +8,7 @@ import PageLoader from '../../Components/PageLoader';
 import { MAX_EXPIRY_YEARS_AHEAD } from './superAdminExpiryGuard';
 import type { AdminCompany, RangeKey } from './superAdmin/data';
 import {
-  addMonths, companyStatus, daysUntil, extensionBase, fmtDate, fmtMoney, inRange, invalidateAdminCache,
+  addMonths, companyStatus, daysUntil, extensionBase, fmtDate, fmtMoney, hasConverted, inRange, invalidateAdminCache,
   isPaying, loadCompanies, rangeFor, toDate,
 } from './superAdmin/data';
 import { Btn, Card, CardTitle, Chip, EmptyRow, Field, Pager, PageHeader, PageShell, RangeTabs, SearchBox, SelectBox, StatCard, inputCls } from './superAdmin/ui';
@@ -113,13 +113,13 @@ const SuperAdminDashboard: React.FC = () => {
 
   const leaderboard = useMemo(() => agents.map(a => {
     const mine = referred.filter(c => c.referrerId === a.id && (rangeKey === 'all' || inRange(c.createdAt, range)));
-    const paid = mine.filter(c => !c.isTrial).length;
+    const paid = mine.filter(hasConverted).length;
     return { agent: a, signups: mine.length, paid, conv: mine.length ? paid / mine.length : 0 };
   }).sort((x, y) => y.paid - x.paid || y.signups - x.signups || y.agent.totalEarned - x.agent.totalEarned), [agents, referred, range, rangeKey]);
 
   const stats = useMemo(() => {
     const byAgent = referred.filter(c => c.referrerId && agentById.has(c.referrerId));
-    const paidConv = byAgent.filter(c => !c.isTrial).length;
+    const paidConv = byAgent.filter(hasConverted).length;
     const pending = payouts.filter(p => p.status === 'pending');
     return {
       partners: agents.length,

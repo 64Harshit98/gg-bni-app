@@ -1,6 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { Lock } from 'lucide-react';
 import { UPGRADE_FEATURES, upgradeHref, type UpgradeFeature } from '../../constants/upgradeFeatures';
+import { usePlanTone } from '../../lib/catalogueArea';
 
 interface Props {
     feature: UpgradeFeature;
@@ -12,10 +13,11 @@ interface Props {
 }
 
 /** A free-plan limit was hit: say so and offer the upgrade. */
-const UpgradePrompt = ({ feature, message, onClose, tone = 'pos' }: Props) => {
+const UpgradePrompt = ({ feature, message, onClose, tone }: Props) => {
+    const pageTone = usePlanTone();
     const navigate = useNavigate();
     const info = UPGRADE_FEATURES[feature];
-    const primary = tone === 'catalogue' ? 'bg-[#c2410c] hover:bg-[#9a3412]' : 'bg-[#155dfc] hover:bg-[#1447e6]';
+    const primary = (tone ?? pageTone) === 'catalogue' ? 'bg-[#c2410c] hover:bg-[#9a3412]' : 'bg-[#155dfc] hover:bg-[#1447e6]';
     return (
         <div className="fixed inset-0 z-[200] grid place-items-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="upgrade-prompt-title" onClick={onClose}>
             <div className="w-full max-w-[400px] rounded-sm bg-white p-5 text-[#0f172b] shadow-xl" onClick={e => e.stopPropagation()}>

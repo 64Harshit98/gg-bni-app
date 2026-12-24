@@ -17,6 +17,7 @@ import { AddUserModal } from '../Components/AddUserModal';
 import { useExpenses } from '../Pages/Reports/ExpenseReport/useExpense';
 import { useShopHours } from '../Pages/hooks/useShopHours'; // already exists
 import { ROLES } from '../enums';
+import { isLitePlan } from '../constants/freePlan';
 import ShopClosingReminderModal from '../Components/ShopClosingReminderModal';
 import PosCataSwitcher from '../Components/PosCataSwitcher';
 import NotificationBell from '../Components/NotificationBell';
@@ -24,6 +25,7 @@ import { Sidebar, type QuickAction } from '../Components/layout/SideBar';
 import { Header } from '../Components/layout/Header';
 import { CommandPalette, LAYOUT_ACTION_EVENT, type LayoutAction } from '../Components/layout/CommandPalette';
 import { SubscriptionBanner, useSubscriptionBanner } from '../Components/layout/SubscriptionBanner';
+import TrialEndedNotice from '../Components/plan/TrialEndedNotice';
 import { InstallAppPrompt } from '../Components/InstallAppPrompt';
 import { StockTransferHost } from '../Components/StockTRnasferHost';
 import { useKeyboardShortcuts } from '../Pages/Master/Purchase/hooks/useKeyboardShortcuts';
@@ -60,9 +62,9 @@ const MainLayout = () => {
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
-const [isTransferOpen, setIsTransferOpen] = useState(false);
-useEffect(() => {
-  const onAction = (e: Event) => {
+  const [isTransferOpen, setIsTransferOpen] = useState(false);
+  useEffect(() => {
+    const onAction = (e: Event) => {
       const action = (e as CustomEvent<LayoutAction>).detail;
       if (action === 'add-user') setIsAddUserModalOpen(true);
       if (action === 'add-expense') setIsExpenseModalOpen(true);
@@ -83,6 +85,10 @@ useEffect(() => {
   }, [location.state, location.pathname, navigate]);
 
   const { currentUser, hasPermission } = useAuth();
+  // Free plan: the expense permission, so the lock opens "Expenses" on the upgrade screen, not "Reports"
+  const expensePermission = isLitePlan(currentUser?.plan) ? Permissions.ViewExpenseReport : Permissions.ViewReports;
+  // Free plan: stock is paid, so Add Stock Transfer shows locked and opens "Stock" on the upgrade screen
+  const transferPermission = isLitePlan(currentUser?.plan) ? Permissions.ViewStockTransferReport : Permissions.ManageItems;
   const banner = useSubscriptionBanner();
   // POS pages that show the renewal banner: Home · Accounts · Journal
   const BANNER_PATHS: string[] = [ROUTES.HOME, ROUTES.ACCOUNT, ROUTES.JOURNAL]; // ← swap in your real route constants
@@ -230,7 +236,7 @@ useEffect(() => {
           <span className={fabLabelClass}>User</span>
         </Button>
       </ShowWrapper>
-      <ShowWrapper requiredPermission={Permissions.ViewReports}>
+      <ShowWrapper requiredPermission={expensePermission}>
         <Button variant="outline" className={fabActionClass} onClick={() => setIsExpenseModalOpen(true)}>
           <span className={fabIconBadgeClass}><Wallet size={24} /></span>
           <span className={fabLabelClass}>Expense</span>
@@ -275,8 +281,8 @@ useEffect(() => {
     { key: 'item', shortcut: 'alt i', to: ROUTES.ITEM_ADD, icon: <Plus className="size-4" />, label: 'Add Item', permission: Permissions.ManageItems },
     { key: 'barcode', shortcut: 'alt b', to: ROUTES.PRINTQR, icon: <Scan className="size-4" />, label: 'Add Barcode', permission: Permissions.PrintQR },
     { key: 'user', shortcut: 'alt u', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Permissions.CreateUsers, onClick: () => setIsAddUserModalOpen(true) },
-       { key: 'expense', shortcut: 'alt e', icon: <Receipt className="size-4" />, label: 'Add Expense', permission: Permissions.ViewReports, onClick: () => setIsExpenseModalOpen(true) },
-    { key: 'transfer', shortcut: 'alt x', icon: <ArrowLeftRight className="size-4" />, label: 'Add Stock Transfer', permission: Permissions.ManageItems, onClick: () => setIsTransferOpen(true) },
+    { key: 'expense', shortcut: 'alt e', icon: <Receipt className="size-4" />, label: 'Add Expense', permission: Permissions.ViewReports, onClick: () => setIsExpenseModalOpen(true) },
+    { key: 'transfer', shortcut: 'alt x', icon: <ArrowLeftRight className="size-4" />, label: 'Add Stock Transfer', permission: transferPermission, onClick: () => setIsTransferOpen(true) },
   ];
 
   const shortcutKeys = [...sidebarNavItems, ...quickActions]
@@ -341,7 +347,7 @@ useEffect(() => {
       {showBanner && (
         <SubscriptionBanner
           variant="mobile" theme="pos"
-          days={banner.days!} endDate={banner.endDate} isTrial={banner.isTrial} tier={banner.tier!} onClose={banner.dismiss}
+          days={banner.days!} endDate={banner.endDate} isTrial={banner.isTrial} freeAfterTrial={banner.freeAfterTrial} tier={banner.tier!} onClose={banner.dismiss}
         />
       )}
 
@@ -373,7 +379,7 @@ useEffect(() => {
         {showBanner && (
           <SubscriptionBanner
             variant="desktop" theme="pos"
-            days={banner.days!} endDate={banner.endDate} isTrial={banner.isTrial} tier={banner.tier!} onClose={banner.dismiss}
+            days={banner.days!} endDate={banner.endDate} isTrial={banner.isTrial} freeAfterTrial={banner.freeAfterTrial} tier={banner.tier!} onClose={banner.dismiss}
           />
         )}
 
@@ -421,8 +427,9 @@ useEffect(() => {
         isOpen={isAddUserModalOpen}
         onClose={() => setIsAddUserModalOpen(false)}
       />
-           <CommandPalette open={isMobileSearchOpen} onOpenChange={setIsMobileSearchOpen} />
-            {isTransferOpen && <StockTransferHost theme="blue" onClose={() => setIsTransferOpen(false)} />}
+      <CommandPalette open={isMobileSearchOpen} onOpenChange={setIsMobileSearchOpen} />
+      <TrialEndedNotice />
+      {isTransferOpen && <StockTransferHost theme="blue" onClose={() => setIsTransferOpen(false)} />}
       <DueReminderHost />
       {/* Home only, so it can never cover a sale in progress. */}
       <InstallAppPrompt

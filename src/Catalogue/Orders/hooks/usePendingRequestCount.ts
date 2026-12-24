@@ -27,6 +27,8 @@ export const usePendingRequestCount = (
     companyId: string | undefined,
     startDate: Date | null = null,
     endDate: Date | null = null,
+    /** Free plan: only approvals are open, the other requests are paid. */
+    approvalsOnly = false,
 ) => {
     const [pendingRequestCount, setPendingRequestCount] = useState(0);
 
@@ -56,6 +58,8 @@ export const usePendingRequestCount = (
                     const inRangeCount = approvalSnap.docs.filter((d) => isCreatedInRange(d.data()?.createdAt, startDate, endDate)).length;
                     setPendingRequestCount(inRangeCount);
 
+                } else if (approvalsOnly) {
+                    setPendingRequestCount(0);
                 } else {
                     // NotifyRequests still needs a full (capped) fetch — its phone set is used
                     // to dedup Bulk/Personalization requests regardless of the notify request's
@@ -108,7 +112,7 @@ export const usePendingRequestCount = (
         };
 
         fetchPendingRequests();
-    }, [companyId, startDate?.getTime(), endDate?.getTime()]);
+    }, [companyId, startDate?.getTime(), endDate?.getTime(), approvalsOnly]);
 
     return pendingRequestCount;
 };

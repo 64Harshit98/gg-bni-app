@@ -5,7 +5,7 @@ import {
   query, orderBy, where, serverTimestamp, limit, Timestamp
 } from "firebase/firestore";
 import { inr, notify } from "../lib/notify";
-import { useAuth } from "./auth-context"; // Adjust path if necessary
+import { useShopUser } from "./auth-context"; // Adjust path if necessary
 import { safeGetJSON, safeSetJSON } from "../lib/safeStorage";
 import { subscribeOrders } from "../Catalogue/Orders/ordersSync";
 import { usePlanUsage } from "../lib/planUsage";
@@ -56,7 +56,7 @@ const loadSeenOrderIds = (): string[] => {
 };
 
 export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentUser } = useAuth();
+  const currentUser = useShopUser();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [recentOrders, setRecentOrders] = useState<RecentOrderSummary[]>([]);
 
@@ -246,10 +246,10 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   useEffect(() => {
     const companyId = currentUser?.companyId;
     if (!companyId || !planUsage.isLite || planUsage.loading) return;
-    const key = `seenHeldOrders_${companyId}_${planUsage.monthKey}`;
+    const key = `seenHeldOrders_${companyId}`;
     const seen = safeGetJSON<number | null>(key, null);
     const held = planUsage.heldOrders;
-    // First look this month (or a fresh device): remember the count quietly.
+    // First look on this device, or orders were opened by an upgrade: remember the count quietly.
     if (seen === null || held <= seen) {
       if (seen === null || held < seen) safeSetJSON(key, held);
       return;

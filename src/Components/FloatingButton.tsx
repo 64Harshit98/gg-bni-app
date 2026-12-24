@@ -47,7 +47,12 @@ const FloatingButton: React.FC<IFloatingButtonProps> = ({
   // still null. A callback ref fires exactly when the node is created,
   // regardless of which commit that happens in.
   const animateMenuItems = (container: HTMLDivElement) => {
-    const items = Array.from(container.children) as HTMLElement[];
+    // A free-plan lock (ShowWrapper) wraps a tile in a `display: contents`
+    // span. The tile is the element inside it: sizing the span instead left the
+    // locked tiles as squashed pills.
+    const items = (Array.from(container.children) as HTMLElement[])
+      .map((el) => (el.hasAttribute('data-plan-lock') ? el.firstElementChild as HTMLElement | null : el))
+      .filter((el): el is HTMLElement => el !== null);
     if (items.length === 0) return;
 
     // Phase 1: start every button hidden/shrunk, no transition, so the
@@ -62,6 +67,7 @@ const FloatingButton: React.FC<IFloatingButtonProps> = ({
       item.style.whiteSpace = 'normal';
       item.style.textAlign = 'center';
       item.style.overflow = 'hidden';
+      item.style.position = 'relative';
       item.style.transition = 'none';
       item.style.opacity = '0';
       item.style.transform = 'scale(0.5)';
@@ -75,7 +81,8 @@ const FloatingButton: React.FC<IFloatingButtonProps> = ({
       items.forEach((item, i) => {
         item.style.transition = `transform 200ms ease ${i * 25}ms, opacity 160ms ease ${i * 25}ms`;
         item.style.transform = 'scale(1)';
-        item.style.opacity = '1';
+        // Not '1': a locked tile keeps the dimmed look its class gives it.
+        item.style.opacity = '';
       });
     });
   };
@@ -127,7 +134,7 @@ const FloatingButton: React.FC<IFloatingButtonProps> = ({
           <div
             ref={(node) => { if (node) animateMenuItems(node); }}
             onClick={() => setIsOpen(false)}
-            className="grid gap-3 justify-center"
+            className="fab-menu grid gap-3 justify-center"
             style={{ gridTemplateColumns: `repeat(${COLUMNS}, ${SQUARE_SIZE}px)` }}
           >
             {children}

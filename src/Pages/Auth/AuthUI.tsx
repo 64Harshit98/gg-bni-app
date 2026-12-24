@@ -388,6 +388,13 @@ export const ErrorBanner: React.FC<{ children: React.ReactNode }> = ({ children 
   </div>
 );
 
+export const NoticeBanner: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div role="status" className="flex items-start gap-2.5 rounded-sm bg-amber-50 px-3.5 py-3 text-sm leading-5 text-amber-900">
+    <CircleAlert size={18} strokeWidth={1.75} aria-hidden="true" className="mt-px shrink-0" />
+    <span>{children}</span>
+  </div>
+);
+
 // ─── Sign-up stepper ────────────────────────────────────────────────────────
 
 const DOT = 'grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold';

@@ -36,8 +36,10 @@ interface Props {
     onInc: () => void;
     onDec: () => void;
     onNotify: () => void;
-    onBulkQuote: () => void;
-    onAsk: () => void;
+    /** Left out: no bulk quote link (free store) */
+    onBulkQuote?: () => void;
+    /** Left out: no "Ask a question" button */
+    onAsk?: () => void;
     onViewCart: () => void;
     /** Product page builder: breadcrumbs don't navigate and variants switch through onVariantSelect */
     preview?: boolean;
@@ -276,7 +278,7 @@ export const ProductView: React.FC<Props> = (p) => {
                         <div>
                             <div className="mb-2 flex items-center justify-between">
                                 <p className="text-[13px] font-medium text-slate-900">Bulk rates</p>
-                                <button type="button" onClick={p.onBulkQuote} className="text-[13px] font-medium text-sf-primary hover:underline">Ask for a bulk quote</button>
+                                {p.onBulkQuote && <button type="button" onClick={p.onBulkQuote} className="text-[13px] font-medium text-sf-primary hover:underline">Ask for a bulk quote</button>}
                             </div>
                             <table className="w-full overflow-hidden rounded-sm border border-sf-line text-[13px]">
                                 <thead className="bg-sf-sunken text-xs text-slate-500">
@@ -331,9 +333,11 @@ export const ProductView: React.FC<Props> = (p) => {
                     )}
 
                     <div className="flex gap-3">
-                        <button type="button" onClick={p.onAsk} className={cx(btnClass('secondary'), 'min-w-0 flex-1')}>
-                            <MessageCircle className="size-4 shrink-0" />Ask a question
-                        </button>
+                        {p.onAsk && (
+                            <button type="button" onClick={p.onAsk} className={cx(btnClass('secondary'), 'min-w-0 flex-1')}>
+                                <MessageCircle className="size-4 shrink-0" />Ask a question
+                            </button>
+                        )}
                         {p.shareUrl !== null && (
                             <button type="button" onClick={share} className={cx(btnClass('secondary'), 'min-w-0 flex-1')}>
                                 <Share2 className="size-4 shrink-0" />Share
@@ -353,7 +357,7 @@ export const ProductView: React.FC<Props> = (p) => {
                     <div>
                         <h2 className="text-lg font-semibold text-slate-900 md:text-xl">About this product</h2>
                         <p className="mt-3 max-w-[62ch] whitespace-pre-line text-sm leading-[22px] text-slate-600 md:text-[15px] md:leading-6">
-                            {item.description || 'The shop has not added a description yet. Ask them anything about this product.'}
+                            {item.description || `The shop has not added a description yet.${p.onAsk ? ' Ask them anything about this product.' : ''}`}
                         </p>
                     </div>
                     <div className="rounded-sm border border-sf-line bg-white p-4 shadow-sf-card md:p-5">

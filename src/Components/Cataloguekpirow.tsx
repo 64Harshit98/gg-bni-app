@@ -75,7 +75,7 @@ export const CatalogueKpiRow: React.FC<CatalogueKpiRowProps> = ({
                         {isDataVisible ? `${waiting} order${waiting === 1 ? '' : 's'}` : '**'}
                     </div>
                     <div className="text-xs leading-[18px] text-orange-800">
-                        {!isDataVisible ? '**' : waiting === 0 ? 'All caught up' : `${toConfirm} to confirm · ${toPack} to pack`}
+                        {!isDataVisible ? '**' : waiting === 0 ? 'All caught up' : `${toConfirm ? `${toConfirm} to confirm · ` : ''}${toPack} to pack`}
                     </div>
                 </CatCard>
             </section>

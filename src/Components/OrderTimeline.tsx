@@ -19,13 +19,17 @@ interface OrderTimelineProps {
     isDataVisible: boolean;
     orderCounts: Record<string, number>;
     loading: boolean;
+    /** False on the free plan: carts not yet confirmed are a paid feature. */
+    showUpcoming?: boolean;
 }
 
 export const OrderTimeline: React.FC<OrderTimelineProps> = ({
     isDataVisible,
     orderCounts,
     loading,
+    showUpcoming = true,
 }) => {
+    const stages = showUpcoming ? orderStatuses : orderStatuses.filter((s) => s !== 'Upcoming');
     const { filters } = useFilter();
     const navigate = useNavigate();
 
@@ -53,11 +57,11 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({
         );
     }
 
-    const toConfirm = orderCounts.Upcoming ?? 0;
+    const toConfirm = showUpcoming ? orderCounts.Upcoming ?? 0 : 0;
     const toPack = orderCounts.Confirmed ?? 0;
     const waiting = toConfirm + toPack;
     // Packing comes first when there is something confirmed, otherwise confirm new orders
-    const nextStatus: OrderStatus = toPack > 0 ? 'Confirmed' : 'Upcoming';
+    const nextStatus: OrderStatus = toPack > 0 || !showUpcoming ? 'Confirmed' : 'Upcoming';
 
     return (
         <CatCard>
@@ -75,10 +79,10 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({
                 }
             />
 
-            <div className="mt-2 grid grid-cols-4">
-                {orderStatuses.map((status, index) => {
+            <div className={`mt-2 grid ${showUpcoming ? 'grid-cols-4' : 'grid-cols-3'}`}>
+                {stages.map((status, index) => {
                     const count = orderCounts[status] ?? 0;
-                    const isLast = index === orderStatuses.length - 1;
+                    const isLast = index === stages.length - 1;
                     // When figures are hidden, don't leak which stages are empty
                     const isActive = isDataVisible ? count > 0 : true;
                     const isDone = status === 'Completed';
@@ -122,9 +126,11 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({
                         <>
                             <b>{waiting} {waiting === 1 ? 'order is' : 'orders are'} waiting on you.</b>{' '}
                             <span className="hidden sm:inline">
-                                Confirm {toConfirm} new {toConfirm === 1 ? 'order' : 'orders'} and pack {toPack} confirmed {toPack === 1 ? 'one' : 'ones'} so customers aren’t kept waiting.
+                                {showUpcoming
+                                    ? <>Confirm {toConfirm} new {toConfirm === 1 ? 'order' : 'orders'} and pack {toPack} confirmed {toPack === 1 ? 'one' : 'ones'} so customers aren’t kept waiting.</>
+                                    : <>Pack {toPack === 1 ? 'it' : 'them'} so customers aren’t kept waiting.</>}
                             </span>
-                            <span className="sm:hidden">· {toConfirm} to confirm, {toPack} to pack</span>
+                            <span className="sm:hidden">· {showUpcoming && `${toConfirm} to confirm, `}{toPack} to pack</span>
                         </>
                     )}
                 </span>

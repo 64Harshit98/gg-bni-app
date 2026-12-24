@@ -4,6 +4,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { FiClock, FiAlertTriangle, FiX } from 'react-icons/fi';
 import { db } from '../../lib/Firebase';
 import { useAuth } from '../../context/auth-context';
+import { FREE_LIMITS } from '../../constants/freePlan';
 
 const fmtDate = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); // "7 Oct"
 const todayKey = () => new Date().toLocaleDateString('en-CA');
@@ -15,6 +16,7 @@ export function useSubscriptionBanner() {
   const [days, setDays] = useState<number | null>(null);
   const [endDate, setEndDate] = useState<Date | null>(null);
   const [isTrial, setIsTrial] = useState(false);
+  const [freeAfterTrial, setFreeAfterTrial] = useState(false);
   const dismissKey = `sub_banner_closed_${companyId}`;
   const [closedToday, setClosedToday] = useState(false);
 
@@ -28,6 +30,7 @@ export function useSubscriptionBanner() {
         const expiry = data?.expiryDate ?? null;
         if (!expiry) return;
         setIsTrial(data?.isTrial === true);
+        setFreeAfterTrial(data?.isTrial === true && !!data?.freeAfterTrialAt);
         const d: Date = expiry.toDate ? expiry.toDate() : new Date(expiry);
         setEndDate(d);
         setDays(Math.ceil((d.getTime() - Date.now()) / 86400000));
@@ -42,14 +45,15 @@ export function useSubscriptionBanner() {
     setClosedToday(true);
   }, [dismissKey]);
 
-  // tier: 7–4 info · 3–2 warn · last day (≤1) urgent
+  // tier: 15–4 info · 3–2 warn · last day (≤1) urgent. Same start as the WhatsApp reminders (15, 7, 3, 1).
   const tier: 'info' | 'warn' | 'urgent' | null =
-    days === null || days < 0 || days > 7 ? null : days <= 1 ? 'urgent' : days <= 3 ? 'warn' : 'info';
+    days === null || days < 0 || days > 15 ? null : days <= 1 ? 'urgent' : days <= 3 ? 'warn' : 'info';
 
   return {
     days,
     endDate,
     isTrial,
+    freeAfterTrial,
     tier,
     urgent: tier === 'urgent',
     // the last-day banner can't be closed, so it ignores the dismissal
@@ -88,6 +92,8 @@ interface Props {
   days: number;
   endDate: Date | null;
   isTrial?: boolean;
+  /** A sign-up trial: it ends on the free plan, so the banner says what the shop will lose. */
+  freeAfterTrial?: boolean;
   tier: 'info' | 'warn' | 'urgent';
   /** desktop = joined under the floating top bar · mobile = compact, under the mobile header */
   variant: 'desktop' | 'mobile';
@@ -96,15 +102,18 @@ interface Props {
   onClose?: () => void;
 }
 
-export function SubscriptionBanner({ days, endDate, isTrial = false, tier, variant, theme = 'pos', onClose }: Props) {
+export function SubscriptionBanner({ days, endDate, isTrial = false, freeAfterTrial = false, tier, variant, theme = 'pos', onClose }: Props) {
   const t = THEMES[theme];
   const urgent = tier === 'urgent';
   const dateTxt = endDate ? fmtDate(endDate) : '';
-  const noun = isTrial ? 'trial plan' : 'plan';
+  const noun = freeAfterTrial ? 'full trial' : isTrial ? 'trial plan' : 'plan';
 
   const when =
     days <= 0 ? 'ends today' : days === 1 ? `ends tomorrow, ${dateTxt}` : `ends in ${days} days, on ${dateTxt}`;
-  const sub = isTrial
+  const freeLimits = `${FREE_LIMITS.salesPerMonth} bills a month, ${FREE_LIMITS.items} items, no staff logins, reports locked`;
+  const sub = freeAfterTrial
+    ? `${days <= 0 ? 'From tomorrow' : 'After that'} you move to the free plan: ${freeLimits}. Choose a plan to keep everything you use now.`
+    : isTrial
     ? urgent ? 'Choose a plan today to keep using SELLAR without a break.'
       : tier === 'warn' ? 'Choose a plan now so billing doesn’t stop at the counter.'
         : `Choose a plan any time — it starts right after your trial plan ends on ${dateTxt}.`
@@ -144,16 +153,18 @@ export function SubscriptionBanner({ days, endDate, isTrial = false, tier, varia
               <b className={`font-semibold ${titleCls}`}>Your {noun} {when}.</b>{' '}
               <span className="text-[#45556c]">{sub}</span>
             </div>
-            <Link to="/subscription" className={`${btn} ${t.primaryBtn} ${t.ring}`}>{isTrial ? 'Choose a plan' : 'Renew plan'}</Link>
+            <Link to="/subscription" className={`${btn} ${t.primaryBtn} ${t.ring}`}>{freeAfterTrial ? 'Keep everything' : isTrial ? 'Choose a plan' : 'Renew plan'}</Link>
           </>
         ) : (
           <>
             {/* compact: tapping the text opens Plan & subscription */}
             <Link to="/subscription" className="min-w-0 flex-1 leading-[16px]">
               <b className={`block whitespace-normal break-words font-semibold ${titleCls}`}>
-                {isTrial ? 'Trial plan' : 'Plan'} {days <= 0 ? 'ends today' : days === 1 ? 'ends tomorrow' : `ends in ${days} days`}
+                {freeAfterTrial ? 'Full trial' : isTrial ? 'Trial plan' : 'Plan'} {days <= 0 ? 'ends today' : days === 1 ? 'ends tomorrow' : `ends in ${days} days`}
               </b>
-              {dateTxt && <span className="block text-[11px] text-[#45556c]">on {dateTxt}</span>}
+              {freeAfterTrial
+                ? <span className="block text-[11px] text-[#45556c]">then {FREE_LIMITS.salesPerMonth} bills a month, no staff</span>
+                : dateTxt && <span className="block text-[11px] text-[#45556c]">on {dateTxt}</span>}
             </Link>
             <Link to="/subscription" className={`${btn} h-7 flex-none px-2 !text-[11px] md:h-8 md:px-3 md:!text-[13px] ${t.primaryBtn} ${t.ring}`}>
               {isTrial ? (

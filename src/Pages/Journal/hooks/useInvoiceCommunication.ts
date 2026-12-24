@@ -19,6 +19,7 @@ import { isMobilePrintDevice, preparePrint, warmUpMobilePrint, type PreparedPrin
 import type { PrinterRoute } from '../../../lib/print/bluetoothPrinter';
 import { useBluetoothPrint } from '../../../lib/print/useBluetoothPrint';
 import { isLitePlan } from '../../../constants/freePlan';
+import { watermarkSetting } from '../../../Components/pdfWatermark';
 
 interface UseInvoiceCommunicationParams {
   currentUser: any;
@@ -222,11 +223,14 @@ export const useInvoiceCommunication = ({
       printFormat: resolvedPrintFormat,
       enableTriplicate: billSettings.enableTriplicate || false,
       enableItemImages: billSettings.enableItemImages || false, // NEW
-      enableWatermark: billSettings.enableWatermark ?? true,
-      pdfColumns: billSettings.pdfColumns,
-      pdfColumnLabels: billSettings.pdfColumnLabels,
-      thermalColumns: billSettings.thermalPdfColumns,
-      pdfExtras: billSettings.pdfExtras,
+      enableWatermark: watermarkSetting(currentUser?.plan, billSettings.enableWatermark),
+      // Bluetooth printing cuts the paper after the bill when the printer has an auto-cutter
+      printerAutoCut: !!billSettings.printerAutoCut,
+      // Free plan bills print the standard layout (choosing columns, their names and rows is paid)
+      pdfColumns: isLitePlan(currentUser?.plan) ? undefined : billSettings.pdfColumns,
+      pdfColumnLabels: isLitePlan(currentUser?.plan) ? undefined : billSettings.pdfColumnLabels,
+      thermalColumns: isLitePlan(currentUser?.plan) ? undefined : billSettings.thermalPdfColumns,
+      pdfExtras: isLitePlan(currentUser?.plan) ? undefined : billSettings.pdfExtras,
       // The bill's own saved scheme; live settings only for bills saved without one
       gstScheme: invoice.gstScheme || salesSettings?.gstScheme || '',
       taxType: invoice.taxType || salesSettings?.taxType || '',

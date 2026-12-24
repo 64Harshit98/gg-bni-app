@@ -53,6 +53,31 @@ describe('buildPrintJob', () => {
     it('only feeds paper for an empty page', () => {
         expect(runPrinter(buildPrintJob(new Uint8Array(50 * ROW)))).toHaveLength(80);
     });
+
+    // A slip with one inked row in the middle of blank paper
+    const slip = (mark: number) => {
+        const packed = new Uint8Array(40 * ROW);
+        packed[20 * ROW] = mark;
+        return packed;
+    };
+    const inkedRow = (mark: number) => { const r = new Uint8Array(ROW); r[0] = mark; return r.join(); };
+    const blankRows = (n: number) => Array.from({ length: n }, () => new Uint8Array(ROW).join());
+    const CUT = [0x1d, 0x56, 65, 0];
+
+    it('feeds a 12mm tear gap between the bill and the KOT, each trimmed', () => {
+        expect(runPrinter(buildPrintJob([slip(1), slip(2)]))).toEqual([
+            inkedRow(1), ...blankRows(96), inkedRow(2), ...blankRows(80),
+        ]);
+    });
+    it('cuts after the bill and after the KOT when the printer has an auto-cutter', () => {
+        const job = [...buildPrintJob([slip(1), slip(2)], ROW, true)];
+        const raster = (mark: number) => [0x1d, 0x76, 0x30, 0, ROW, 0, 1, 0, mark, ...new Array(ROW - 1).fill(0)];
+        expect(job).toEqual([0x1b, 0x40, ...raster(1), ...CUT, ...raster(2), ...CUT]);
+    });
+    it('skips blank pages and does not cut a job with nothing printed', () => {
+        expect(runPrinter(buildPrintJob([slip(1), new Uint8Array(40 * ROW)]))).toEqual([inkedRow(1), ...blankRows(80)]);
+        expect([...buildPrintJob([new Uint8Array(40 * ROW)], ROW, true)].slice(-4)).not.toEqual(CUT);
+    });
 });
 
 const named = (name: string) => Object.assign(new Error(name), { name });

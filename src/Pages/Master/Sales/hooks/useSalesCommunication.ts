@@ -19,6 +19,7 @@ import { warmUpMobilePrint } from '../../../../lib/print/pdfPreviewPrint';
 import type { PrinterRoute } from '../../../../lib/print/bluetoothPrinter';
 import { useBluetoothPrint } from '../../../../lib/print/useBluetoothPrint';
 import { isLitePlan } from '../../../../constants/freePlan';
+import { watermarkSetting } from '../../../../Components/pdfWatermark';
 
 interface UseSalesCommunicationParams {
     currentUser: any;
@@ -91,7 +92,8 @@ export const useSalesCommunication = ({
     useEffect(() => warmUpMobilePrint(), []);
 
     // skipPhotos: receipt printers never print item photos, so don't download them
-    const preparePdfData = async (invoice: any, skipPhotos: boolean = false) => {
+    // forPrint: the bill goes to the printer (not WhatsApp / Share), so it may carry the kitchen's KOT
+    const preparePdfData = async (invoice: any, skipPhotos: boolean = false, forPrint: boolean = false) => {
         if (!currentUser?.companyId) return null;
         const dbOps = getFirestoreOperations(currentUser.companyId);
         const companyId = currentUser.companyId;
@@ -176,11 +178,15 @@ export const useSalesCommunication = ({
             printFormat: billSettings.posPrintFormat || 'A4',
             enableTriplicate: billSettings.enableTriplicate || false,
             enableItemImages: billSettings.enableItemImages || false, // NEW
-            enableWatermark: billSettings.enableWatermark ?? true,
-            pdfColumns: billSettings.pdfColumns,
-            pdfColumnLabels: billSettings.pdfColumnLabels,
-            thermalColumns: billSettings.thermalPdfColumns,
-            pdfExtras: billSettings.pdfExtras,
+            enableWatermark: watermarkSetting(currentUser?.plan, billSettings.enableWatermark),
+            // Free plan bills print the standard layout (choosing columns, their names and rows is paid)
+            pdfColumns: isLitePlan(currentUser?.plan) ? undefined : billSettings.pdfColumns,
+            pdfColumnLabels: isLitePlan(currentUser?.plan) ? undefined : billSettings.pdfColumnLabels,
+            thermalColumns: isLitePlan(currentUser?.plan) ? undefined : billSettings.thermalPdfColumns,
+            pdfExtras: isLitePlan(currentUser?.plan) ? undefined : billSettings.pdfExtras,
+            // KOT below printed 2-inch / 3-inch bills, when Bill Settings turns it on
+            printKot: forPrint && !!billSettings.enableKot && /^THERMAL(58|80)$/.test(billSettings.posPrintFormat || ''),
+            printerAutoCut: !!billSettings.printerAutoCut,
             // The bill's own saved scheme / tax mode; live settings only for bills saved without them
             gstScheme: invoice.gstScheme || salesSettings?.gstScheme || '',
             taxType: invoice.taxType || salesSettings?.taxType || '',
@@ -368,7 +374,7 @@ export const useSalesCommunication = ({
         setShowPrintSubMenu(false);
         setPrintingPdf(true);
         try {
-            const dataForPdf = await preparePdfData(invoice);
+            const dataForPdf = await preparePdfData(invoice, false, true);
             if (dataForPdf) {
                 await generatePdf(dataForPdf, ACTION.PRINT, withDuplicate);
             } else {
@@ -388,7 +394,7 @@ export const useSalesCommunication = ({
     }, [savedBillData, forgetBuiltBill]);
 
     const handleBluetoothPrint = (invoice: Parameters<typeof preparePdfData>[0], route: PrinterRoute, connecting?: Promise<void>) =>
-        printOverBluetooth(route, [invoice], () => preparePdfData(invoice, true), connecting);
+        printOverBluetooth(route, [invoice], () => preparePdfData(invoice, true, true), connecting);
 
     // Opens the OS share sheet with the bill PDF attached (same as Journal's handleSharePdf).
     const handleSharePdf = async (invoice: any) => {

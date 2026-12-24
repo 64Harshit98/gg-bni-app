@@ -216,7 +216,7 @@ export const CatalogueBill = async (
           quantity: qty,
           totalPcs,
           unit: item.unit || "Pcs",
-                   listPrice: rawPrice,
+          listPrice: rawPrice,
           imageBase64: item.imageBase64 || "",
           gstPercent: effectiveTaxRate,
           gstAmount: gstAmount,
@@ -474,7 +474,7 @@ export const CatalogueBill = async (
 
     const showDiscount2 = data.enableDiscount2 === true;
 
-        const discDisplay = showDiscount2
+    const discDisplay = showDiscount2
       ? (data.discountDisplayMode === 'percentage'
         ? `${disc1Pct.toFixed(2)}% + ${disc2Pct.toFixed(2)}%`
         : `${disc1Amt.toFixed(2)} + ${disc2Amt.toFixed(2)}`)
@@ -1303,10 +1303,11 @@ export const prepareCatalogueBillData = async (invoiceData: any) => {
     termsAndConditions: freePlanBill ? '' : billSettings.catalogueTermsAndConditions || '',
     signatureBase64: billSettings.signatureBase64 || "",
     enableTriplicate: billSettings.enableTriplicate || false,
-    enableWatermark: billSettings.enableWatermark ?? true,
-    pdfColumns: billSettings.cataloguePdfColumns,
-    pdfColumnLabels: billSettings.cataloguePdfColumnLabels,
-    pdfExtras: billSettings.cataloguePdfExtras,
+    // Free plan bills always carry the watermark; paid shops choose in Bill Settings
+    enableWatermark: freePlanBill || billSettings.enableWatermark !== false,
+    // Free plan: the standard columns and rows (choosing them is paid)
+    pdfColumns: freePlanBill ? undefined : billSettings.cataloguePdfColumns,
+    pdfExtras: freePlanBill ? undefined : billSettings.cataloguePdfExtras,
     discountDisplayMode: billSettings.discountDisplayFormat || invoiceData.discountDisplayFormat || 'amount',
     enableDiscount2: salesSettings?.enableDiscount2 || false,
   };

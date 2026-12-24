@@ -10,8 +10,7 @@ import { normalizePlan } from '../../context/Plan';
 import { Modal } from '../../constants/Modal';
 import { useNavigate } from 'react-router';
 import BackButton from '../../Components/BackButton';
-import { A5_COLUMNS, COLUMN_DEFS, COLUMN_PRESETS, EXTRA_DEFS, MAX_A4_COLUMNS, THERMAL_COLUMNS, THERMAL_OPTIONAL, normalizeColumns, normalizeExtras, normalizeThermalColumns, thermalLimit, thermalPicks, type ColDef, type ColKey, type PdfColumns, type PdfExtras } from '../../Pages/utils/invcoiceColumns';
-import { WATERMARK_ALWAYS_ON } from '../../Components/pdfWatermark';
+import { A5_COLUMNS, COLUMN_DEFS, COLUMN_PRESETS, EXTRA_DEFS, MAX_A4_COLUMNS, THERMAL_COLUMNS, THERMAL_OPTIONAL, normalizeColumns, normalizeExtras, normalizeThermalColumns, thermalLimit, thermalPicks, type ColDef, type ColKey, type PdfColumns, type PdfExtras, type PdfColumnLabels, cleanLabel, normalizeLabels, serializeLabels, NON_RENAMABLE, MAX_LABEL_LENGTH } from '../../Pages/utils/invcoiceColumns';
 import PlanLockNote from '../../Components/plan/PlanLockNote';
 import { isLitePlan } from '../../constants/freePlan';
 import {
@@ -40,6 +39,10 @@ export interface RawBillSettings {
     discountDisplayFormat: 'amount' | 'percentage';
     enableItemImages: boolean;
     enableWatermark: boolean;
+    /** POS 2-inch / 3-inch bills printed from Sales get a KOT for the kitchen below them. */
+    enableKot: boolean;
+    /** The receipt printer has an auto-cutter: Bluetooth printing cuts after the bill and after the KOT. */
+    printerAutoCut: boolean;
     pdfColumns: PdfColumns;
     thermalPdfColumns: PdfColumns;
     pdfExtras: PdfExtras;
@@ -69,6 +72,8 @@ export const getDefaultBillSettings = (companyId: string): RawBillSettings => ({
     discountDisplayFormat: 'amount',
     enableItemImages: false,
     enableWatermark: true,
+    enableKot: false,
+    printerAutoCut: false,
     pdfColumns: normalizeColumns(),
     thermalPdfColumns: normalizeThermalColumns(),
     pdfExtras: normalizeExtras(),
@@ -334,6 +339,8 @@ const BillSettings: React.FC = () => {
         discountDisplayFormat: 'amount',
         enableItemImages: false,
         enableWatermark: true,
+        enableKot: false,
+        printerAutoCut: false,
         pdfColumns: normalizeColumns(),
         thermalColumns: normalizeThermalColumns(),
         pdfExtras: normalizeExtras(),
@@ -403,6 +410,8 @@ const BillSettings: React.FC = () => {
                     discountDisplayFormat: sData.discountDisplayFormat || 'amount',
                     enableItemImages: sData.enableItemImages || false,
                     enableWatermark: sData.enableWatermark ?? true,
+                    enableKot: !!sData.enableKot,
+                    printerAutoCut: !!sData.printerAutoCut,
                     pdfColumns: normalizeColumns(sData.pdfColumns),
                     thermalColumns: normalizeThermalColumns(sData.thermalPdfColumns),
                     pdfExtras: normalizeExtras(sData.pdfExtras),
@@ -512,6 +521,8 @@ const BillSettings: React.FC = () => {
                 discountDisplayFormat: settings.discountDisplayFormat || 'amount',
                 enableItemImages: settings.enableItemImages || false,
                 enableWatermark: settings.enableWatermark ?? true,
+                enableKot: !!settings.enableKot,
+                printerAutoCut: !!settings.printerAutoCut,
                 pdfColumns: normalizeColumns(settings.pdfColumns),
                 thermalPdfColumns: normalizeThermalColumns(settings.thermalColumns),
                 pdfExtras: normalizeExtras(settings.pdfExtras),
@@ -588,6 +599,8 @@ const BillSettings: React.FC = () => {
                         enableTriplicate: false,
                         enableItemImages: false,
                         enableWatermark: true,
+                        enableKot: false,
+                        printerAutoCut: false,
                         discountDisplayFormat: 'amount',
                     };
                 case 'bs-columns':
@@ -688,6 +701,8 @@ const BillSettings: React.FC = () => {
         triplicate: !!base && !!settings.enableTriplicate !== !!base.enableTriplicate,
         photos: !!base && !!settings.enableItemImages !== !!base.enableItemImages,
         watermark: !!base && (settings.enableWatermark ?? true) !== (base.enableWatermark ?? true),
+        kot: !!base && !!settings.enableKot !== !!base.enableKot,
+        autoCut: !!base && !!settings.printerAutoCut !== !!base.printerAutoCut,
         discount: !!base && (settings.discountDisplayFormat ?? 'amount') !== (base.discountDisplayFormat ?? 'amount'),
         columns: !!base && (
             JSON.stringify(normalizeColumns(settings.pdfColumns)) !== JSON.stringify(normalizeColumns(base.pdfColumns)) ||
@@ -706,6 +721,8 @@ const BillSettings: React.FC = () => {
     if (chg.triplicate) changeLabels.push('Print 3 copies');
     if (chg.photos) changeLabels.push('Item photos');
     if (chg.watermark) changeLabels.push('Watermark');
+    if (chg.kot) changeLabels.push('KOT for kitchen');
+    if (chg.autoCut) changeLabels.push('Auto-cut');
     if (chg.discount) changeLabels.push('Discount display');
     if (chg.columns || chg.extras || chg.labels) changeLabels.push('Bill layout');
     if (chg.signature) changeLabels.push('Signature');
@@ -716,6 +733,14 @@ const BillSettings: React.FC = () => {
     const optBg = (changed: boolean) => (changed ? 'bg-blue-50' : '');
     const termsContradict = /goods once sold will not be taken back/i.test(settings.termsAndConditions || '');
     const isThermalFmt = settings.printFormat === 'THERMAL58' || settings.printFormat === 'THERMAL80';
+    // Free plan: bills print the standard layout, with no logo and no terms. The
+    // preview and the Bill layout card show exactly that; choosing them is paid.
+    const freeBill = isLitePlan(currentUser?.plan);
+    const shown: BillSettingsData = freeBill
+        ? { ...settings, pdfColumns: undefined, thermalColumns: undefined, pdfExtras: undefined, termsAndConditions: '', enableWatermark: true }
+        : settings;
+    const shownBusiness: BusinessInfoData = freeBill ? { ...businessInfo, companyLogo: '' } : businessInfo;
+    const paidSection = (id: string) => freeBill && (id === 'bs-columns' || id === 'bs-terms');
 
     return (
         <div className="min-h-full bg-indigo-50 text-slate-900 flex flex-col relative">
@@ -724,7 +749,7 @@ const BillSettings: React.FC = () => {
             {/* Print-only, full-size sample bill. Rendered in <body> so app layout can't add blank pages */}
             {createPortal(
                 <div className="bs-print-root hidden print:block">
-                    <BillPaper business={businessInfo} settings={settings} />
+                    <BillPaper business={shownBusiness} settings={shown} />
                 </div>,
                 document.body
             )}
@@ -782,6 +807,7 @@ const BillSettings: React.FC = () => {
                                 }`}
                         >
                             {sec.label}
+                            {paidSection(sec.id) && <span className="ml-1"><Icon name="lock" size={11} /></span>}
                         </button>
                     ))}
                 </div>
@@ -803,6 +829,7 @@ const BillSettings: React.FC = () => {
                         >
                             <Icon name={sec.icon} />
                             {sec.label}
+                            {paidSection(sec.id) && <span className="ml-auto text-slate-400" aria-label="Paid plans"><Icon name="lock" size={13} /></span>}
                             {sec.id === 'bs-business' && fixCount > 0 && (
                                 <small className="ml-auto text-[11px] text-amber-700 font-medium">{fixCount} to fix</small>
                             )}
@@ -1000,6 +1027,38 @@ const BillSettings: React.FC = () => {
                             </div>
                         </div>
 
+                        {/* KOT for the kitchen: 2-inch / 3-inch bills only */}
+                        {isThermalFmt && (
+                            <div className={`${OPT} ${optBg(chg.kot)}`}>
+                                <div>
+                                    <div className={OPT_T}><Icon name="list" />Print KOT for kitchen{chg.kot && <ChangedTag />}</div>
+                                    <div className={OPT_D}>
+                                        When you print a bill from Sales, a KOT prints after it with items, quantities, add-ons and the note. Prices aren&rsquo;t shown. Give it to the kitchen.
+                                    </div>
+                                </div>
+                                <Toggle
+                                    checked={!!settings.enableKot}
+                                    onChange={v => setSettings(prev => ({ ...prev, enableKot: v }))}
+                                />
+                            </div>
+                        )}
+
+                        {/* Auto-cutter: 2-inch / 3-inch printers only */}
+                        {isThermalFmt && (
+                            <div className={`${OPT} ${optBg(chg.autoCut)}`}>
+                                <div>
+                                    <div className={OPT_T}><Icon name="print" />Printer cuts paper automatically{chg.autoCut && <ChangedTag />}</div>
+                                    <div className={OPT_D}>
+                                        Turn on if your printer has an auto-cutter. Bluetooth printing then cuts after the bill and after the KOT. When off, tear the KOT off at &ldquo;cut here&rdquo;. For a USB or desktop printer, also turn on &ldquo;cut after every page&rdquo; in the printer&rsquo;s own settings.
+                                    </div>
+                                </div>
+                                <Toggle
+                                    checked={!!settings.printerAutoCut}
+                                    onChange={v => setSettings(prev => ({ ...prev, printerAutoCut: v }))}
+                                />
+                            </div>
+                        )}
+
                         {/* Duplicate toggle */}
                         <div className={`${OPT} ${optBg(chg.duplicate)}`}>
                             <div>
@@ -1047,19 +1106,26 @@ const BillSettings: React.FC = () => {
                             />
                         </div>
 
-                        {/* Watermark toggle: hidden while every bill carries the watermark */}
-                        {!WATERMARK_ALWAYS_ON && (
-                            <div className={`${OPT} ${optBg(chg.watermark)}`}>
-                                <div>
-                                    <div className={OPT_T}><Icon name="doc" />Show watermark{chg.watermark && <ChangedTag />}</div>
-                                    <div className={OPT_D}>Light &ldquo;SELLAR.IN&rdquo; watermark in the background of printed/PDF bills.</div>
-                                </div>
+                        {/* Watermark: paid shops choose; free plan bills always carry it (toggle shown locked) */}
+                        <div className={`${OPT} ${optBg(chg.watermark)}`}>
+                            <div>
+                                <div className={OPT_T}><Icon name="doc" />Show watermark{chg.watermark && <ChangedTag />}</div>
+                                <div className={OPT_D}>Light &ldquo;SELLAR.IN&rdquo; watermark in the background of printed/PDF bills.</div>
+                                {freeBill && (
+                                    <div className="mt-2">
+                                        <PlanLockNote feature="billLook">Free plan bills always carry the watermark. Turning it off comes with a paid plan.</PlanLockNote>
+                                    </div>
+                                )}
+                            </div>
+                            {freeBill ? (
+                                <span inert className="opacity-60"><Toggle checked onChange={() => {}} /></span>
+                            ) : (
                                 <Toggle
                                     checked={settings.enableWatermark ?? true}
                                     onChange={v => setSettings(prev => ({ ...prev, enableWatermark: v }))}
                                 />
-                            </div>
-                        )}
+                            )}
+                        </div>
 
                         {/* Discount display format */}
                         <div className={`${OPT} ${optBg(chg.discount)}`}>
@@ -1109,11 +1175,17 @@ const BillSettings: React.FC = () => {
                             icon="list"
                             title="Bill layout"
                             sub="Choose the columns and extra rows that print on your bills"
-                            onReset={() => resetSection('bs-columns')}
+                            onReset={freeBill ? undefined : () => resetSection('bs-columns')}
                         />
+                        {freeBill && (
+                            <div className="px-3.5 py-3 lg:px-[18px] border-b border-indigo-100">
+                                <PlanLockNote feature="billLook">Bills on the free plan print the standard layout. Choosing columns and rows comes with a paid plan.</PlanLockNote>
+                            </div>
+                        )}
+                        <div inert={freeBill} className={freeBill ? 'opacity-60 select-none' : undefined}>
                         <div className={SUBH}>Item columns</div>
                         {(() => {
-                            const cols = normalizeColumns(settings.pdfColumns);
+                            const cols = normalizeColumns(shown.pdfColumns);
                             const baseCols = normalizeColumns(base?.pdfColumns);
                             const defs: ColDef[] = COLUMN_DEFS.filter((c: ColDef) => c.key !== 'image');
                             const required = defs.filter((c: ColDef) => c.mandatory);
@@ -1126,7 +1198,7 @@ const BillSettings: React.FC = () => {
                             // Thermal receipts: 2-inch fits 1 extra column, 3-inch fits 2
                             if (isThermalFmt) {
                                 const limit = thermalLimit(settings.printFormat === 'THERMAL80' ? 80 : 58);
-                                const picks = thermalPicks(settings.thermalColumns, limit);
+                                const picks = thermalPicks(shown.thermalColumns, limit);
                                 const basePicks = thermalPicks(base?.thermalColumns, limit);
                                 const tRequired = COLUMN_DEFS.filter((c: ColDef) => THERMAL_COLUMNS.includes(c.key) && c.mandatory);
                                 const tLabels: Record<string, string> = { price: 'MRP', salePrice: 'Sale Price', discount: 'Discount' };
@@ -1224,7 +1296,7 @@ const BillSettings: React.FC = () => {
 
                                         {/* Optional columns: tap to toggle */}
                                         <div>
-                                            <div className="text-[11px] font-semibold tracking-wider uppercase text-slate-500 mb-1.5">Tap to show or hide</div>
+                                            <div className="text-[11px] font-semibold tracking-wider uppercase text-slate-500 mb-1.5">{freeBill ? 'Printed on free plan bills' : 'Tap to show or hide'}</div>
                                             <div className="flex flex-wrap gap-1.5">
                                                 {optional.map((c: ColDef) => {
                                                     const on = cols[c.key];
@@ -1265,7 +1337,7 @@ const BillSettings: React.FC = () => {
                                             <b className="text-slate-700">{a4Count}</b> of {MAX_A4_COLUMNS} columns on A4 · <b className="text-slate-700">{a5Count}</b> on A5.
                                             {' '}Chips marked <b>A4</b> don't print on A5. Subtotal, GST % and GST Amt print on GST bills only.
                                         </div>
-                                        {a4Count >= MAX_A4_COLUMNS && (
+                                        {!freeBill && a4Count >= MAX_A4_COLUMNS && (
                                             <div className={NOTE}>
                                                 <Icon name="info" />
                                                 <span>A4 fits {MAX_A4_COLUMNS} columns at most. To add another one, turn off a column first.</span>
@@ -1328,7 +1400,7 @@ const BillSettings: React.FC = () => {
 
                         <div className={SUBH}>Rows below the items</div>
                         {(() => {
-                            const ex = normalizeExtras(settings.pdfExtras);
+                            const ex = normalizeExtras(shown.pdfExtras);
                             const exBase = normalizeExtras(base?.pdfExtras);
                             const fmtKey = isThermalFmt ? 'THERMAL' : settings.printFormat === 'A5' ? 'A5' : 'A4';
                             const defs = EXTRA_DEFS.filter(d => d.formats.includes(fmtKey));
@@ -1359,6 +1431,7 @@ const BillSettings: React.FC = () => {
                                 </div>
                             );
                         })()}
+                        </div>
                     </section>
 
                     {/* SECTION 4: Digital signature */}
@@ -1477,7 +1550,7 @@ const BillSettings: React.FC = () => {
                             icon="list"
                             title="Terms & conditions"
                             sub="Printed at the bottom of every bill"
-                            onReset={() => resetSection('bs-terms')}
+                            onReset={freeBill ? undefined : () => resetSection('bs-terms')}
                         />
                         <div className={`${OPT} ${optBg(chg.terms)}`}>
                             <div className={OPT_X}>
@@ -1510,8 +1583,8 @@ const BillSettings: React.FC = () => {
                 {/* Live preview — right column on wide screens, last card on smaller ones */}
                 <aside className="lg:col-start-2 xl:col-start-3 xl:row-start-1 xl:sticky xl:top-[84px] xl:self-start min-w-0">
                     <BillPreview
-                        business={businessInfo}
-                        settings={settings}
+                        business={shownBusiness}
+                        settings={shown}
                         gstinBad={gstinBad}
                         onPrintTest={handlePrintTestBill}
                     />

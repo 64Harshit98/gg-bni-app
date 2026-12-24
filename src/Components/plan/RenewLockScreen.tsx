@@ -7,6 +7,7 @@ import { db } from '../../lib/Firebase';
 import { logoutUser } from '../../lib/AuthOperations';
 import { ROUTES } from '../../constants/routes.constants';
 import { PAID_PLANS, getPlanInfo } from '../../constants/planCatalog';
+import { usePlanTone } from '../../lib/catalogueArea';
 
 interface Props {
     companyId: string;
@@ -19,6 +20,7 @@ interface Props {
  */
 const RenewLockScreen = ({ companyId, pack }: Props) => {
     const navigate = useNavigate();
+    const cat = usePlanTone() === 'catalogue';
     const [stats, setStats] = useState<{ bills: number; items: number; udhaar: number } | null>(null);
 
     useEffect(() => {
@@ -48,14 +50,14 @@ const RenewLockScreen = ({ companyId, pack }: Props) => {
         : 'Your bills, items and udhaar are safe.';
 
     return (
-        <div className="min-h-screen bg-[#eef2ff] grid place-items-center p-4 text-[#0f172b]">
-            <div className="w-full max-w-[440px] bg-white border border-[#dfe6fb] rounded-sm shadow-sm p-6 text-center">
+        <div className={`min-h-screen grid place-items-center p-4 text-[#0f172b] ${cat ? 'bg-[#fff7ed]' : 'bg-[#eef2ff]'}`}>
+            <div className={`w-full max-w-[440px] bg-white border rounded-sm shadow-sm p-6 text-center ${cat ? 'border-[#f6e1d0]' : 'border-[#dfe6fb]'}`}>
                 <span className="mx-auto grid size-12 place-items-center rounded-sm bg-[#e9faef] text-[#008236]"><ShieldCheck className="size-6" /></span>
                 <h1 className="mt-3 mb-1 text-xl font-semibold leading-7">{safeLine}</h1>
                 <p className="m-0 text-sm leading-[22px] text-[#45556c]">Your {plan.name} plan has ended. Renew to keep billing; everything opens again exactly as it was.</p>
 
                 <button onClick={() => navigate(`${ROUTES.SUBSCRIPTION_PAGE}`)}
-                    className="mt-5 grid w-full gap-0.5 rounded-sm bg-[#155dfc] px-4 py-3 text-white hover:bg-[#1447e6]">
+                    className={`mt-5 grid w-full gap-0.5 rounded-sm px-4 py-3 text-white ${cat ? 'bg-[#c2410c] hover:bg-[#9a3412]' : 'bg-[#155dfc] hover:bg-[#1447e6]'}`}>
                     <span className="text-base font-semibold">Renew for 3 years · ₹{n(plan.prices['3y'])}</span>
                     <span className="text-xs text-white/80">or 1 year for ₹{n(plan.prices['1y'])} · plus GST</span>
                 </button>

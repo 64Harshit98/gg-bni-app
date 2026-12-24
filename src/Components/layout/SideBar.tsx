@@ -139,7 +139,10 @@ export function Sidebar({ navItems, quickActions, userName, userRole, switcher, 
         {switcher && !collapsed && <div className="px-3 pt-3">{switcher}</div>}
 
         {/* Primary nav */}
-        <nav className={cx('flex-1 space-y-1 overflow-y-auto py-4', collapsed ? 'px-2' : 'px-3')}>
+        {/* grid gap, not space-y: it also spaces rows that sit in a lock or tour wrapper.
+            minmax(0,1fr): the column keeps the sidebar's width, so a long label ("Add Stock Transfer")
+            truncates instead of widening the column and adding a sideways scrollbar. */}
+        <nav className={cx('grid grid-cols-[minmax(0,1fr)] flex-1 content-start gap-1 overflow-y-auto overflow-x-hidden py-4', collapsed ? 'px-2' : 'px-3')}>
           {navItems.map(({ to, icon, label, badge, shortcut }) =>
             withTutorial(
               `nav:${to}`,
@@ -167,7 +170,7 @@ export function Sidebar({ navItems, quickActions, userName, userRole, switcher, 
                         <span className="absolute -right-1.5 -top-1 size-2 rounded-sm bg-red-500 ring-2 ring-white" />
                       )}
                     </span>
-                    {!collapsed && <span className="truncate">{label}</span>}
+                    {!collapsed && <span className="min-w-0 truncate">{label}</span>}
                     {!collapsed && <ShortcutHint keys={shortcut} active={isActive} />}
                     {!collapsed && !!badge && (
                       <span
@@ -219,7 +222,7 @@ export function Sidebar({ navItems, quickActions, userName, userRole, switcher, 
                     <span className={cx(iconBase, isActive ? t.qaIconActive : idleIcon)}>
                       {action.icon}
                     </span>
-                    {!collapsed && <span className="truncate">{action.label}</span>}
+                    {!collapsed && <span className="min-w-0 truncate">{action.label}</span>}
                     {!collapsed && <ShortcutHint keys={action.shortcut} />}
                   </>
                 )}
@@ -238,7 +241,7 @@ export function Sidebar({ navItems, quickActions, userName, userRole, switcher, 
                 )}
               >
                 <span className={cx(iconBase, idleIcon)}>{action.icon}</span>
-                {!collapsed && <span className="truncate">{action.label}</span>}
+                {!collapsed && <span className="min-w-0 truncate">{action.label}</span>}
                 {!collapsed && <ShortcutHint keys={action.shortcut} />}
               </button>
             );

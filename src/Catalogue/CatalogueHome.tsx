@@ -24,6 +24,8 @@ import useTutorial from '../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../Catalogue/hooks/useCompleteTutorial';
 import ShowWrapper from '../context/ShowWrapper';
 import UsageMeter from '../Components/plan/UsageMeter';
+import LockedCard from '../Components/plan/LockedCard';
+import { isLitePlan } from '../constants/freePlan';
 import { Cata_Permissions } from '../Catalogue/enum/cata_permissions.enum';
 
 
@@ -126,6 +128,7 @@ const TOTAL_STEPS = 7;
 // ─── Inner Dashboard Component ────────────────────────────────────────────────
 const HomePageContent: React.FC = () => {
     const { currentUser, loading: authLoading } = useAuth();
+    const isLite = isLitePlan(currentUser?.plan);
     const { filters } = useFilter();
     const { businessName, loading: nameLoading } = useBusinessName(currentUser?.uid, currentUser?.companyId);
 
@@ -341,6 +344,13 @@ const HomePageContent: React.FC = () => {
         checkTutorial();
     }, [currentUser]);
 
+    // Step 6 frames the sales chart, or its locked card on the free plan
+    const salesChartStep = (card: React.ReactElement) => (
+        <TutorialStep step={6} currentStep={tutorialStep} text="This chart shows your sales performance over the selected date range." onNext={() => next(7)} onSkip={skip}>
+            <div ref={setTutorialRef(6)} className="h-full [&>*]:h-full md:col-span-2 xl:col-span-1">{card}</div>
+        </TutorialStep>
+    );
+
     return (
         <div className="flex min-h-screen w-full flex-col bg-[#fff5ec] mb-16">
 
@@ -350,7 +360,7 @@ const HomePageContent: React.FC = () => {
                     <h1 className="m-0 text-xl font-semibold leading-8 tracking-tight text-slate-900 sm:text-2xl">Dashboard</h1>
                     <p className="m-0 flex flex-wrap items-center text-[13px] text-slate-600">
                         <span>{isHeaderLoading ? '...' : businessName} · Catalogue</span>
-                        <ShowWrapper requiredPermission={Cata_Permissions.ViewCatalogueFilter}>
+                        <ShowWrapper requiredPermission={isLite ? Cata_Permissions.ViewCatalogueHidebutton : Cata_Permissions.ViewCatalogueFilter}>
                             <span className="ml-1 inline-flex items-center">
                                 · Updated {formattedLastUpdated}
                                 <button
@@ -421,15 +431,15 @@ const HomePageContent: React.FC = () => {
                     ) : (
                         <div className="flex flex-col gap-4 sm:gap-5 pb-5">
 
-                            {/* ── KPI tiles ── */}
-                            <ShowWrapper requiredPermission={Cata_Permissions.ViewCatalogueSalesbarchart}>
+                            {/* ── KPI tiles ── The free plan includes today's orders and amount */}
+                            <ShowWrapper requiredPermission={isLite ? Cata_Permissions.ViewCatalogueOrders : Cata_Permissions.ViewCatalogueSalesbarchart}>
                                 <TutorialStep step={4} currentStep={tutorialStep} text="This shows your total completed sales for the selected period." onNext={() => next(5)} onSkip={skip}>
                                     <div ref={setTutorialRef(4)}>
                                         <CatalogueKpiRow
                                             isDataVisible={effectiveDataVisible}
                                             totalSalesAmount={displayData?.totalSalesAmount ?? 0}
                                             totalSalesCount={displayData?.totalSalesCount ?? 0}
-                                            orderCounts={displayData?.orderCounts ?? {}}
+                                            orderCounts={isLite ? { ...displayData?.orderCounts, Upcoming: 0 } : displayData?.orderCounts ?? {}}
                                             loading={loading}
                                         />
                                     </div>
@@ -438,12 +448,13 @@ const HomePageContent: React.FC = () => {
 
                             {/* ── Order journey (full width) ── */}
                             <ShowWrapper requiredPermission={Cata_Permissions.ViewCatalogueOrders}>
-                                <TutorialStep step={5} currentStep={tutorialStep} text="Track your order journey from upcoming to completed." onNext={() => next(6)} onSkip={skip}>
+                                <TutorialStep step={5} currentStep={tutorialStep} text={`Track your order journey from ${isLite ? 'confirmed' : 'upcoming'} to completed.`} onNext={() => next(6)} onSkip={skip}>
                                     <div ref={setTutorialRef(5)}>
                                         <OrderTimeline
                                             isDataVisible={effectiveDataVisible}
                                             orderCounts={displayData?.orderCounts ?? {}}
                                             loading={loading}
+                                            showUpcoming={!isLite}
                                         />
                                     </div>
                                 </TutorialStep>
@@ -451,18 +462,19 @@ const HomePageContent: React.FC = () => {
 
                             {/* ── Sales by week · Top items · Restock (soon) ── */}
                             <div className="grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 xl:grid-cols-[1.4fr_1fr_1fr]">
-                                <ShowWrapper requiredPermission={Cata_Permissions.ViewCatalogueSalesbarchart}>
-                                    <TutorialStep step={6} currentStep={tutorialStep} text="This chart shows your sales performance over the selected date range." onNext={() => next(7)} onSkip={skip}>
-                                        <div ref={setTutorialRef(6)} className="h-full [&>*]:h-full md:col-span-2 xl:col-span-1">
-                                            <CatalogueSalesByWeek
-                                                isDataVisible={effectiveDataVisible}
-                                                chartData={displayData?.chartData ?? []}
-                                                totalSales={displayData?.totalSalesAmount ?? 0}
-                                                totalBills={displayData?.totalSalesCount ?? 0}
-                                                loading={loading}
-                                            />
-                                        </div>
-                                    </TutorialStep>
+                                <ShowWrapper
+                                    requiredPermission={Cata_Permissions.ViewCatalogueSalesbarchart}
+                                    locked={salesChartStep(<LockedCard feature="dashboard" tone="catalogue" title="Sales by day" text="See your store's sales for every day on a chart." />)}
+                                >
+                                    {salesChartStep(
+                                        <CatalogueSalesByWeek
+                                            isDataVisible={effectiveDataVisible}
+                                            chartData={displayData?.chartData ?? []}
+                                            totalSales={displayData?.totalSalesAmount ?? 0}
+                                            totalBills={displayData?.totalSalesCount ?? 0}
+                                            loading={loading}
+                                        />
+                                    )}
                                 </ShowWrapper>
                                 <TutorialStep
                                     step={7}
@@ -481,7 +493,14 @@ const HomePageContent: React.FC = () => {
                                     }}
                                     onSkip={skip}
                                 >
-                                    <ShowWrapper requiredPermission={Cata_Permissions.ViewTopSoldItems}>
+                                    <ShowWrapper
+                                        requiredPermission={Cata_Permissions.ViewTopSoldItems}
+                                        locked={
+                                            <div ref={setTutorialRef(7)} className="h-full [&>*]:h-full">
+                                                <LockedCard feature="dashboard" tone="catalogue" title="Top items" text="See what sells the most in your store." />
+                                            </div>
+                                        }
+                                    >
                                         <div ref={setTutorialRef(7)} className="h-full [&>*]:h-full">
                                             <CatalogueTopItems
                                                 isDataVisible={effectiveDataVisible}

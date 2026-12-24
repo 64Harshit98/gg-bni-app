@@ -22,7 +22,6 @@ import {
 } from '../../Pages/Settings/BillPaper';
 import PlanLockNote from '../../Components/plan/PlanLockNote';
 import { isLitePlan } from '../../constants/freePlan';
-import { WATERMARK_ALWAYS_ON } from '../../Components/pdfWatermark';
 
 // ─────────────────────────────────────────────────────────────
 // UI-ONLY helpers (styling, icons, preview). No data logic here.
@@ -435,7 +434,7 @@ const CatalogueBillSettings: React.FC = () => {
                 catalogueWhatsappExtraMessage: settings.whatsappExtraMessage,
                 discountDisplayFormat: settings.discountDisplayFormat || 'amount',
                 cataloguePdfColumns: normalizeColumns(settings.pdfColumns),
-                               cataloguePdfExtras: normalizeExtras(settings.pdfExtras),
+                cataloguePdfExtras: normalizeExtras(settings.pdfExtras),
                 cataloguePdfColumnLabels: serializeLabels(settings.columnLabels),
 
                 // Always sync from businessInfo so these stay fresh
@@ -505,7 +504,7 @@ const CatalogueBillSettings: React.FC = () => {
                 case 'bs-print':
                     return { ...prev, printFormat: 'A4', enableDuplicate: false, enableTriplicate: false, enableWatermark: true, discountDisplayFormat: 'amount' };
                 case 'bs-columns':
-                                      return { ...prev, pdfColumns: normalizeColumns(), columnLabels: {} };
+                    return { ...prev, pdfColumns: normalizeColumns(), columnLabels: {} };
                 case 'bs-extras':
                     return { ...prev, pdfExtras: normalizeExtras() };
                 case 'bs-whatsapp':
@@ -600,7 +599,7 @@ const CatalogueBillSettings: React.FC = () => {
         discount: !!base && (settings.discountDisplayFormat ?? 'amount') !== (base.discountDisplayFormat ?? 'amount'),
         columns: !!base && JSON.stringify(normalizeColumns(settings.pdfColumns)) !== JSON.stringify(normalizeColumns(base.pdfColumns)),
         extras: !!base && JSON.stringify(normalizeExtras(settings.pdfExtras)) !== JSON.stringify(normalizeExtras(base.pdfExtras)),
-               labels: !!base && JSON.stringify(normalizeLabels(settings.columnLabels)) !== JSON.stringify(normalizeLabels(base.columnLabels)),
+        labels: !!base && JSON.stringify(normalizeLabels(settings.columnLabels)) !== JSON.stringify(normalizeLabels(base.columnLabels)),
         signature: !!base && sigDirty,
         whatsapp: !!base && (settings.whatsappExtraMessage || '') !== (base.whatsappExtraMessage || ''),
         terms: !!base && settings.termsAndConditions !== base.termsAndConditions,
@@ -612,7 +611,7 @@ const CatalogueBillSettings: React.FC = () => {
     if (chg.triplicate) changeLabels.push('Print 3 copies');
     if (chg.watermark) changeLabels.push('Watermark');
     if (chg.discount) changeLabels.push('Discount display');
-       if (chg.columns || chg.labels) changeLabels.push('Bill columns');
+    if (chg.columns || chg.labels) changeLabels.push('Bill columns');
     if (chg.extras) changeLabels.push('Extra rows');
     if (chg.signature) changeLabels.push('Signature');
     if (chg.whatsapp) changeLabels.push('WhatsApp message');
@@ -621,6 +620,14 @@ const CatalogueBillSettings: React.FC = () => {
 
     const optBg = (changed: boolean) => (changed ? 'bg-orange-50' : '');
     const termsContradict = /goods once sold will not be taken back/i.test(settings.termsAndConditions || '');
+    // Free plan: bills print the standard columns and rows, with no logo and no
+    // terms. The preview and the locked cards show exactly that; choosing them is paid.
+    const freeBill = isLitePlan(currentUser?.plan);
+    const shown: BillSettingsData = freeBill
+        ? { ...settings, pdfColumns: undefined, pdfExtras: undefined, termsAndConditions: '', enableWatermark: true }
+        : settings;
+    const shownBusiness: BusinessInfoData = freeBill ? { ...businessInfo, companyLogo: '' } : businessInfo;
+    const paidSection = (id: string) => freeBill && (id === 'bs-columns' || id === 'bs-extras' || id === 'bs-terms');
 
     return (
         <div className="min-h-full bg-orange-50 text-slate-900 flex flex-col relative">
@@ -629,7 +636,7 @@ const CatalogueBillSettings: React.FC = () => {
             {/* Print-only, full-size sample bill. Rendered in <body> so app layout can't add blank pages */}
             {createPortal(
                 <div className="bs-print-root hidden print:block">
-                    <BillPaper business={businessInfo} settings={settings} />
+                    <BillPaper business={shownBusiness} settings={shown} />
                 </div>,
                 document.body
             )}
@@ -687,6 +694,7 @@ const CatalogueBillSettings: React.FC = () => {
                                 }`}
                         >
                             {sec.label}
+                            {paidSection(sec.id) && <span className="ml-1"><Icon name="lock" size={11} /></span>}
                         </button>
                     ))}
                 </div>
@@ -708,6 +716,7 @@ const CatalogueBillSettings: React.FC = () => {
                         >
                             <Icon name={sec.icon} />
                             {sec.label}
+                            {paidSection(sec.id) && <span className="ml-auto text-slate-400" aria-label="Paid plans"><Icon name="lock" size={13} /></span>}
                             {sec.id === 'bs-business' && fixCount > 0 && (
                                 <small className="ml-auto text-[11px] text-amber-700 font-medium">{fixCount} to fix</small>
                             )}
@@ -934,19 +943,26 @@ const CatalogueBillSettings: React.FC = () => {
                             </div>
                         )}
 
-                        {/* Watermark toggle: hidden while every bill carries the watermark */}
-                        {!WATERMARK_ALWAYS_ON && (
+                        {/* Watermark: paid shops choose; free plan bills always carry it (toggle shown locked) */}
                         <div className={`${OPT} ${optBg(chg.watermark)}`}>
                             <div>
                                 <div className={OPT_T}><Icon name="doc" />Show watermark{chg.watermark && <ChangedTag />}</div>
                                 <div className={OPT_D}>Light &ldquo;SELLAR.IN&rdquo; watermark in the background of printed/PDF bills.</div>
+                                {freeBill && (
+                                    <div className="mt-2">
+                                        <PlanLockNote feature="billLook">Free plan bills always carry the watermark. Turning it off comes with a paid plan.</PlanLockNote>
+                                    </div>
+                                )}
                             </div>
-                            <Toggle
-                                checked={settings.enableWatermark ?? true}
-                                onChange={v => setSettings(prev => ({ ...prev, enableWatermark: v }))}
-                            />
+                            {freeBill ? (
+                                <span inert className="opacity-60"><Toggle checked onChange={() => {}} /></span>
+                            ) : (
+                                <Toggle
+                                    checked={settings.enableWatermark ?? true}
+                                    onChange={v => setSettings(prev => ({ ...prev, enableWatermark: v }))}
+                                />
+                            )}
                         </div>
-                        )}
 
                         {/* Discount display format */}
                         <div className={`${OPT} ${optBg(chg.discount)}`}>
@@ -996,136 +1012,143 @@ const CatalogueBillSettings: React.FC = () => {
                             icon="list"
                             title="Bill columns"
                             sub="Choose which columns print on A4 and A5 bills"
-                            onReset={() => resetSection('bs-columns')}
+                            onReset={freeBill ? undefined : () => resetSection('bs-columns')}
                         />
-                        {(() => {
-                            const cols = normalizeColumns(settings.pdfColumns);
-                            const baseCols = normalizeColumns(base?.pdfColumns);
-                            const defs: ColDef[] = COLUMN_DEFS.filter((c: ColDef) => c.key !== 'image');
-                            const required = defs.filter((c: ColDef) => c.mandatory);
-                            const optional = defs.filter((c: ColDef) => !c.mandatory);
-                            const a4Count = defs.filter((c: ColDef) => cols[c.key]).length;
-                            const a5Count = defs.filter((c: ColDef) => cols[c.key] && A5_COLUMNS.includes(c.key)).length;
-                            const activePreset = COLUMN_PRESETS.find(
-                                p => JSON.stringify(normalizeColumns(p.cols)) === JSON.stringify(cols)
-                            )?.id;
+                        {freeBill && (
+                            <div className="px-3.5 py-3 lg:px-[18px] border-b border-orange-100">
+                                <PlanLockNote feature="billLook">Bills on the free plan print the standard columns. Choosing them comes with a paid plan.</PlanLockNote>
+                            </div>
+                        )}
+                        <div inert={freeBill} className={freeBill ? 'opacity-60 select-none' : undefined}>
+                            {(() => {
+                                const cols = normalizeColumns(shown.pdfColumns);
+                                const baseCols = normalizeColumns(base?.pdfColumns);
+                                const defs: ColDef[] = COLUMN_DEFS.filter((c: ColDef) => c.key !== 'image');
+                                const required = defs.filter((c: ColDef) => c.mandatory);
+                                const optional = defs.filter((c: ColDef) => !c.mandatory);
+                                const a4Count = defs.filter((c: ColDef) => cols[c.key]).length;
+                                const a5Count = defs.filter((c: ColDef) => cols[c.key] && A5_COLUMNS.includes(c.key)).length;
+                                const activePreset = COLUMN_PRESETS.find(
+                                    p => JSON.stringify(normalizeColumns(p.cols)) === JSON.stringify(cols)
+                                )?.id;
 
-                            return (
-                                <div className={`${OPT} ${optBg(chg.columns)}`}>
-                                    <div className={OPT_X}>
-                                        {/* Presets */}
-                                        <div className="grid grid-cols-3 gap-2">
-                                            {COLUMN_PRESETS.map(p => {
-                                                const on = activePreset === p.id;
-                                                return (
-                                                    <button
-                                                        key={p.id}
-                                                        type="button"
-                                                        aria-pressed={on}
-                                                        onClick={() => setSettings(prev => ({ ...prev, pdfColumns: normalizeColumns(p.cols) }))}
-                                                        className={`text-left p-2.5 rounded-sm border ${on
-                                                            ? 'border-2 border-orange-600 p-[9px] bg-orange-50'
-                                                            : 'border-slate-400 bg-white hover:bg-orange-50/60'}`}
-                                                    >
-                                                        <b className="block text-[13px] font-semibold leading-4">{p.label}</b>
-                                                        <small className="hidden sm:block text-[11px] leading-4 text-slate-500 mt-0.5">{p.desc}</small>
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-
-                                        {/* Always printed */}
-                                        <div className="flex flex-wrap items-center gap-1.5">
-                                            <span className="text-[11px] font-semibold tracking-wider uppercase text-slate-500 mr-1">Always printed</span>
-                                            {required.map((c: ColDef) => (
-                                                <span key={c.key} className="inline-flex items-center gap-1 h-7 px-2.5 rounded-sm bg-slate-100 text-slate-500 text-xs font-medium">
-                                                    <Icon name="lock" size={12} />
-                                                    {c.label}
-                                                </span>
-                                            ))}
-                                        </div>
-
-                                        {/* Optional columns */}
-                                        <div>
-                                            <div className="text-[11px] font-semibold tracking-wider uppercase text-slate-500 mb-1.5">Tap to show or hide</div>
-                                            <div className="flex flex-wrap gap-1.5">
-                                                {optional.map((c: ColDef) => {
-                                                    const on = cols[c.key];
-                                                    const changed = !!base && on !== baseCols[c.key];
-                                                    const full = !on && a4Count >= MAX_A4_COLUMNS;
+                                return (
+                                    <div className={`${OPT} ${optBg(chg.columns)}`}>
+                                        <div className={OPT_X}>
+                                            {/* Presets */}
+                                            <div className="grid grid-cols-3 gap-2">
+                                                {COLUMN_PRESETS.map(p => {
+                                                    const on = activePreset === p.id;
                                                     return (
                                                         <button
-                                                            key={c.key}
+                                                            key={p.id}
                                                             type="button"
                                                             aria-pressed={on}
-                                                            disabled={full}
-                                                            title={full
-                                                                ? `Max ${MAX_A4_COLUMNS} columns on A4. Turn off another column first.`
-                                                                : `${c.description}${c.taxOnly ? ' · GST bills only' : ''}${c.a4Only ? ' · A4 only' : ''}`}
-                                                            onClick={() =>
-                                                                setSettings(prev => ({
-                                                                    ...prev,
-                                                                    pdfColumns: { ...normalizeColumns(prev.pdfColumns), [c.key]: !on },
-                                                                }))
-                                                            }
-                                                            className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-sm border text-[13px] font-medium ${on
-                                                                ? 'bg-orange-50 border-orange-600 text-orange-700'
-                                                                : 'bg-white border-slate-400 text-slate-600 hover:bg-orange-50'
-                                                                } ${changed ? 'ring-2 ring-orange-200' : ''} ${full ? 'opacity-45 cursor-not-allowed' : ''}`}
+                                                            onClick={() => setSettings(prev => ({ ...prev, pdfColumns: normalizeColumns(p.cols) }))}
+                                                            className={`text-left p-2.5 rounded-sm border ${on
+                                                                ? 'border-2 border-orange-600 p-[9px] bg-orange-50'
+                                                                : 'border-slate-400 bg-white hover:bg-orange-50/60'}`}
                                                         >
-                                                            {on && <Icon name="check" size={13} strokeWidth={2.5} />}
-                                                            {c.label}
-                                                            {c.a4Only && <span className="text-[9px] font-semibold tracking-wide px-1 rounded-sm bg-slate-200 text-slate-600">A4</span>}
+                                                            <b className="block text-[13px] font-semibold leading-4">{p.label}</b>
+                                                            <small className="hidden sm:block text-[11px] leading-4 text-slate-500 mt-0.5">{p.desc}</small>
                                                         </button>
                                                     );
                                                 })}
                                             </div>
-                                        </div>
 
-                                        {/* Summary */}
-                                        <div className="text-xs text-slate-500">
-                                            <b className="text-slate-700">{a4Count}</b> of {MAX_A4_COLUMNS} columns on A4 · <b className="text-slate-700">{a5Count}</b> on A5.
-                                            {' '}Chips marked <b>A4</b> don't print on A5. Subtotal, GST % and GST Amt print on GST bills only.
-                                        </div>
-                                        {a4Count >= MAX_A4_COLUMNS && (
-                                            <div className={NOTE}>
-                                                <Icon name="info" />
-                                                <span>A4 fits {MAX_A4_COLUMNS} columns at most. To add another one, turn off a column first.</span>
+                                            {/* Always printed */}
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className="text-[11px] font-semibold tracking-wider uppercase text-slate-500 mr-1">Always printed</span>
+                                                {required.map((c: ColDef) => (
+                                                    <span key={c.key} className="inline-flex items-center gap-1 h-7 px-2.5 rounded-sm bg-slate-100 text-slate-500 text-xs font-medium">
+                                                        <Icon name="lock" size={12} />
+                                                        {c.label}
+                                                    </span>
+                                                ))}
                                             </div>
-                                        )}
+
+                                            {/* Optional columns */}
+                                            <div>
+                                                <div className="text-[11px] font-semibold tracking-wider uppercase text-slate-500 mb-1.5">{freeBill ? 'Printed on free plan bills' : 'Tap to show or hide'}</div>
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {optional.map((c: ColDef) => {
+                                                        const on = cols[c.key];
+                                                        const changed = !!base && on !== baseCols[c.key];
+                                                        const full = !on && a4Count >= MAX_A4_COLUMNS;
+                                                        return (
+                                                            <button
+                                                                key={c.key}
+                                                                type="button"
+                                                                aria-pressed={on}
+                                                                disabled={full}
+                                                                title={full
+                                                                    ? `Max ${MAX_A4_COLUMNS} columns on A4. Turn off another column first.`
+                                                                    : `${c.description}${c.taxOnly ? ' · GST bills only' : ''}${c.a4Only ? ' · A4 only' : ''}`}
+                                                                onClick={() =>
+                                                                    setSettings(prev => ({
+                                                                        ...prev,
+                                                                        pdfColumns: { ...normalizeColumns(prev.pdfColumns), [c.key]: !on },
+                                                                    }))
+                                                                }
+                                                                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-sm border text-[13px] font-medium ${on
+                                                                    ? 'bg-orange-50 border-orange-600 text-orange-700'
+                                                                    : 'bg-white border-slate-400 text-slate-600 hover:bg-orange-50'
+                                                                    } ${changed ? 'ring-2 ring-orange-200' : ''} ${full ? 'opacity-45 cursor-not-allowed' : ''}`}
+                                                            >
+                                                                {on && <Icon name="check" size={13} strokeWidth={2.5} />}
+                                                                {c.label}
+                                                                {c.a4Only && <span className="text-[9px] font-semibold tracking-wide px-1 rounded-sm bg-slate-200 text-slate-600">A4</span>}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+
+                                            {/* Summary */}
+                                            <div className="text-xs text-slate-500">
+                                                <b className="text-slate-700">{a4Count}</b> of {MAX_A4_COLUMNS} columns on A4 · <b className="text-slate-700">{a5Count}</b> on A5.
+                                                {' '}Chips marked <b>A4</b> don't print on A5. Subtotal, GST % and GST Amt print on GST bills only.
+                                            </div>
+                                            {!freeBill && a4Count >= MAX_A4_COLUMNS && (
+                                                <div className={NOTE}>
+                                                    <Icon name="info" />
+                                                    <span>A4 fits {MAX_A4_COLUMNS} columns at most. To add another one, turn off a column first.</span>
+                                                </div>
+                                            )}
+                                        </div>
                                     </div>
-                                </div>
-                            );
-                        })()}
-                                           <div className={SUBH}>Column names</div>
-                        <div className={`${OPT} ${optBg(chg.labels)}`}>
-                            <div className={OPT_X}>
-                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                                    {COLUMN_DEFS.filter((c: ColDef) => {
-                                        if (NON_RENAMABLE.includes(c.key)) return false;
-                                        // Catalogue A4 has a fixed layout without an HSN column
-                                        if (settings.printFormat !== 'A5') return c.key !== 'hsn';
-                                        if (c.key === 'image' || !A5_COLUMNS.includes(c.key)) return false;
-                                        return normalizeColumns(settings.pdfColumns)[c.key] || c.key === 'salePrice';
-                                    }).map((c: ColDef) => (
-                                        <label key={c.key} className="grid gap-1 min-w-0 text-xs font-medium text-slate-600">
-                                            {c.label}
-                                            <input
-                                                type="text"
-                                                value={settings.columnLabels?.[c.key] || ''}
-                                                placeholder={c.label}
-                                                maxLength={MAX_LABEL_LENGTH}
-                                                onChange={e => {
-                                                    const value = cleanLabel(e.target.value);
-                                                    setSettings(prev => ({ ...prev, columnLabels: { ...prev.columnLabels, [c.key]: value } }));
-                                                }}
-                                                className="h-9 w-full min-w-0 px-2.5 rounded-sm border border-slate-400 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline focus:outline-2 focus:outline-orange-600"
-                                            />
-                                        </label>
-                                    ))}
-                                </div>
-                                <div className="text-xs text-slate-500">
-                                    Leave a field blank to use the default name. English characters only.
+                                );
+                            })()}
+                            <div className={SUBH}>Column names</div>
+                            <div className={`${OPT} ${optBg(chg.labels)}`}>
+                                <div className={OPT_X}>
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                        {COLUMN_DEFS.filter((c: ColDef) => {
+                                            if (NON_RENAMABLE.includes(c.key)) return false;
+                                            // Catalogue A4 has a fixed layout without an HSN column
+                                            if (settings.printFormat !== 'A5') return c.key !== 'hsn';
+                                            if (c.key === 'image' || !A5_COLUMNS.includes(c.key)) return false;
+                                            return normalizeColumns(settings.pdfColumns)[c.key] || c.key === 'salePrice';
+                                        }).map((c: ColDef) => (
+                                            <label key={c.key} className="grid gap-1 min-w-0 text-xs font-medium text-slate-600">
+                                                {c.label}
+                                                <input
+                                                    type="text"
+                                                    value={settings.columnLabels?.[c.key] || ''}
+                                                    placeholder={c.label}
+                                                    maxLength={MAX_LABEL_LENGTH}
+                                                    onChange={e => {
+                                                        const value = cleanLabel(e.target.value);
+                                                        setSettings(prev => ({ ...prev, columnLabels: { ...prev.columnLabels, [c.key]: value } }));
+                                                    }}
+                                                    className="h-9 w-full min-w-0 px-2.5 rounded-sm border border-slate-400 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline focus:outline-2 focus:outline-orange-600"
+                                                />
+                                            </label>
+                                        ))}
+                                    </div>
+                                    <div className="text-xs text-slate-500">
+                                        Leave a field blank to use the default name. English characters only.
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -1138,45 +1161,52 @@ const CatalogueBillSettings: React.FC = () => {
                             tint="green"
                             title="Totals & payment rows"
                             sub="Choose which extra rows print below the items"
-                            onReset={() => resetSection('bs-extras')}
+                            onReset={freeBill ? undefined : () => resetSection('bs-extras')}
                         />
-                        {(() => {
-                            const ex = normalizeExtras(settings.pdfExtras);
-                            const exBase = normalizeExtras(base?.pdfExtras);
-                            const fmtKey = settings.printFormat === 'A5' ? 'A5' : 'A4';
-                            const defs = EXTRA_DEFS.filter(d => d.formats.includes(fmtKey));
-                            return (
-                                <div className={`${OPT} ${optBg(chg.extras)}`}>
-                                    <div className={OPT_X}>
-                                        <div className="flex flex-wrap gap-1.5">
-                                            {defs.map(d => (
-                                                <Chip
-                                                    key={d.key}
-                                                    on={ex[d.key]}
-                                                    changed={!!base && ex[d.key] !== exBase[d.key]}
-                                                    label={d.label}
-                                                    title={d.description}
-                                                    onClick={() =>
-                                                        setSettings(prev => ({
-                                                            ...prev,
-                                                            pdfExtras: { ...normalizeExtras(prev.pdfExtras), [d.key]: !ex[d.key] },
-                                                        }))
-                                                    }
-                                                />
-                                            ))}
-                                        </div>
-                                        <ul className="grid gap-0.5 text-xs text-slate-500 m-0 p-0 list-none">
-                                            {defs.map(d => (
-                                                <li key={d.key}><b className="text-slate-700">{d.label}</b> · {d.description}</li>
-                                            ))}
-                                        </ul>
-                                        <div className="text-xs text-slate-500">
-                                            Only the rows that apply to <b>{fmtKey}</b> bills are listed. A row also needs data to print (for example, no due means no due row).
+                        {freeBill && (
+                            <div className="px-3.5 py-3 lg:px-[18px] border-b border-orange-100">
+                                <PlanLockNote feature="billLook">Bills on the free plan print the standard rows. Choosing them comes with a paid plan.</PlanLockNote>
+                            </div>
+                        )}
+                        <div inert={freeBill} className={freeBill ? 'opacity-60 select-none' : undefined}>
+                            {(() => {
+                                const ex = normalizeExtras(shown.pdfExtras);
+                                const exBase = normalizeExtras(base?.pdfExtras);
+                                const fmtKey = settings.printFormat === 'A5' ? 'A5' : 'A4';
+                                const defs = EXTRA_DEFS.filter(d => d.formats.includes(fmtKey));
+                                return (
+                                    <div className={`${OPT} ${optBg(chg.extras)}`}>
+                                        <div className={OPT_X}>
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {defs.map(d => (
+                                                    <Chip
+                                                        key={d.key}
+                                                        on={ex[d.key]}
+                                                        changed={!!base && ex[d.key] !== exBase[d.key]}
+                                                        label={d.label}
+                                                        title={d.description}
+                                                        onClick={() =>
+                                                            setSettings(prev => ({
+                                                                ...prev,
+                                                                pdfExtras: { ...normalizeExtras(prev.pdfExtras), [d.key]: !ex[d.key] },
+                                                            }))
+                                                        }
+                                                    />
+                                                ))}
+                                            </div>
+                                            <ul className="grid gap-0.5 text-xs text-slate-500 m-0 p-0 list-none">
+                                                {defs.map(d => (
+                                                    <li key={d.key}><b className="text-slate-700">{d.label}</b> · {d.description}</li>
+                                                ))}
+                                            </ul>
+                                            <div className="text-xs text-slate-500">
+                                                Only the rows that apply to <b>{fmtKey}</b> bills are listed. A row also needs data to print (for example, no due means no due row).
+                                            </div>
                                         </div>
                                     </div>
-                                </div>
-                            );
-                        })()}
+                                );
+                            })()}
+                        </div>
                     </section>
 
                     {/* SECTION 4: Digital signature */}
@@ -1289,7 +1319,7 @@ const CatalogueBillSettings: React.FC = () => {
                             icon="list"
                             title="Terms & conditions"
                             sub="Printed at the bottom of every bill"
-                            onReset={() => resetSection('bs-terms')}
+                            onReset={freeBill ? undefined : () => resetSection('bs-terms')}
                         />
                         <div className={`${OPT} ${optBg(chg.terms)}`}>
                             <div className={OPT_X}>
@@ -1322,8 +1352,8 @@ const CatalogueBillSettings: React.FC = () => {
                 {/* Live preview — right column on wide screens, last card on smaller ones */}
                 <aside className="lg:col-start-2 xl:col-start-3 xl:row-start-1 xl:sticky xl:top-[84px] xl:self-start min-w-0">
                     <BillPreview
-                        business={businessInfo}
-                        settings={settings}
+                        business={shownBusiness}
+                        settings={shown}
                         gstinBad={gstinBad}
                         onPrintTest={handlePrintTestBill}
                     />

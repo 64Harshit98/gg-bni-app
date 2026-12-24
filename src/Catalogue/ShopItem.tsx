@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Plus, Send, Pin, Download, Loader2, ArrowLeft, ChevronDown, Pencil } from 'lucide-react';
+import { Plus, Send, Pin, Download, Loader2, ArrowLeft, ChevronDown, Pencil, Lock } from 'lucide-react';
 import type { CatalogueSalesSettings } from '../Catalogue/Settings/CatalogueSalesSetting';
 import { ROUTES, productPageBuilderPath } from '../constants/routes.constants';
 import { useAuth, useDatabase } from '../context/auth-context';
@@ -17,6 +17,7 @@ import { Cata_Permissions } from './enum/cata_permissions.enum';
 import { Photo, Sheet, Tag, btnClass } from './storefront/StoreUI';
 import { findItemGroup, itemInGroup, productPageUrl, roundToInterval, type PriceRounding } from './storefront/storefront.utils';
 import { freeLiveSlotsLeft, isLitePlan, LIVE_LIMIT_MESSAGE } from '../constants/freePlan';
+import UsageMeter from '../Components/plan/UsageMeter';
 import UpgradePrompt from '../Components/plan/UpgradePrompt';
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -187,6 +188,7 @@ const MyShop: React.FC = () => {
     const highlightTrigger = location.state?.trigger;
     const { groupId } = useParams<{ groupId: string }>();
     const { currentUser, loading: authLoading, hasCataloguePermission } = useAuth();
+    const isLite = isLitePlan(currentUser?.plan); // the free plan locks the PDF
         const canEditItems = hasCataloguePermission(Cata_Permissions.EditItems);
     const companyId = currentUser?.companyId;
     const { businessName: companyName, loading: _nameLoading } = useBusinessName(companyId);
@@ -830,8 +832,8 @@ const MyShop: React.FC = () => {
                     <h1 className={cx('truncate text-xl font-semibold tracking-tight md:text-2xl', isUncategorized && 'italic')}>{currentCategoryName}</h1>
                 </div>
                 <button type="button" onClick={handleDownloadPDF} disabled={filteredItems.length === 0 || isGeneratingPDF} aria-label="Download PDF of this category"
-                    className={cx(btnClass('secondary'), 'w-10 px-0! md:w-auto md:px-4!')}>
-                    {isGeneratingPDF ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+                    className={cx(btnClass('secondary'), 'w-10 px-0! md:w-auto md:px-4!', isLite && 'opacity-60')}>
+                    {isLite ? <Lock className="size-4" /> : isGeneratingPDF ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
                     <span className="hidden md:inline">{isGeneratingPDF ? 'Making PDF…' : 'PDF'}</span>
                 </button>
                 <ShowWrapper requiredPermission={Cata_Permissions.ManageItems}>
@@ -842,6 +844,8 @@ const MyShop: React.FC = () => {
             </header>
 
             <div className="grid gap-4 px-4 md:px-6">
+                <UsageMeter kind="live" liveCount={allItems.filter(i => i.isListed === true).length} />
+
                 {/* --- Live all products in this category --- */}
                                 <ShowWrapper requiredPermission={Cata_Permissions.EditItems}>
                     <div className="flex items-center gap-3 rounded-sm border border-sf-line bg-white p-4 shadow-sf-card md:gap-4 md:px-5">

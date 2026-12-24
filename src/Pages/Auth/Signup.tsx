@@ -36,6 +36,8 @@ const EMAIL_TAKEN = 'This email already has a Sellar account. Log in instead, or
 const PHONE_TAKEN = 'This number already has a Sellar account. Log in, or reset your password with it on WhatsApp.';
 // A verified number stays good for a while, so going back and forth doesn't resend codes.
 const OTP_REUSE_MS = 50 * 60 * 1000;
+// Sign-up doesn't ask for a WhatsApp code for now. Must match SIGNUP_OTP_ENABLED in functions/lib/index.js.
+const SIGNUP_OTP_ENABLED: boolean = false;
 
 type FieldKey = 'fullName' | 'phoneNumber' | 'email' | 'password' | 'confirmPassword';
 type FieldErrors = Partial<Record<FieldKey, string>>;
@@ -201,6 +203,12 @@ const SignUpPage: React.FC = () => {
       setCheckingNext(false);
       setErrors((prev) => ({ ...prev, phoneNumber: PHONE_TAKEN }));
       document.getElementById('phoneNumber')?.focus();
+      return;
+    }
+
+    if (!SIGNUP_OTP_ENABLED) {
+      setCheckingNext(false);
+      await goToStepTwo(address, null);
       return;
     }
 

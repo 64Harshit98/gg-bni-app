@@ -34,6 +34,7 @@ import type { Item } from '../../constants/models';
 import UpgradePrompt from '../../Components/plan/UpgradePrompt';
 import { ITEM_LIMIT_MESSAGE, freeItemSlotsLeft, isLitePlan } from '../../constants/freePlan';
 import { usePlanUsage } from '../../lib/planUsage';
+import UsageMeter from '../../Components/plan/UsageMeter';
 
 const UNASSIGNED_GROUP_NAME = 'Uncategorized';
 const PAGE_SIZE = 100;
@@ -462,6 +463,13 @@ const ManageItems: React.FC = () => {
       </div>
 
       <div className="flex-1 px-3 pb-20 pt-4 md:px-6 md:pb-8 md:pt-5">
+          {planUsage.isLite && (
+            <div className="mb-4 grid gap-2.5 md:grid-cols-2 md:gap-3">
+              <UsageMeter kind="items" tone="catalogue" />
+              <UsageMeter kind="live" liveCount={items.filter((i) => i.isListed === true).length} />
+            </div>
+          )}
+
           {/* -------------------- FILTERS -------------------- */}
           <div className="mb-3 flex flex-col gap-2.5 md:flex-row md:items-center">
             <div className="relative md:w-72">

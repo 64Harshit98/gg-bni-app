@@ -80,7 +80,7 @@ const SuperAdminWhatsapp: React.FC = () => {
 
   const [sharedForm, setSharedForm] = useState({
     snaptoApiKey: '', snaptoPhoneId: '', whatsappNumber: '', templateName: '',
-    reminderTemplateName: '', stockAlertTemplateName: '', renewalTemplateName: '', otpTemplateName: '', language: 'en',
+    reminderTemplateName: '', stockAlertTemplateName: '', renewalTemplateName: '', otpTemplateName: '', alertTemplateName: '', alertPhone: '', language: 'en',
   });
   const [sharedOpen, setSharedOpen] = useState(false);
   const [sharedSaving, setSharedSaving] = useState(false);
@@ -105,7 +105,8 @@ const SuperAdminWhatsapp: React.FC = () => {
           setSharedForm({
             snaptoApiKey: s.snaptoApiKey || '', snaptoPhoneId: s.snaptoPhoneId || '', whatsappNumber: s.whatsappNumber || '', templateName: s.templateName || '',
             reminderTemplateName: s.reminderTemplateName || '', stockAlertTemplateName: s.stockAlertTemplateName || '',
-            renewalTemplateName: s.renewalTemplateName || '', otpTemplateName: s.otpTemplateName || '', language: s.language || 'en',
+            renewalTemplateName: s.renewalTemplateName || '', otpTemplateName: s.otpTemplateName || '',
+            alertTemplateName: s.alertTemplateName || '', alertPhone: s.alertPhone || '', language: s.language || 'en',
           });
         }
         setSharedLoaded(true);
@@ -260,14 +261,18 @@ const SuperAdminWhatsapp: React.FC = () => {
             <Field label="Invoice / order template"><input className={inputCls} value={sharedForm.templateName} onChange={e => setSharedForm(p => ({ ...p, templateName: e.target.value }))} /></Field>
             <Field label="Payment reminder template"><input className={inputCls} value={sharedForm.reminderTemplateName} onChange={e => setSharedForm(p => ({ ...p, reminderTemplateName: e.target.value }))} /></Field>
             <Field label="Stock alert template"><input className={inputCls} value={sharedForm.stockAlertTemplateName} onChange={e => setSharedForm(p => ({ ...p, stockAlertTemplateName: e.target.value }))} /></Field>
-            <Field label="Subscription renewal template" hint="Used by “Remind”. {{1}} owner name, {{2}} plan, {{3}} “expires on …” / “expired on …”">
+            <Field label="Subscription renewal template" hint="Used by “Remind” and the automatic reminders 15, 7, 3 and 1 days before a plan ends. {{1}} owner name, {{2}} plan, {{3}} “expires on …” / “expired on …”">
               <input className={inputCls} value={sharedForm.renewalTemplateName} onChange={e => setSharedForm(p => ({ ...p, renewalTemplateName: e.target.value }))} />
             </Field>
-            {TIER_OTP_ENABLED && (
-              <Field label="Customer tier OTP template" hint="WhatsApp “Authentication” template. {{1}} = the 6-digit code.">
-                <input className={inputCls} value={sharedForm.otpTemplateName} onChange={e => setSharedForm(p => ({ ...p, otpTemplateName: e.target.value }))} />
-              </Field>
-            )}
+            <Field label="WhatsApp code template" hint="For “Forgot password” by WhatsApp. An “Authentication” template. {{1}} = the 6-digit code.">
+              <input className={inputCls} value={sharedForm.otpTemplateName} onChange={e => setSharedForm(p => ({ ...p, otpTemplateName: e.target.value }))} />
+            </Field>
+            <Field label="Alert template" hint="Hot leads and data exports, sent to the shop's agent or Sellar's team. {{1}} shop, {{2}} what happened, {{3}} shop's phone">
+              <input className={inputCls} value={sharedForm.alertTemplateName} onChange={e => setSharedForm(p => ({ ...p, alertTemplateName: e.target.value }))} />
+            </Field>
+            <Field label="Sellar team's alert number" hint="WhatsApp number that gets alerts for shops with no agent.">
+              <input className={inputCls} inputMode="tel" value={sharedForm.alertPhone} onChange={e => setSharedForm(p => ({ ...p, alertPhone: e.target.value }))} />
+            </Field>
           </div>
           <div className="flex justify-end mt-4"><Btn variant="primary" onClick={saveShared} disabled={sharedSaving || !sharedLoaded}>{sharedSaving ? 'Saving…' : 'Save shared config'}</Btn></div>
         </Card>

@@ -16,9 +16,155 @@ service cloud.firestore {
       return isCompanyMember(companyId) && request.auth.uid == userId;
     }
 
+    // --- Roles inside a company ---
+    // Read from the member's user doc, not the login token: the token keeps the
+    // role the account was created with, even after the owner changes it.
+    function memberRole(companyId) {
+      return get(/databases/$(database)/documents/companies/$(companyId)/users/$(request.auth.uid)).data.get('role', '');
+    }
+
+    function isOwner(companyId) {
+      return isCompanyMember(companyId)
+        && (companyData(companyId).get('ownerUID', '') == request.auth.uid
+          || memberRole(companyId) in ['Owner', 'owner']);
+    }
+
+    // Whether the owner gave the member's role `permission`, on the Permissions
+    // page (`permissions`) or its catalogue twin (`cata_permissions`). Old docs
+    // hold the list as a JSON string.
+    function roleHas(companyId, collection, permission) {
+      let perms = get(/databases/$(database)/documents/companies/$(companyId)/$(collection)/$(memberRole(companyId))).data.get('allowedPermissions', []);
+      return perms is list ? permission in perms : perms.matches('.*"' + permission + '".*');
+    }
+
+    function canManage(companyId, collection, permission) {
+      return isOwner(companyId) || (isCompanyMember(companyId) && roleHas(companyId, collection, permission));
+    }
+
+    // --- Plan helpers (Enterprise Lite = free plan) ---
+    // FREE_LIMITS: 50 bills / 10 orders a month, 100 items. Keep in step with
+    // src/constants/freePlan.ts.
+    function companyData(companyId) {
+      return get(/databases/$(database)/documents/companies/$(companyId)).data;
+    }
+
+    function isLite(companyId) {
+      return companyData(companyId).get('pack', '') == 'enterprise_lite';
+    }
+
+    // Billing stays open on the free plan and on a paid plan that hasn't run
+    // out. A suspended company (validity 'inactive') can't bill. Companies
+    // with no readable expiry are left alone rather than locked by a rule.
+    function planLive(companyId) {
+      let c = companyData(companyId);
+      let exp = c.get('expiryDate', null);
+      return c.get('validity', 'active') != 'inactive'
+        && (c.get('pack', '') == 'enterprise_lite' || !(exp is timestamp) || exp > request.time);
+    }
+
+    // "2027-01": the IST calendar month of `t`. Mirrors istMonthKey() in src/lib/planUsage.ts.
+    function monthKeyAt(t) {
+      let ist = t + duration.value(330, 'm');
+      return string(ist.year()) + '-' + (ist.month() < 10 ? '0' : '') + string(ist.month());
+    }
+
+    // The month key a client wrote: this IST month, or the one either side
+    // within a day, so a phone clock that is a little off can still bill.
+    function isUsageMonth(key) {
+      return key == monthKeyAt(request.time)
+        || key == monthKeyAt(request.time - duration.value(1, 'd'))
+        || key == monthKeyAt(request.time + duration.value(1, 'd'));
+    }
+
+    function usagePath(companyId, key) {
+      return /databases/$(database)/documents/companies/$(companyId)/usage/$(key);
+    }
+
+    // This write moved usage/{key}.{field} up by exactly one, and it is still within `limit`.
+    function usageBumped(companyId, key, field, limit) {
+      let before = exists(usagePath(companyId, key)) ? get(usagePath(companyId, key)).data.get(field, 0) : 0;
+      let after = getAfter(usagePath(companyId, key)).data.get(field, 0);
+      return isUsageMonth(key) && after == before + 1 && after <= limit;
+    }
+
+    function itemsBelowLimit(companyId) {
+      let totals = /databases/$(database)/documents/companies/$(companyId)/usage/totals;
+      return !exists(totals) || get(totals).data.get('items', 0) < 100;
+    }
+
+    // A usage counter may stay the same or go up by one; it never goes down.
+    function usageStep(field) {
+      let before = resource == null ? 0 : resource.data.get(field, 0);
+      let after = request.resource.data.get(field, 0);
+      return after == before || after == before + 1;
+    }
+
+    function usageSame(field) {
+      let before = resource == null ? 0 : resource.data.get(field, 0);
+      return request.resource.data.get(field, 0) == before;
+    }
+
+    // Collections with their own rules below. The catch-all at the bottom
+    // must not grant members a second, looser way to write them.
+    function hasOwnRules(collection) {
+      return collection in ['sales', 'items', 'Orders', 'usage', 'heldOrders',
+        'users', 'permissions', 'cata_permissions'];
+    }
+
     // --- Master Admin Access ---
     match /{document=**} {
+      allow read, write: if request.auth.uid == "6vwZ1HRqX7VSnh5KP4JW0TKeuZm2";
       allow read, write: if request.auth.uid == "1AKioGfop8PmHhry6uXOz8Rw6qT2";
+      }
+    // Tier, balances and code are set by Cloud Functions and super admins. A
+    // partner starts at zero and can change only their own payout and contact details.
+    match /agents/{userId} {
+      allow read: if isAuthenticated() && request.auth.uid == userId;
+      allow create: if isAuthenticated() && request.auth.uid == userId
+        && request.resource.data.get('unpaidBalance', 0) == 0
+        && request.resource.data.get('totalEarned', 0) == 0
+        && request.resource.data.get('minPayoutLimit', 500) == 500
+        && request.resource.data.get('tier', 'Bronze') == 'Bronze'
+        && request.resource.data.get('role', '') in ['agent', 'agency'];
+      allow update: if isAuthenticated() && request.auth.uid == userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'upiId', 'hasPendingRequest', 'name', 'phoneNumber', 'address', 'photoURL'
+        ]);
+    }
+    // Devices a partner logs in on, to flag shops they sign up from their own phone.
+    // Read by Cloud Functions only.
+    match /partnerDevices/{userId} {
+      allow create, update: if isAuthenticated() && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['deviceIds', 'updatedAt'])
+        && request.resource.data.deviceIds is list && request.resource.data.deviceIds.size() <= 50;
+    }
+    match /commissions/{commissionId} {
+      allow read: if request.auth != null && resource.data.agentId == request.auth.uid;
+    }
+
+    match /payoutRequests/{requestId} {
+      // Only for themselves, and never more than they are owed.
+      allow create: if isAuthenticated() && request.resource.data.agentId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.amount > 0
+        && request.resource.data.amount <= get(/databases/$(database)/documents/agents/$(request.auth.uid)).data.get('unpaidBalance', 0);
+      allow read: if request.auth != null && resource.data.agentId == request.auth.uid;
+    }
+
+    // Hot leads and export alerts. Sellar's team reads them in Super admin; a
+    // partner sees only their own. Written by Cloud Functions.
+    // `flags` (fraud checks) has no rule: super admins only.
+    match /alerts/{alertId} {
+      allow read: if isAuthenticated() && resource.data.assignee == 'agent' && resource.data.agentId == request.auth.uid;
+      // "Called" ticks it off; nothing else about it can change.
+      allow update: if isAuthenticated() && resource.data.assignee == 'agent' && resource.data.agentId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneAt'])
+        && request.resource.data.status == 'done';
+    }
+
+    match /manualLeads/{leadId} {
+      allow create: if request.auth != null && request.resource.data.agencyId == request.auth.uid;
+      allow read, update, delete: if request.auth != null && resource.data.agencyId == request.auth.uid;
     }
 
     // --- Public Leads (Sign Up) ---
@@ -35,17 +181,59 @@ service cloud.firestore {
     match /companies/{companyId} {
       
       // Default rule: Must be a member to read/update the company doc itself
-      allow read: if isCompanyMember(companyId);
-      allow update: if isCompanyMember(companyId);
+      allow read: if true;
+      // Plan, expiry, referral and ownership fields are written only by Cloud
+      // Functions (payments, sign-up, migration) and super admins (bypass above).
+      // ownerPhoneNumber is one of them: password reset by WhatsApp trusts it.
+      allow update: if isCompanyMember(companyId)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'pack', 'expiryDate', 'isTrial', 'validity', 'hasPaid', 'paidAt', 'planTerm',
+          'referralDetails', 'referralCredits', 'lastCommissionPaidAt', 'accountOwner',
+          'ownerUID', 'ownerPhoneNumber',
+          'freeAfterTrialAt', 'trialEndedAt', 'movedToFreeAt', 'previousPack', 'previousExpiryDate'
+        ]);
+      allow read: if request.auth != null && resource.data.referralDetails.referrerId == request.auth.uid;
 
       // =========================================================
       // PUBLIC READ ACCESS (For QR Bill Download)
       // =========================================================
       
       // 1. Sales: Public needs to read the invoice details
-      match /sales/{document=**} {
+      // A new bill needs a live plan. On the free plan it must also bump
+      // usage/{month}.sales by one in the same write, up to 50 a month.
+      match /sales/{saleId} {
+        allow read: if true;
+        allow create: if isCompanyMember(companyId) && planLive(companyId)
+          && (!isLite(companyId)
+            || usageBumped(companyId, request.resource.data.get('usageMonth', ''), 'sales', 50));
+        allow update, delete: if isCompanyMember(companyId);
+      }
+      // {sub} matters: "/sales/{saleId}/{rest=**}" also matches the bill itself,
+      // which let members skip the limits above.
+      match /sales/{saleId}/{sub}/{rest=**} {
         allow read: if true;
         allow write: if isCompanyMember(companyId);
+      }
+
+      // Monthly usage counters (free plan). Counts are not private; the public
+      // checkout reads and bumps the order counters inside its transaction.
+      // Only members move the bill counters. Nothing ever goes down.
+      // usage/totals (item count) is kept by Cloud Functions only.
+      match /usage/{key} {
+        allow read: if true;
+        allow create, update: if key != 'totals'
+          && request.resource.data.keys().hasOnly(['sales', 'salesDeleted', 'orders', 'heldOrders', 'updatedAt'])
+          && usageStep('sales') && usageStep('salesDeleted') && usageStep('orders') && usageStep('heldOrders')
+          && (isCompanyMember(companyId) || (usageSame('sales') && usageSame('salesDeleted')));
+        allow delete: if false;
+      }
+
+      // Orders past a free shop's 10 a month. Nobody can read them, the owner
+      // included, until an upgrade moves them into Orders (Cloud Function).
+      match /heldOrders/{orderId} {
+        allow create: if isLite(companyId)
+          && usageBumped(companyId, request.resource.data.get('usageMonth', ''), 'heldOrders', 1000000);
+        allow read, update, delete: if false;
       }
 
       // 3. Business Info: Public needs Company Address/Logo for the PDF header
@@ -59,11 +247,13 @@ service cloud.firestore {
         allow read: if true;
         allow write: if isCompanyMember(companyId);
       }
-             match /settings/bill {
+      match /settings/bill {
         allow read: if true;
         allow write: if isCompanyMember(companyId);
       }
-      // =========================
+      match /settings/{document=**} {
+          allow read: if true; 
+      }
       
       // =========================================================
       // AUTHENTICATED ONLY SECTIONS
@@ -71,8 +261,20 @@ service cloud.firestore {
 
       match /users/{userId} {
         allow read: if isCompanyMember(companyId);
-        allow create, update: if isSelf(companyId, userId);
-        allow delete: if false;
+        // Everyone edits their own profile. A role can be changed only by the owner,
+        // or by a role with "Manage users", which can't touch or make an owner.
+        // Accounts are added and removed by Cloud Functions.
+        allow update: if isCompanyMember(companyId)
+          && ((request.auth.uid == userId && !roleFieldsChanged())
+            || isOwner(companyId)
+            || (roleHas(companyId, 'permissions', 'ManageUsers')
+              && !(resource.data.get('role', '') in ['Owner', 'owner'])
+              && !(request.resource.data.get('role', '') in ['Owner', 'owner'])));
+        allow create, delete: if false;
+
+        function roleFieldsChanged() {
+          return request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'companyId', 'disabledByFreePlan']);
+        }
       }
       
       match /users/{userId}/artifacts/{appId}/{collectionId}/{document=**} {
@@ -100,15 +302,47 @@ service cloud.firestore {
       // Public can read items that are listed
       match /items/{itemId} {
         allow read: if true;
-        // Allows public to decrement stock but NOT change price/name
-        allow update: if true; 
-        allow write: if isCompanyMember(companyId);
+        // The public checkout lowers stock; it may change nothing else.
+        allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'updatedAt']);
+        allow update, delete: if isCompanyMember(companyId);
+        // Free plan: 100 items (usage/totals is kept by Cloud Functions).
+        allow create: if isCompanyMember(companyId) && (!isLite(companyId) || itemsBelowLimit(companyId));
       }
 
-      // 2. Orders: Public needs to CREATE, READ, and DELETE (for upcoming orders)
+      // 2. Orders: the public checkout creates them; only the shop sees them.
+      // On the free plan a customer can place a confirmed order only (no
+      // Upcoming carts), and it must bump usage/{month}.orders, up to 10.
+      // Orders the shop enters itself don't count.
       match /Orders/{orderId} {
-        allow create, read, delete: if true; 
-        allow update: if true; 
+        allow read, update, delete: if isCompanyMember(companyId);
+        // A visitor's cart is kept as one draft, "upcoming_{their key}". The public
+        // page reads, updates and removes that draft and no other order; once the
+        // shop confirms it, it is the shop's.
+        allow get, delete: if isDraftId() && (resource == null || resource.data.get('status', '') == 'Upcoming');
+        allow update: if isDraftId() && resource.data.get('status', '') == 'Upcoming'
+          && request.resource.data.get('status', '') == 'Upcoming';
+        allow create: if isCompanyMember(companyId)
+          || (request.resource.data.get('status', '') in ['Confirmed', 'Upcoming']
+            && (!isLite(companyId)
+              || (request.resource.data.get('status', '') != 'Upcoming'
+                && usageBumped(companyId, request.resource.data.get('usageMonth', ''), 'orders', 10))));
+
+        function isDraftId() {
+          return orderId.matches('upcoming_.*');
+        }
+      }
+
+      // 2b. Customers: same collection Sales writes to (staff-side, already
+      // covered by isCompanyMember via the catch-all below). Checkout is a
+      // public, unauthenticated storefront just like Orders/items above, so
+      // it needs the same public create/update here to upsert its own
+      // customer record when an order is placed. Delete stays restricted to
+      // company members — a public checkout has no reason to delete a
+      // customer record.
+      match /customers/{customerId} {
+        allow read: if true;
+        allow create, update: if true;
+        allow delete: if isCompanyMember(companyId);
       }
 
       // 3. Catalogue Settings: Ensure this is EXACTLY like this
@@ -117,24 +351,58 @@ service cloud.firestore {
         allow update: if true; // CRITICAL for the transaction to increment voucher
       }
       
-      // 4. Notify Requests: You'll need this for the "Notify Me" button
+            // 4. Notify Requests: You'll need this for the "Notify Me" button.
+      // Customer requests are a paid feature: a free store takes none, since its shop can't open them.
       match /NotifyRequests/{requestId} {
-        allow read, create, update: if true;
+        allow read: if true;
+        allow create, update: if !isLite(companyId);
+      }
+
+      // Order number registry: one doc per used order number.
+      // Public checkout must read (check if taken) and create (reserve).
+      // Never update/delete from clients, so a used number can't be freed.
+      match /orderInvoiceRegistry/{key} {
+        allow read: if true;
+        allow create: if true;
+        allow update, delete: if false;
       }
       
-      // Public can read item groups (categories)
+            // Public can read item groups (categories)
       match /itemGroups/{groupId} {
         allow read: if true;
+      }
+
+      // Add-on library: customers read it to show add-on choices on product pages
+      match /addOnTemplates/{templateId} {
+        allow read: if true;
+        allow write: if isCompanyMember(companyId);
       }
       
       match /AuthorizedUser/{userId} {
         allow read: if true;
         allow create: if true;
       }
+      match/BulkQuoteRequests/{documnet=**}{
+      allow read: if true;
+        allow create: if !isLite(companyId);
+      }
+      match/reffarals/{documnet=**}{
+      allow read: if true;
+        allow create: if true;
+      }
+      match/PersonalizationRequests/{documnet=**}{
+      allow read: if true;
+        allow create: if !isLite(companyId);
+      }
       
+      // Who can do what. Changed by the owner, or a role given that permission.
       match /permissions/{role} {
          allow read: if isCompanyMember(companyId);
-         allow write: if isCompanyMember(companyId); 
+         allow write: if canManage(companyId, 'permissions', 'SetPermissions');
+      }
+      match /cata_permissions/{role} {
+         allow read: if isCompanyMember(companyId);
+         allow write: if canManage(companyId, 'cata_permissions', 'ManagePermissions');
       }
 
       // Purchases remain private
@@ -142,11 +410,88 @@ service cloud.firestore {
         allow read, write: if isCompanyMember(companyId);
       }
 
-      // Catch-all for any other collections not explicitly listed above
-      match /{collection}/{docId} {
+      // Customer-wise fixed discounts and the supplier price book (last rate per
+      // item) are private pricing data — kept OFF the public customers/suppliers
+      // docs on purpose. Company members only.
+      match /customerPricing/{customerId} {
         allow read, write: if isCompanyMember(companyId);
       }
+      // Customer tiers (Gold / Silver …): shared discount rules, members only.
+      // Their WhatsApp OTP codes live in the top-level tierOtpSecrets collection, which
+      // has NO rule on purpose — only Cloud Functions (sendTierOtp / verifyTierOtp) touch it.
+      // Don't move it under companies/: the catch-all below would let members read it.
+      match /customerTiers/{tierId} {
+        allow read, write: if isCompanyMember(companyId);
+      }
+      match /supplierPriceBook/{supplierId} {
+        allow read, write: if isCompanyMember(companyId);
+      }
+      match /supplierPricing/{supplierId} {
+        allow read, write: if isCompanyMember(companyId);
+      }
+
+      // WhatsApp (Sellar/Snapto shared-tier) status mirror + message log —
+      // company members can read, but only Cloud Functions (Admin SDK, which
+      // bypasses rules) may write. Never holds credentials.
+      match /whatsappStatus/{document=**} {
+        allow read: if isCompanyMember(companyId);
+        allow write: if false;
+      }
+      match /whatsappMessages/{document=**} {
+        allow read: if isCompanyMember(companyId);
+        allow write: if false;
+      }
+
+      // Per-company Firestore usage counters, written by src/lib/firestoreMeter.
+      // Storefront and bill-download visitors are unauthenticated but still
+      // read a shop's data, so anyone may write — but only increments on a
+      // fixed shape: the three totals must be ints that never go down.
+      // Reading is for master admins (bypass at the top) and the company's
+      // own members (catch-all below).
+      match /usage/{day} {
+        function usageShapeOk() {
+          let d = request.resource.data;
+          return day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            && d.keys().hasOnly(['companyId', 'day', 'reads', 'writes', 'deletes', 'byCollection', 'byHour', 'bySource', 'byUtcHour', 'updatedAt'])
+            && d.companyId == companyId
+            && d.day == day
+            && d.reads is int && d.writes is int && d.deletes is int
+            && d.byCollection is map && d.byCollection.size() <= 500
+            && d.byHour is map && d.byHour.size() <= 24
+            // 'screen|collection' pairs; the client caps each flush at 200, this
+            // caps the whole day's doc (a rejected write drops that flush).
+            && d.get('bySource', {}) is map && d.get('bySource', {}).size() <= 2000
+            // 'YYYY-MM-DDTHH' UTC hours; one local day spans ~25 (more for a
+            // device in an odd time zone), so 72 is generous.
+            && d.get('byUtcHour', {}) is map && d.get('byUtcHour', {}).size() <= 72
+            && d.updatedAt == request.time;
+        }
+        allow create: if usageShapeOk();
+        allow update: if usageShapeOk()
+          && request.resource.data.reads >= resource.data.reads
+          && request.resource.data.writes >= resource.data.writes
+          && request.resource.data.deletes >= resource.data.deletes;
+      }
+
+      // Catch-all for any other collections not explicitly listed above
+      match /{collection}/{docId} {
+        allow read, write: if isCompanyMember(companyId) && !hasOwnRules(collection);
+      }
     }
+
+    // WhatsApp activation requests — a company can create/update only its own
+    // request doc (doc id == companyId); reading the full list is admin-only
+    // (handled by the master-admin bypass above).
+    match /whatsappActivationRequests/{companyId} {
+      allow read: if isCompanyMember(companyId);
+      allow create, update: if isCompanyMember(companyId);
+    }
+
+    // adminWhatsappConfig/{companyId}, snaptoSubmissions/{companyId} and
+    // sellarWhatsappSharedConfig/global deliberately have NO rule block here — default-deny to everyone except
+    // the master-admin bypass at the top of this file and Cloud Functions
+    // (Admin SDK, which bypasses rules entirely). They hold Sellar's and
+    // companies' WhatsApp credentials and must never be client-readable.
 
     // --- Global Data ---
     match /permissions/{role} {

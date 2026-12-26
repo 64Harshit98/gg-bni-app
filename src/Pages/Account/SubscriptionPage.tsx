@@ -1,430 +1,434 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { doc, getDoc } from 'firebase/firestore';
 import { useAuth } from '../../context/auth-context';
 import { PLANS } from '../../enums';
-import { useNavigate } from 'react-router-dom';
-import { IconClose } from '../../constants/Icons';
+import BackButton from '../../Components/BackButton';
+import { LegalModal } from '../../Components/LegalModal';
+import { db } from '../../lib/Firebase';
+import { logoutUser } from '../../lib/AuthOperations';
+import { ROUTES } from '../../constants/routes.constants';
+import { validateCoupon, createIciciOrder } from '../../lib/PaymentOperations';
+import {
+    PAID_PLANS, PLAN_TAX_RATE, getPlanInfo, perDay, planOrderId,
+    type PaidPack, type PlanInfo, type PlanTerm,
+} from '../../constants/planCatalog';
+import { isLitePlan } from '../../constants/freePlan';
+import { PlanUsageRows } from '../../Components/plan/PlanUsageCard';
+import { UPGRADE_FEATURES, isUpgradeFeature } from '../../constants/upgradeFeatures';
 
-// --- HELPER: Feature Descriptions ---
-const FEATURE_DESCRIPTIONS: Record<string, string> = {
-    'Calculator Billing': 'A quick-entry billing mode that works like a calculator for fast checkouts.',
-    'Vendor POS Dashboard Access': 'A central hub to manage sales, inventory, and staff from any device.',
-    'Total Sale Board': 'Real-time overview of your total revenue and transaction counts.',
-    'Automated Sales Reports': 'Detailed insights into what is selling, when, and to whom, generated automatically.',
-    'Custom Voucher Numbering': 'Define your own series for invoices (e.g., SAL/2024/001).',
-    'Bar Code + QR Code Scanner': 'Quickly add items to bills using your device camera or a physical scanner.',
-    'Autofill Bill Amount & Balances': 'Automatically calculates change and tracks pending customer balances.',
-    'Bulk Import Items': 'Upload your entire inventory at once using an Excel/CSV file.',
-    'Parent Categorisation of Items': 'Organize products into main categories and sub-categories for better tracking.',
-    'Automated Invoice Generation': 'Create professional GST or non-GST bills instantly after a sale.',
-    'GST composition': 'Handles specific tax rules for businesses under the GST Composition Scheme.',
-    'Daily Performance Board': 'Compare today\'s sales against previous days to track growth.',
-    'Payment Methods Board': 'Track revenue split by Cash, Card, UPI, and other custom modes.',
-    'Top Items Sold Board': 'Identify your best-selling products to manage stock efficiently.',
-    'Top Salesman Board': 'Monitor sales performance of individual staff members.',
-    'Restock Items Board': 'Alerts you when items fall below their minimum stock levels.',
-    'Hide Data Functionality': 'Hide sensitive financial data from staff views.',
-    'Amount vs Quantity in Boards': 'Toggle between volume-based and value-based data visualizations.',
-    'Sales return voucher': 'Process customer returns and automatically update inventory.',
-    'Voucher/Invoice modification': 'Ability to edit and correct invoices after they have been saved.',
-    'Purchase voucher': 'Record stock entry and update purchase prices.',
-    'Shortcut Barcode Printing': 'Quickly generate and print labels for new stock.',
-    'Purchase return voucher': 'Record and track returns made to your suppliers.',
-    'Payment reminder feature': 'Track credit sales and notify customers of pending dues.',
-    'Transaction filter & search': 'Find any past invoice instantly by number, date, or customer.',
-    'Multi-store functionality': 'Manage multiple branch locations and stock transfers from one account.',
-    'Automated business card making': 'Generate digital visiting cards for your business.',
-    'Automated purchase reports': 'Comprehensive logs of all stock buying history.',
-    'Automated Item reports': 'Performance and history logs for every item in your store.',
-    'Automated PnL reports': 'Instant Profit and Loss statements based on your operations.',
-    'Downloadable reports': 'Export any data to Excel or PDF for offline use.',
-    'List vs Card view': 'Choose between a fast list layout or a visual card layout with product images.',
-    'Salesman wise billing': 'Tag specific salesmen to invoices for commission tracking.',
-    'Automated rounding off (upto ₹100)': 'Smartly rounds off bill totals to avoid change issues.',
-    'Item-wise discount setting': 'Set specific discount rules for individual products.',
-    'Negative inventory billing': 'Continue selling items even if they are out of stock in the system.',
-    'Customer database management': 'Store customer names, numbers, and purchase history.',
-    'Custom barcode generation': 'Create unique barcodes for items that don\'t have them.',
-    'Supplier database management': 'Maintain records of your vendors and purchase history.',
-    'Custom users management': 'Add staff members with unique logins.',
-    'Custom user app permissions': 'Control exactly what each staff member can see or edit.',
-    'Discount/Sale amount secret editor': 'A secure tool to adjust past totals for bookkeeping.',
-    'Credit Note functionality': 'Issue credit to customers instead of cash refunds.',
-    'Exchange items functionality': 'Streamlined process for item-for-item swapping.',
-    'Multi-tax Purchase vouchering': 'Handle multiple tax brackets in a single purchase entry.',
-    'Individual barcode printing': 'Print specific barcodes for individual items as needed.',
-    'Credit sales setting': 'Enable or disable the ability to sell items on credit.',
-    'Multiple owners in same company': 'Grant full administrative access to business partners.',
-    'Completed Sales Board': 'Overview of completed orders and total revenue for the day.',
-    'Order Journey Tracking': 'Track every order through Confirmed, Packed, and Completed stages.',
-    'Top 5 Items Sold Board': 'See your best-selling catalogue products in the selected period.',
-    'Restock Alerts': 'Get notified when catalogue items need restocking.',
-    'Sales Report': 'Detailed log of all completed sales transactions.',
-    'Customer Report': 'Insights into your customer base and their order history.',
-    'Profit & Loss Report': 'Instant P&L summary based on catalogue orders.',
-    'Item Report': 'Performance and sales history for every catalogue item.',
-    'Online Catalogue': 'A digital storefront where customers can browse your products online.',
-    'Share on WhatsApp': 'Share your catalogue link directly with customers via WhatsApp.',
-    'Receive Orders': 'Accept and manage incoming customer orders from your catalogue.',
-    'Online Payments': 'Collect payments digitally through your catalogue store.',
-    'Custom Domain': 'Use your own branded domain name for your online catalogue.',
-    'Order Analytics': 'Detailed breakdown of order trends, volumes, and performance.'
+// Upgrade / renew screen. Plans come from src/constants/plans.json (the same
+// prices createIciciOrder charges). Free shops pay in the app only.
 
+const PLAN_POINTS: Record<PaidPack, string[]> = {
+    pos_pro: [
+        'Unlimited bills and items',
+        'Staff logins, roles and attendance',
+        'Purchases, stock and expenses',
+        'All reports: P&L, sales, items, customers, party ledger, tax',
+        'Barcode and label printing',
+        'Your logo, colours and terms on bills',
+        'WhatsApp support group and free setup by our team',
+    ],
+    enterprise: [
+        'Everything in POS',
+        'Online store with unlimited products and orders',
+        'Store design and a store link with your name',
+        'Upcoming orders and customer requests',
+        'Catalogue PDF and catalogue reports',
+    ],
+    catalogue_pro: [
+        'Online store with unlimited products',
+        'Unlimited orders, plus the Upcoming orders list',
+        'Store design and a store link with your name',
+        'Customer requests: bulk pricing, pre-order, out of stock',
+        'Catalogue PDF and catalogue reports',
+    ],
+    pos_basic: [
+        'Calculator billing, no item list needed',
+        'Unlimited bills',
+        "Today's sales and the cash / card / UPI split",
+    ],
 };
 
-const BASIC_FEATURES = [
-    'Calculator Billing',
-    'Vendor POS Dashboard Access',
-    'Total Sale Board',
-    'Automated Sales Reports',
-    'Custom Voucher Numbering',
-    'Autofill Bill Amount & Balances',
-    'Daily Performance Board',
-    'Payment Methods Board',
-    'Hide Data Functionality',
-    'Amount vs Quantity in Boards',
-    'Transaction filter & search',
-    'Automated business card making',
-];
+const LEGACY_PLAN_NAMES: Record<string, string> = {
+    [PLANS.CALC_CATALOG]: 'Calci + Catalogue',
+    [PLANS.ENTERPRISE_LITE]: 'Free',
+};
 
-const PRO_FEATURES = [
-     ...BASIC_FEATURES.filter(f => f !== 'Calculator Billing'),
-    'Daily Performance Board',
-    'Payment Methods Board',
-    'Top Items Sold Board',
-    'Top Salesman Board',
-    'Restock Items Board',
-    'Hide Data Functionality',
-    'Amount vs Quantity in Boards',
-    'Sales return voucher',
-    'Voucher/Invoice modification',
-    'Purchase voucher',
-    'Shortcut Barcode Printing',
-    'Purchase return voucher',
-    'Payment reminder feature',
-    'Transaction filter & search',
-    'Multi-store functionality',
-    'Automated business card making',
-    'Automated purchase reports',
-    'Automated Item reports',
-    'Automated PnL reports',
-    'Downloadable reports',
-    'List vs Card view',
-    'Salesman wise billing',
-    'Automated rounding off (upto ₹100)',
-    'Item-wise discount setting',
-    'Negative inventory billing',
-    'Customer database management',
-    'Custom barcode generation',
-    'Supplier database management',
-    'Custom users management',
-    'Custom user app permissions',
-    'Discount/Sale amount secret editor',
-    'Credit Note functionality',
-    'Exchange items functionality',
-    'Multi-tax Purchase vouchering',
-    'Individual barcode printing',
-    'Credit sales setting',
-    'Multiple owners in same company'
-];
+const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 
-const POS_TIERS = [
-    {
-        id: PLANS.POS_BASIC,
-        name: 'POS Basic (Cal-C)',
-        price: { monthly: '₹99', yearly: '₹999' },
-        originalPrice: { monthly: '₹199', yearly: '₹1,999' },
-        description: 'Essential tools for small businesses.',
-        features: BASIC_FEATURES,
-        recommended: false,
-    },
-    {
-        id: PLANS.POS_PRO || 'pro',
-        name: 'POS Pro (POSi)',
-        price: { monthly: '₹299', yearly: '₹2,999' },
-        originalPrice: { monthly: '₹499', yearly: '₹3,999' },
-        description: 'Complete solution for growing businesses.',
-        features: PRO_FEATURES,
-        recommended: true,
-    }
-];
-
-const CATALOGUE_TIERS = [
-    {
-        id: 'cat_premium',
-        name: 'Premium',
-        price: { monthly: '₹499', yearly: '₹4,999' },
-        originalPrice: { monthly: '₹799', yearly: '₹7,999' },
-        description: 'Store + Payments.',
-        features: [
-            'Online Catalogue',
-            'Share on WhatsApp',
-            'Receive Orders',
-            'Online Payments',
-            'Custom Domain',
-            'Order Analytics',
-            'Completed Sales Board',
-            'Order Journey Tracking',
-            'Daily Performance Board',
-            'Top 5 Items Sold Board',
-            'Restock Alerts',
-            'Sales Report',
-            'Customer Report',
-            'Profit & Loss Report',
-            'Item Report',
-        ],
-        recommended: true,
-    }
-];
-const BOTH_TIERS = [
-    {
-        id: 'enterprise',
-        name: 'Enterprise',
-        price: { monthly: '₹799', yearly: '₹7,999' },
-        originalPrice: { monthly: '₹1,299', yearly: '₹12,999' },
-        description: 'Store + Payments + Catalogue.',
-        features: [
-            ...new Set([...PRO_FEATURES, ...CATALOGUE_TIERS[0].features])  // ← merge both, no duplicates
-        ],
-        recommended: true,
-    }
-];
+const Svg: React.FC<{ d: string; size?: number; stroke?: number }> = ({ d, size = 16, stroke = 1.75 }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={d} />
+    </svg>
+);
+const IconCrown = ({ size = 20 }: { size?: number }) => <Svg d="M3 8l4 4 5-7 5 7 4-4-2 11H5z" size={size} />;
+const IconCheck = () => <Svg d="M5 12.5l4.5 4.5L19 7" size={14} stroke={2.5} />;
 
 const SubscriptionPage: React.FC = () => {
     const { currentUser } = useAuth();
     const navigate = useNavigate();
-
-    const [activeTab, setActiveTab] = useState<'pos' | 'catalogue' | 'both'>('pos');
-    const [isDetailsOpen] = useState(true);
-    const [selectedTooltip, setSelectedTooltip] = useState<string | null>(null);
+    const [searchParams] = useSearchParams();
 
     const subData = (currentUser as any)?.subscription || (currentUser as any)?.Subscription;
-    const currentPack = subData?.pack || PLANS.POS_BASIC;
+    const currentPack: string = subData?.pack || PLANS.POS_BASIC;
+    const isLite = isLitePlan(currentPack);
     const isPlanActive = subData?.isActive || false;
     const expiryDate = subData?.expiryDate;
 
-    const showActiveView = isPlanActive && (
-        currentPack === PLANS.ENTERPRISE ||
-        currentPack === PLANS.POS_PRO ||
-        currentPack === 'pro' ||
-        currentPack === 'enterprise'
-    );
-    const currentTiers = activeTab === 'pos' ? POS_TIERS : activeTab === 'catalogue' ? CATALOGUE_TIERS : BOTH_TIERS;
+    const isCatalogueOnly = currentPack === PLANS.CATALOGUE_PRO || currentPack === PLANS.CALC_CATALOG;
+    const dashboardRoute = isCatalogueOnly ? ROUTES.CHOME : ROUTES.HOME;
 
-    const allFeatures = useMemo(() => {
-        if (activeTab === 'pos') {
-            const proOnly = PRO_FEATURES.filter(f => !BASIC_FEATURES.includes(f));
-            return [...BASIC_FEATURES, ...proOnly];
-        }
-        const features = new Set<string>();
-        currentTiers.forEach(tier => tier.features.forEach(f => features.add(f)));
-        return Array.from(features);
-    }, [currentTiers, activeTab]);
+    // Arrived from a locked button: say what it unlocks and pick its plan.
+    const fromParam = searchParams.get('from');
+    const fromFeature = isUpgradeFeature(fromParam) ? UPGRADE_FEATURES[fromParam] : null;
+    const recommendedPack: PaidPack = fromFeature?.pack ?? 'pos_pro';
 
+    const handleLogout = async () => {
+        try { await logoutUser(); navigate(ROUTES.LANDING); }
+        catch (err) { console.error('Logout failed:', err); }
+    };
+    const handleBack = () => {
+        if (window.history.state && window.history.state.idx > 0) navigate(-1);
+        else navigate(dashboardRoute, { replace: true });
+    };
+
+    const [userEmail, setUserEmail] = useState('');
     useEffect(() => {
-        const handleOutsideClick = () => setSelectedTooltip(null);
-        if (selectedTooltip) {
-            window.addEventListener('click', handleOutsideClick);
-        }
-        return () => window.removeEventListener('click', handleOutsideClick);
-    }, [selectedTooltip]);
+        const companyId = (currentUser as any)?.companyId;
+        if (!currentUser?.uid || !companyId) return;
+        getDoc(doc(db, 'companies', companyId, 'users', currentUser.uid))
+            .then(snap => { if (snap.exists()) setUserEmail(snap.data()?.email || ''); })
+            .catch(() => { /* email is only shown for reference */ });
+    }, [currentUser]);
 
-    const ActivePlanCollapsible = () => (
-        <div className="max-w-4xl mx-auto mb-8 transition-all duration-300">
-            <div className="bg-white rounded-sm shadow-md border border-green-100 overflow-hidden">
-                <div className="bg-green-600 p-4 flex justify-between items-center cursor-pointer hover:bg-green-700 transition-colors">
-                    <div className="flex items-center gap-3">
-                        <div className="bg-white/20 p-2 rounded-sm">
-                            <svg className="w-6 h-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                            </svg>
-                        </div>
-                        <div>
-                            <h2 className="text-white font-bold text-lg leading-tight">
-                                Current Plan: {currentPack.replace('pos_', '').toUpperCase()}
-                            </h2>
-                            <p className="text-green-100 text-xs">
-                                {isPlanActive ? 'Active Subscription' : 'Expired'}
-                            </p>
-                        </div>
-                    </div>
-                </div>
-                <div className={`transition-all duration-300 ease-in-out overflow-hidden ${isDetailsOpen ? 'max-h-96 opacity-100' : 'max-h-0 opacity-0'}`}>
-                    <div className="p-6 bg-green-50/30">
-                        <div className="grid grid-cols-2 sm:grid-cols-2 gap-6">
-                            <div>
-                                <p className="text-sm text-gray-500 uppercase font-bold tracking-wider">Status</p>
-                                <div className="mt-1 flex items-center gap-2">
-                                    <span className="h-2 w-2 rounded-sm bg-green-500 animate-pulse"></span>
-                                    <span className="text-base font-semibold text-gray-800">Active</span>
-                                </div>
-                            </div>
-                            <div>
-                                <p className="text-sm text-gray-500 uppercase font-bold tracking-wider">Expires On</p>
-                                <p className="mt-1 text-base font-semibold text-gray-800">
-                                    {expiryDate
-                                        ? new Date((expiryDate as any).toDate ? (expiryDate as any).toDate() : expiryDate).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
-                                        : 'Lifetime / Unknown'}
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    );
+    // Term chosen per plan card; 3 years is the default and the highlighted one.
+    const [terms, setTerms] = useState<Record<string, PlanTerm>>({});
+    const termOf = (pack: PaidPack): PlanTerm => terms[pack] ?? '3y';
+
+    // --- Checkout ---
+    const [checkout, setCheckout] = useState<{ plan: PlanInfo; term: PlanTerm } | null>(null);
+    const [couponInput, setCouponInput] = useState('');
+    const [couponApplying, setCouponApplying] = useState(false);
+    const [couponError, setCouponError] = useState('');
+    const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discountAmount: number; taxAmount: number; finalAmount: number } | null>(null);
+    const [paying, setPaying] = useState(false);
+    const [payError, setPayError] = useState('');
+    const [confirmPlanSwitch, setConfirmPlanSwitch] = useState(false);
+    const [acceptedTerms, setAcceptedTerms] = useState(false);
+    const [legalTab, setLegalTab] = useState<'terms' | 'privacy' | null>(null);
+    const [isContactModalOpen, setIsContactModalOpen] = useState(false);
+
+    const currentPlanName = getPlanInfo(currentPack)?.name || LEGACY_PLAN_NAMES[currentPack] || currentPack;
+    const checkoutPrice = checkout ? checkout.plan.prices[checkout.term] : 0;
+    const checkoutPlanId = checkout ? planOrderId(checkout.plan.pack, checkout.term) : '';
+    const isSwitchingPlan = !isLite && isPlanActive && !!checkout && checkout.plan.pack !== currentPack;
+
+    const checkoutBreakdown = useMemo(() => {
+        if (!checkout) return null;
+        if (appliedCoupon) return { discountAmount: appliedCoupon.discountAmount, taxAmount: appliedCoupon.taxAmount, total: appliedCoupon.finalAmount };
+        const taxAmount = Math.round(checkoutPrice * PLAN_TAX_RATE);
+        return { discountAmount: 0, taxAmount, total: checkoutPrice + taxAmount };
+    }, [checkout, checkoutPrice, appliedCoupon]);
+
+    const openCheckout = (plan: PlanInfo) => {
+        setCheckout({ plan, term: termOf(plan.pack) });
+        setCouponInput('');
+        setCouponError('');
+        setAppliedCoupon(null);
+        setPayError('');
+        setConfirmPlanSwitch(false);
+        setAcceptedTerms(false);
+    };
+
+    const handleApplyCoupon = async () => {
+        if (!checkout || !couponInput.trim()) return;
+        setCouponApplying(true);
+        setCouponError('');
+        try {
+            const result = await validateCoupon(couponInput.trim(), checkoutPlanId);
+            if (!result.valid) {
+                setCouponError(result.message);
+                setAppliedCoupon(null);
+            } else {
+                setAppliedCoupon({
+                    code: couponInput.trim().toUpperCase(),
+                    discountAmount: result.discountAmount,
+                    taxAmount: result.taxAmount,
+                    finalAmount: result.finalAmount,
+                });
+            }
+        } catch (err: any) {
+            setCouponError(err.message || 'Failed to validate coupon.');
+            setAppliedCoupon(null);
+        } finally {
+            setCouponApplying(false);
+        }
+    };
+
+    const handlePayNow = async () => {
+        if (!checkout || !acceptedTerms) return;
+        setPaying(true);
+        setPayError('');
+        try {
+            const order = await createIciciOrder(checkoutPlanId, appliedCoupon?.code);
+            window.location.href = order.redirectURI;
+        } catch (err: any) {
+            setPayError(err.message || 'Failed to start payment.');
+            setPaying(false);
+        }
+    };
+
+    const expiryText = expiryDate
+        ? new Date((expiryDate as any).toDate ? (expiryDate as any).toDate() : expiryDate).toLocaleDateString('en-IN', { year: 'numeric', month: 'short', day: 'numeric' })
+        : '—';
+    const accountName = (currentUser as any)?.name || '—';
+    const checkoutTotal = (checkoutBreakdown?.total ?? checkoutPrice).toLocaleString('en-IN');
+
+    // --- Tailwind building blocks (SELLAR blue) ---
+    const btn = 'inline-flex items-center justify-center gap-2 h-10 px-4 rounded-sm border border-transparent text-sm font-medium leading-5 whitespace-nowrap transition-colors disabled:opacity-45 disabled:cursor-not-allowed';
+    const btnPrimary = `${btn} bg-[#155dfc] hover:bg-[#1447e6] text-white`;
+    const btnSecondary = `${btn} bg-white text-[#0f172b] !border-[#7a8aa3] hover:bg-[#f5f7ff]`;
+    const btnGhost = `${btn} text-[#45556c] hover:bg-[#f5f7ff] hover:text-[#0f172b]`;
+    const btnDangerSm = `${btn} !h-8 !px-3 !text-[13px] text-[#d5000c] hover:bg-[#ffeef0]`;
+    const card = 'bg-white border border-[#dfe6fb] rounded-sm shadow-sm min-w-0';
+    const caption = 'text-xs leading-[18px] text-[#5b6b86]';
+    const label = 'text-[11px] leading-4 font-semibold tracking-[.06em] uppercase text-[#5b6b86]';
 
     return (
-        <div className="min-h-screen bg-gray-50 pb-20 font-sans">
-            <div className="bg-white shadow-sm border-b border-gray-200 sticky top-0 z-20">
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                    <div className="flex justify-between h-16 items-center">
-                        <button
-                            onClick={() => navigate(-1)}
-                            className={`flex items-center gap-2 transition-colors ${!isPlanActive ? 'text-gray-300 cursor-not-allowed' : 'text-gray-500 hover:text-gray-900'}`}
-                            disabled={!isPlanActive}
-                        >
-                            <IconClose className="w-6 h-6 text-gray-700" />
-                        </button>
-                        <h1 className="text-xl font-bold text-gray-800">Subscription</h1>
-                        <div className="w-10"></div>
+        <div className="min-h-screen bg-[#eef2ff] text-[#0f172b] text-sm leading-[22px] pb-20">
+            {/* Top bar */}
+            <div className="sticky top-0 z-20 bg-white border-b border-b-[#dfe6fb]">
+                <div className="flex items-center gap-2 h-14 px-2 max-w-[1000px] mx-auto md:h-16 md:pl-4 md:pr-6 md:gap-3">
+                    <BackButton onClick={handleBack} />
+                    <div className="flex-1 min-w-0">
+                        <div className="hidden md:block text-xs leading-4 text-[#5b6b86]">Account /</div>
+                        <h1 className="m-0 text-lg leading-[26px] font-semibold truncate md:text-[22px] md:leading-[30px]">Plan &amp; subscription</h1>
                     </div>
+                    <button onClick={handleLogout} className={btnDangerSm}>Log out</button>
                 </div>
             </div>
 
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6">
-                {showActiveView && <ActivePlanCollapsible />}
+            <div className="max-w-[1000px] mx-auto px-4 pt-3 pb-6 grid grid-cols-1 gap-3 md:px-6 md:pt-5 md:pb-8 md:gap-4">
 
-                <div className="flex justify-center w-full mb-6">
-                    <div className="bg-white p-1 rounded-sm shadow-sm border border-gray-200 inline-flex">
-                        <button
-                            onClick={() => setActiveTab('pos')}
-                            className={`px-6 py-2 rounded-sm text-sm font-bold transition-all duration-200 ${activeTab === 'pos' ? 'bg-gray-900 text-white shadow-md' : 'text-gray-500 hover:bg-gray-50'}`}
-                        >
-                            POS
-                        </button>
-                        <button
-                            onClick={() => setActiveTab('catalogue')}
-                            className={`px-6 py-2 rounded-sm text-sm font-bold transition-all duration-200 ${activeTab === 'catalogue' ? 'bg-sky-600 text-white shadow-md' : 'text-gray-500 hover:bg-gray-50'}`}
-                        >
-                            Catalogue
-                        </button>
-                        <button
-                            onClick={() => setActiveTab('both')}
-                            className={`px-6 py-2 rounded-sm text-sm font-bold transition-all duration-200 ${activeTab === 'both' ? 'bg-yellow-400 text-white shadow-md' : 'text-gray-500 hover:bg-gray-50'}`}
-                        >
-                            Both
-                        </button>
+                {/* Why they are here */}
+                {fromFeature && (
+                    <div className="flex gap-3 items-start px-4 py-3 rounded-sm bg-[#e6eeff] text-[#155dfc]">
+                        <span className="shrink-0 mt-0.5"><IconCrown size={18} /></span>
+                        <div className="min-w-0">
+                            <b className="block text-[15px] leading-[22px]">{fromFeature.title}</b>
+                            <span className="text-[13px] leading-5 text-[#1e3a8a]">{fromFeature.unlocks} Available on {getPlanInfo(fromFeature.pack)?.name} and above.</span>
+                        </div>
+                    </div>
+                )}
+
+                {/* Current plan */}
+                <div className={`${card} flex items-start gap-3 p-3.5 md:gap-4 md:px-5 md:py-[18px]`}>
+                    <span className="shrink-0 w-10 h-10 rounded-sm grid place-items-center bg-[#fff3dd] text-[#bb4d00]"><IconCrown /></span>
+                    <div className="flex-1 min-w-0">
+                        <div className={caption}>Your plan</div>
+                        <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1">
+                            <b className="text-[17px] leading-[26px] font-semibold md:text-[22px] md:leading-[30px]">
+                                {isLite ? 'Free plan' : currentPlanName}
+                            </b>
+                            {isLite && <span className={caption}>Enterprise Lite · free forever</span>}
+                            <span className={`inline-flex items-center h-[22px] px-2 rounded-sm text-[11px] font-semibold tracking-[.03em] leading-[22px] whitespace-nowrap text-white ${isLite ? 'bg-[#008236]' : isPlanActive ? 'bg-[#0f172b]' : 'bg-[#d5000c]'}`}>
+                                {isLite ? 'FREE' : isPlanActive ? 'CURRENT' : 'EXPIRED'}
+                            </span>
+                        </div>
+
+                        {isLite ? (
+                            <PlanUsageRows className="mt-3" />
+                        ) : (
+                            <div className="flex flex-wrap gap-x-7 gap-y-2.5 mt-2.5 md:mt-2">
+                                <div className="flex flex-col gap-0.5 text-[13px] leading-5 min-w-0">
+                                    <small className={label}>{isPlanActive ? 'Renews on' : 'Ended on'}</small>
+                                    <b className="tabular-nums">{expiryText}</b>
+                                </div>
+                                <div className="flex flex-col gap-0.5 text-[13px] leading-5 min-w-0">
+                                    <small className={label}>Account</small>
+                                    <span className="break-all">{accountName}{userEmail ? ` · ${userEmail}` : ''}</span>
+                                </div>
+                            </div>
+                        )}
                     </div>
                 </div>
 
-                <div className="bg-white rounded-sm shadow-xl border border-gray-200 max-w-5xl mx-auto overflow-visible">
-                    <div className="relative">
-                        {/* Changed table-fixed to auto-layout to prevent truncation */}
-                        <table className="w-full border-collapse">
-                            <thead className="sticky top-16 z-30 shadow-sm">
-                                <tr>
-                                    {/* Increased width for Features column */}
-                                    <th className="p-4 text-left w-1/2 bg-gray-50 border-b border-gray-200 align-bottom">
-                                        <span className="text-gray-500 font-medium text-xs sm:text-sm uppercase tracking-wider">Features</span>
-                                    </th>
-                                    {currentTiers.map(tier => (
-                                        <th
-                                            key={tier.id}
-                                            className={`p-4 text-center border-b border-gray-200 relative ${tier.recommended ? 'bg-yellow-50' : 'bg-white'}`}
-                                        >
-                                            {tier.recommended && (
-                                                <span className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-yellow-400 text-yellow-900 text-[9px] font-bold px-2 py-0.5 rounded-sm uppercase tracking-wide shadow-sm whitespace-nowrap z-10">
-                                                    {activeTab === 'catalogue' ? 'Best Seller' : 'Recommended'}
+                <h2 className="m-0 mt-1 text-base leading-6 font-semibold">{isLite ? 'Upgrade' : 'Plans'}</h2>
+
+                {/* Plans, in the agreed order */}
+                <div className="grid gap-3 md:grid-cols-2">
+                    {PAID_PLANS.map(plan => {
+                        const term = termOf(plan.pack);
+                        const price = plan.prices[term];
+                        const isCurrent = !isLite && isPlanActive && plan.pack === currentPack;
+                        const recommended = plan.pack === recommendedPack;
+                        return (
+                            <div key={plan.pack} className={`relative grid gap-2 content-start rounded-sm bg-white p-4 ${recommended ? 'border-2 border-[#155dfc] p-[15px]' : 'border border-[#dfe6fb]'}`}>
+                                {(recommended || isCurrent) && (
+                                    <span className={`absolute -top-[11px] right-3.5 inline-flex items-center h-[22px] px-2.5 rounded-sm text-[10px] font-semibold tracking-[.06em] uppercase text-white ${isCurrent ? 'bg-[#0f172b]' : 'bg-[#155dfc]'}`}>
+                                        {isCurrent ? 'Current plan' : 'Recommended'}
+                                    </span>
+                                )}
+                                <div>
+                                    <b className="text-[17px] leading-6 font-semibold">{plan.name}</b>
+                                    <p className="m-0 text-[13px] leading-5 text-[#45556c]">{plan.tagline}</p>
+                                </div>
+
+                                {/* Term choice: 3 years highlighted */}
+                                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={`${plan.name} term`}>
+                                    {(['3y', '1y'] as PlanTerm[]).map(t => {
+                                        const on = term === t;
+                                        return (
+                                            <button key={t} type="button" role="radio" aria-checked={on}
+                                                onClick={() => setTerms(prev => ({ ...prev, [plan.pack]: t }))}
+                                                className={`grid gap-0.5 text-left rounded-sm px-3 py-2 transition-colors ${on ? 'border-2 border-[#155dfc] bg-[#e6eeff] px-[11px] py-[7px]' : 'border border-[#7a8aa3] bg-white hover:bg-[#f5f7ff]'}`}>
+                                                <span className="flex items-center justify-between gap-1">
+                                                    <span className="text-xs font-semibold text-[#45556c]">{t === '3y' ? '3 years' : '1 year'}</span>
+                                                    {t === '3y' && <span className="text-[10px] font-semibold uppercase tracking-[.06em] text-[#008236]">Best value</span>}
                                                 </span>
-                                            )}
-                                            <h3 className="text-sm sm:text-lg font-bold text-gray-900 truncate">{tier.name}</h3>
-                                            <div className="mt-1 sm:mt-2">
-                                                {tier.originalPrice && (
-                                                    <span className="text-sm sm:text-base text-gray-400 line-through mr-2 font-medium">
-                                                        {tier.originalPrice.yearly}
-                                                    </span>
-                                                )}
-                                                <span className="text-xl sm:text-3xl font-extrabold text-gray-900">
-                                                    {tier.price.yearly}
-                                                </span>
-                                                <span className="text-xs text-gray-500 block font-medium">
-                                                    per year
-                                                </span>
-                                            </div>
-                                            <button
-                                                onClick={() => alert(`Contact Admin for ${tier.name} (yearly)`)}
-                                                className={`mt-3 w-full py-1.5 rounded-sm text-xs sm:text-sm font-bold transition-colors ${tier.recommended
-                                                    ? activeTab === 'pos' ? 'bg-gray-900 text-white hover:bg-gray-800' : activeTab === 'catalogue' ? 'bg-sky-600 text-white hover:bg-sky-700' : 'bg-yellow-400 text-black hover:bg-yellow-500'
-                                                    : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-50'
-                                                    }`}
-                                            >
-                                                Choose
+                                                <b className="text-lg leading-6 tabular-nums">{rupees(plan.prices[t])}</b>
+                                                <span className={caption}>about ₹{perDay(plan.prices[t], t)} a day</span>
                                             </button>
-                                        </th>
-                                    ))}
-                                </tr>
-                            </thead>
+                                        );
+                                    })}
+                                </div>
 
-                            <tbody className="divide-y divide-gray-100">
-                                {allFeatures.map((feature, idx) => (
-                                    <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'}>
-                                        <td className="p-3 text-xs sm:text-sm font-medium text-gray-700 pl-4 sm:pl-8">
-                                            <div className="flex items-center gap-2">
-                                                {/* Removed truncate class to show full text */}
-                                                <span className="whitespace-normal leading-tight">{feature}</span>
-                                                {FEATURE_DESCRIPTIONS[feature] && (
-                                                    <div className="relative inline-block leading-none flex-shrink-0">
-                                                        <button
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                setSelectedTooltip(selectedTooltip === feature ? null : feature);
-                                                            }}
-                                                            className="text-gray-400 hover:text-blue-500 transition-colors focus:outline-none"
-                                                        >
-                                                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                                            </svg>
-                                                        </button>
-                                                        {selectedTooltip === feature && (
-                                                            <div
-                                                                className="absolute left-full ml-2 top-1/2 -translate-y-1/2 w-48 p-2 bg-gray-900 text-white text-[10px] leading-tight rounded-md shadow-lg z-50 animate-in fade-in zoom-in duration-200"
-                                                                onClick={(e) => e.stopPropagation()}
-                                                            >
-                                                                {FEATURE_DESCRIPTIONS[feature]}
-                                                                <div className="absolute top-1/2 -left-1 -translate-y-1/2 w-2 h-2 bg-gray-900 rotate-45"></div>
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </td>
-                                        {currentTiers.map(tier => {
-                                            const hasFeature = tier.features.includes(feature);
-                                            return (
-                                                <td key={tier.id} className="p-3 text-center">
-                                                    {hasFeature ? (
-                                                        <div className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-green-100 text-green-600">
-                                                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
-                                                            </svg>
-                                                        </div>
-                                                    ) : (
-                                                        <div className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-red-100 text-red-600">
-                                                            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-                                                                <path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} />
-                                                            </svg>
-                                                        </div>
-                                                    )}
-                                                </td>
-                                            );
-                                        })}
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
+                                <ul className="grid gap-1.5 my-1 p-0 list-none text-[13px] leading-5">
+                                    {PLAN_POINTS[plan.pack].map(point => (
+                                        <li key={point} className="flex gap-2 items-start">
+                                            <span className="mt-0.5 inline-grid place-items-center w-[18px] h-[18px] shrink-0 rounded-sm bg-[#e9faef] text-[#008236]"><IconCheck /></span>
+                                            {point}
+                                        </li>
+                                    ))}
+                                </ul>
+
+                                <button onClick={() => openCheckout(plan)} className={`${recommended || isCurrent ? btnPrimary : btnSecondary} w-full`}>
+                                    {isCurrent ? 'Renew' : isLite ? `Upgrade to ${plan.name}` : `Choose ${plan.name}`} · {rupees(price)}
+                                </button>
+                            </div>
+                        );
+                    })}
+                </div>
+
+                <div className="grid gap-1 text-center text-xs leading-[18px] text-[#5b6b86]">
+                    <p className="m-0">All prices are plus 18% GST. Your bills, items, customers and udhaar carry straight over.</p>
+                    <p className="m-0">No refunds, exchanges, swaps or transfers are possible after purchase, as technical enablement is allotted immediately.</p>
                 </div>
             </div>
+
+            {/* Checkout pop-up (bottom sheet on phones) */}
+            {checkout && (
+                <div className="fixed inset-0 z-50 bg-[rgba(2,6,24,.45)] flex items-end justify-center sm:items-center sm:p-4">
+                    <div className="bg-white w-full max-w-[448px] rounded-t-sm sm:rounded-sm shadow-2xl p-5 max-h-[92vh] overflow-y-auto text-[#0f172b]"
+                        role="dialog" aria-modal="true" aria-labelledby="sp-checkout-title">
+                        <h3 id="sp-checkout-title" className="m-0 text-lg leading-[26px] font-semibold">Checkout</h3>
+                        <p className="m-0 mt-0.5 mb-4 text-sm text-[#5b6b86]">{checkout.plan.name} — {checkout.term === '3y' ? '3 years' : '1 year'}</p>
+
+                        <dl className="grid gap-1.5 m-0 mb-4 p-4 bg-[#f5f7ff] border border-[#dfe6fb] rounded-sm text-sm tabular-nums">
+                            <div className="flex justify-between gap-3">
+                                <dt className="text-[#45556c]">Plan price</dt>
+                                <dd className="m-0 text-right">{rupees(checkoutPrice)}</dd>
+                            </div>
+                            {appliedCoupon && (
+                                <div className="flex justify-between gap-3 text-[#008236]">
+                                    <dt>Coupon ({appliedCoupon.code})</dt>
+                                    <dd className="m-0 text-right">-{rupees(appliedCoupon.discountAmount)}</dd>
+                                </div>
+                            )}
+                            <div className="flex justify-between gap-3">
+                                <dt className="text-[#45556c]">GST (18%)</dt>
+                                <dd className="m-0 text-right">+{rupees(checkoutBreakdown?.taxAmount ?? 0)}</dd>
+                            </div>
+                            <div className="flex justify-between gap-3 items-baseline font-semibold text-base pt-2 mt-1 border-t border-[#dfe6fb]">
+                                <dt>Total</dt>
+                                <dd className="m-0 text-right text-xl">₹{checkoutTotal}</dd>
+                            </div>
+                        </dl>
+
+                        <div className="mb-4">
+                            <label htmlFor="sp-coupon" className="block text-[13px] font-medium mb-1.5">Coupon code</label>
+                            <div className="flex gap-2">
+                                <input id="sp-coupon" type="text"
+                                    className="flex-1 min-w-0 h-10 text-sm bg-white border border-[#7a8aa3] rounded-sm px-3 placeholder:text-[#5b6b86] disabled:bg-[#f5f7ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#155dfc]"
+                                    value={couponInput}
+                                    onChange={(e) => { setCouponInput(e.target.value.toUpperCase()); setAppliedCoupon(null); setCouponError(''); }}
+                                    placeholder="Enter code" disabled={!!appliedCoupon} />
+                                {appliedCoupon ? (
+                                    <button className={btnSecondary} onClick={() => { setAppliedCoupon(null); setCouponInput(''); }}>Remove</button>
+                                ) : (
+                                    <button className={btnSecondary} onClick={handleApplyCoupon} disabled={couponApplying || !couponInput.trim()}>
+                                        {couponApplying ? 'Checking…' : 'Apply'}
+                                    </button>
+                                )}
+                            </div>
+                            {appliedCoupon && <p className="m-0 mt-1.5 text-xs leading-[18px] text-[#008236]">Coupon applied ✓</p>}
+                            {couponError && <p className="m-0 mt-1.5 text-xs leading-[18px] text-[#d5000c]">{couponError}</p>}
+                        </div>
+
+                        {isSwitchingPlan && (
+                            <div className="bg-[#fff3dd] text-[#bb4d00] rounded-sm p-3 mb-4">
+                                <p className="m-0 mb-2 text-[13px] leading-[19px]">
+                                    You have an active <b>{currentPlanName}</b> plan. Paying for <b>{checkout.plan.name}</b> will replace it — your current plan will no longer be active.
+                                </p>
+                                <label className="flex items-start gap-2 text-xs leading-[18px] cursor-pointer">
+                                    <input type="checkbox" className="mt-0.5 w-4 h-4 accent-[#155dfc]" checked={confirmPlanSwitch} onChange={(e) => setConfirmPlanSwitch(e.target.checked)} />
+                                    I understand this will replace my current plan.
+                                </label>
+                            </div>
+                        )}
+
+                        <div className="flex items-start gap-2 mb-4 text-xs leading-[18px] text-[#45556c]">
+                            <input id="sp-terms" type="checkbox" className="mt-0.5 w-4 h-4 shrink-0 cursor-pointer accent-[#155dfc]"
+                                checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)}
+                                aria-label="I agree to the Terms & Conditions and Privacy Policy" />
+                            <div>
+                                <label htmlFor="sp-terms" className="cursor-pointer">I agree to the</label>{' '}
+                                <button type="button" className="bg-transparent border-0 p-0 underline cursor-pointer text-[#155dfc]" onClick={() => setLegalTab('terms')}>Terms &amp; Conditions</button>{' '}
+                                and{' '}
+                                <button type="button" className="bg-transparent border-0 p-0 underline cursor-pointer text-[#155dfc]" onClick={() => setLegalTab('privacy')}>Privacy Policy</button>.
+                            </div>
+                        </div>
+
+                        {payError && <p className="m-0 mb-3 text-sm text-[#d5000c]">{payError}</p>}
+
+                        <div className="flex items-center justify-end gap-2">
+                            <button className={btnGhost} onClick={() => setCheckout(null)}>Cancel</button>
+                            <button className={`${btnPrimary} flex-1 sm:flex-none sm:min-w-[160px]`} onClick={handlePayNow}
+                                disabled={paying || !acceptedTerms || (isSwitchingPlan && !confirmPlanSwitch)}>
+                                {paying ? 'Processing…' : `Pay ₹${checkoutTotal}`}
+                            </button>
+                        </div>
+
+                        {/* Free shops upgrade through the in-app payment only. */}
+                        {!isLite && (
+                            <div className="mt-3 text-center">
+                                <button className="bg-transparent border-0 p-0 text-xs text-[#45556c] underline cursor-pointer hover:text-[#0f172b]"
+                                    onClick={() => { setCheckout(null); setIsContactModalOpen(true); }}>
+                                    Prefer to pay offline? Contact admin instead
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
+            {isContactModalOpen && (
+                <div className="fixed inset-0 z-50 bg-[rgba(2,6,24,.45)] flex items-end justify-center sm:items-center sm:p-4">
+                    <div className="bg-white w-full max-w-[448px] rounded-t-sm sm:rounded-sm shadow-2xl p-5 text-[#0f172b]" role="dialog" aria-modal="true" aria-labelledby="sp-contact-title">
+                        <h3 id="sp-contact-title" className="m-0 mb-2 text-lg leading-[26px] font-semibold">Contact admin</h3>
+                        <p className="m-0 mb-4 text-[#45556c]">To renew offline, please contact our admin:</p>
+                        <div className="bg-[#f5f7ff] border border-[#dfe6fb] rounded-sm p-4 mb-5 text-center">
+                            <p className={`m-0 mb-1 ${caption}`}>Call us at</p>
+                            <a href="tel:9818815838" className="text-2xl leading-8 font-semibold text-[#155dfc] no-underline tabular-nums">98188 15838</a>
+                        </div>
+                        <div className="flex items-center justify-end gap-2">
+                            <button className={`${btnPrimary} flex-1 sm:flex-none sm:min-w-[160px]`} onClick={() => setIsContactModalOpen(false)}>Done</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+            <LegalModal isOpen={legalTab !== null} defaultTab={legalTab ?? 'terms'} onClose={() => setLegalTab(null)} />
         </div>
     );
 };

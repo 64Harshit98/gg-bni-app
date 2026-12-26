@@ -1,7 +1,8 @@
 // Guards every super-admin write to companies/{id}.expiryDate. A typo in a
 // year (e.g. 2052 instead of 2025) silently gives a company decades of free
 // software, so anything unusually far out needs an explicit second confirm.
-export const MAX_EXPIRY_YEARS_AHEAD = 2;
+// 4 = a 3-year plan bought with up to a year still left on the current one.
+export const MAX_EXPIRY_YEARS_AHEAD = 4;
 
 export const confirmExpiryChange = (
   companyName: string,

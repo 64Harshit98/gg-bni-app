@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../lib/Firebase';
 import { useDatabase, useShopUser } from './auth-context';
@@ -123,4 +123,15 @@ export const useCatalogueData = () => {
         throw new Error('useCatalogueData must be used within a CatalogueDataProvider');
     }
     return context;
+};
+
+// Listed, non-deleted items plus every item group — the same result as
+// getItemsByCompany + getItemGroupsByCompany (lib/ItemsFirebase.ts), but taken
+// from the shared, delta-synced lists above. Those two helpers re-read every
+// listed item on each call (~2,000 reads per open on a large shop); screens in
+// the merchant app should use this instead. Only for the signed-in company.
+export const useListedItems = () => {
+    const { items, itemsLoading, itemGroups, itemGroupsLoading } = useCatalogueData();
+    const listed = useMemo(() => items.filter((i) => i.isListed === true && !i.isDeleted), [items]);
+    return { items: listed, groups: itemGroups, loading: itemsLoading || itemGroupsLoading };
 };

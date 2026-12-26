@@ -1625,6 +1625,7 @@ const PurchasePage: React.FC = () => {
       <PaymentDrawer
         mode='purchase'
         payingOut
+        excludeBillId={purchaseIdToEdit}
         isOpen={isDrawerOpen}
         onClose={() => setIsDrawerOpen(false)}
         subtotal={subtotal}

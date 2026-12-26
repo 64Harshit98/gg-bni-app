@@ -57,6 +57,7 @@ import { completeTutorial } from '../../../Catalogue/hooks/useCompleteTutorial';
 import { TutorialStep } from '../../../Components/TutorialStep';
 import { ScrollChipRow } from '../../../Components/ScrollChipRow';
 import { FreeBillsLeft } from '../../../Components/plan/UsageMeter';
+import { useReloadGuard } from '../../../lib/appUpdate';
 export type { SalesItem };
 import { MoveStockModal } from '../../../Components/MoveStockModal'; // path apne hisaab se
 
@@ -199,7 +200,7 @@ const Sales: React.FC = () => {
         setCustomerSuggestions([]);
     };
 
-    // Customer picker before billing (shown when customer-wise pricing is on)
+    // Customer picker before billing (always shown; customer-wise pricing only adds the price status)
     const openCustomerModal = () => {
         setCustomerDraft({ name: customerName, phone: customerPhone });
         setCustomerSuggestions([]);
@@ -424,7 +425,9 @@ const Sales: React.FC = () => {
             setQuickSheet({ mode: 'create', name: '' });
         },
     });
-
+    // A bill in progress (or an invoice being edited) blocks the automatic
+    // reload onto a new app version — see lib/appUpdate.ts.
+    useReloadGuard('sales', items.length > 0 || isEditMode);
     // --- QUICK-ADD (item not in the catalogue yet; created when the bill is saved) ---
     // List view: typed in the search box, details filled in the cart row.
     // Card view / bill sheet: details filled in QuickItemSheet (bottom sheet on phone).
@@ -1457,15 +1460,15 @@ const Sales: React.FC = () => {
             </div>
         );
 
-    // ── Customer bar (customer-wise pricing on): pick the customer before billing ──
+    // ── Customer bar: pick the customer before billing (always shown).
+    //    With customer-wise pricing on it also shows their price status and the apply/undo offer. ──
     const renderCustomerBar = (inPanel = false, inlineFields = false) => {
-        if (!customerPricingEnabled) return null;
         const showSampleCustomer = isTutorialActive && !isEditMode && !customerName && !customerPhone;
         const shownName = showSampleCustomer ? TUTORIAL_SAMPLE_CUSTOMER.name : isEditMode ? (invoiceToEdit?.partyName || '') : customerName;
         const shownPhone = showSampleCustomer ? TUTORIAL_SAMPLE_CUSTOMER.phone : isEditMode ? (invoiceToEdit?.partyNumber || '') : customerPhone;
         const hasCustomer = !!(shownName || shownPhone);
-        const hasRule = showSampleCustomer || !!customerPricing.rule;
-        const offer = showSampleCustomer ? null : billOffer;
+        const hasRule = customerPricingEnabled && (showSampleCustomer || !!customerPricing.rule);
+        const offer = showSampleCustomer || !customerPricingEnabled ? null : billOffer;
         const cps = showSampleCustomer ? { applies: true, text: 'Has fixed prices', tierNote: null, tierNeedsOtp: false } : customerPricingStatus();
         const status = !hasCustomer
             ? 'Add a customer to see their fixed prices'
@@ -1478,7 +1481,9 @@ const Sales: React.FC = () => {
             ? 'bg-[#fff3dd] text-[#bb4d00]'
             : offer?.tone === 'applied' ? 'bg-[#e9faef] text-[#008236]' : 'bg-[#e6eeff] text-[#155dfc]';
         return (
-            <TutorialStep step={5} {...tour} text="Add the customer here to apply their fixed prices. You can also add them later at payment." onNext={() => nextStep(6)}>
+            <TutorialStep step={5} {...tour} text={customerPricingEnabled
+                ? 'Add the customer here to apply their fixed prices. You can also add them later at payment.'
+                : 'Add the customer here. You can also add them later at payment.'} onNext={() => nextStep(6)}>
                 <div data-tour="5" className={inPanel ? 'flex flex-col gap-2' : 'flex-shrink-0 flex flex-col gap-2 px-4 md:px-5 py-2 bg-white border-b border-[#dfe6fb]'}>
                     {!hasCustomer && !isEditMode ? (
                         inlineFields ? (
@@ -1535,7 +1540,9 @@ const Sales: React.FC = () => {
                                 className="flex items-center gap-2.5 w-full min-h-10 px-2.5 py-1.5 rounded-sm border border-dashed border-[#a9b8de] bg-[#f8faff] text-left hover:bg-[#eef2ff] hover:border-[#155dfc]">
                                 <span className="w-7 h-7 rounded-sm bg-[#e6eeff] text-[#155dfc] flex items-center justify-center flex-shrink-0"><FiUserPlus size={14} aria-hidden /></span>
                                 <span className="text-sm font-medium text-[#155dfc] flex-shrink-0">Add customer</span>
-                                <span className="flex-1 min-w-0 text-xs text-[#5b6b86] truncate text-right">for their fixed prices</span>
+                                {customerPricingEnabled && (
+                                    <span className="flex-1 min-w-0 text-xs text-[#5b6b86] truncate text-right">for their fixed prices</span>
+                                )}
                             </button>
                         )
                     ) : (
@@ -1546,15 +1553,15 @@ const Sales: React.FC = () => {
                                     {hasCustomer ? (shownName || shownPhone) : 'No customer'}
                                     {hasCustomer && shownName && shownPhone && <span className="font-normal text-[#5b6b86]"> · {shownPhone}</span>}
                                 </div>
-                                {hasCustomer && hasRule ? (
+                                {customerPricingEnabled && (hasCustomer && hasRule ? (
                                     <button type="button" onClick={() => { if (!showSampleCustomer) setShowPricingInfo(true); }}
                                         className={`inline-flex items-center gap-1 p-0 border-0 bg-transparent text-xs font-medium underline underline-offset-2 cursor-pointer ${cps.applies ? 'text-[#008236]' : 'text-[#5b6b86]'}`}>
                                         <FiTag size={12} aria-hidden /> {status} · View / edit
                                     </button>
                                 ) : (
                                     <div className="text-xs truncate text-[#5b6b86]">{status}</div>
-                                )}
-                                {hasCustomer && !customerPricing.loading && cps.tierNote && (cps.tierNeedsOtp ? (
+                                ))}
+                                {customerPricingEnabled && hasCustomer && !customerPricing.loading && cps.tierNote && (cps.tierNeedsOtp ? (
                                     <button type="button" onClick={() => setShowTierOtp(true)}
                                         className="block max-w-full p-0 border-0 bg-transparent text-left text-xs font-medium truncate text-[#bb4d00] underline underline-offset-2 cursor-pointer">
                                         {cps.tierNote} · Verify
@@ -1613,7 +1620,6 @@ const Sales: React.FC = () => {
 
     /** Small customer chip for the cart bar: "+ Customer", or the picked name with ✕. */
     const renderCustomerChip = () => {
-        if (!customerPricingEnabled) return null;
         const showSampleCustomer = isTutorialActive && !isEditMode && !customerName && !customerPhone;
         const shownName = showSampleCustomer ? TUTORIAL_SAMPLE_CUSTOMER.name : isEditMode ? (invoiceToEdit?.partyName || '') : customerName;
         const shownPhone = showSampleCustomer ? TUTORIAL_SAMPLE_CUSTOMER.phone : isEditMode ? (invoiceToEdit?.partyNumber || '') : customerPhone;
@@ -1621,19 +1627,22 @@ const Sales: React.FC = () => {
         if (!label) {
             if (isEditMode) return null;
             return (
-                <button type="button" onClick={openCustomerModal} title="Add a customer to apply their fixed prices"
+                <button type="button" onClick={openCustomerModal} title={customerPricingEnabled ? 'Add a customer to apply their fixed prices' : 'Add a customer'}
                     className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-sm border border-[#c9d3ea] bg-white text-[13px] font-medium text-[#155dfc] hover:bg-[#e6eeff] hover:border-[#155dfc]">
                     <FiUserPlus size={14} aria-hidden /> Customer
                 </button>
             );
         }
-        const cps = showSampleCustomer ? { applies: true, text: 'Has fixed prices', tierNote: null, tierNeedsOtp: false } : customerPricingStatus();
+        const cps = !customerPricingEnabled
+            ? { applies: false, text: '', tierNote: null, tierNeedsOtp: false }
+            : showSampleCustomer ? { applies: true, text: 'Has fixed prices', tierNote: null, tierNeedsOtp: false } : customerPricingStatus();
         const tone = cps.applies ? 'border-[#b9e8c9] bg-[#e9faef] text-[#008236]'
             : cps.tierNote ? 'border-[#f5d5a0] bg-[#fff8eb] text-[#bb4d00]' : 'border-[#c9d3ea] bg-white text-[#0f172b]';
-        const hint = !showSampleCustomer && customerPricing.loading ? 'Checking customer prices…'
-            : [cps.text, cps.tierNote].filter(Boolean).join(' · ') || 'No fixed prices for this customer';
+        const hint = !customerPricingEnabled ? ''
+            : !showSampleCustomer && customerPricing.loading ? 'Checking customer prices…'
+                : [cps.text, cps.tierNote].filter(Boolean).join(' · ') || 'No fixed prices for this customer';
         return (
-            <span className={`inline-flex items-center h-8 max-w-[170px] sm:max-w-[240px] rounded-sm border ${tone}`} title={`${label}${shownName && shownPhone ? ` · ${shownPhone}` : ''} — ${hint}`}>
+            <span className={`inline-flex items-center h-8 max-w-[170px] sm:max-w-[240px] rounded-sm border ${tone}`} title={`${label}${shownName && shownPhone ? ` · ${shownPhone}` : ''}${hint ? ` — ${hint}` : ''}`}>
                 <button type="button" onClick={isEditMode ? undefined : openCustomerModal} disabled={isEditMode}
                     aria-label={isEditMode ? `Customer ${label}` : `Change customer ${label}`}
                     className="inline-flex items-center gap-1.5 min-w-0 h-full pl-2.5 pr-1.5 text-[13px] font-medium disabled:cursor-default">
@@ -1818,7 +1827,7 @@ const Sales: React.FC = () => {
 
             {/* Right — customer chip pinned to the right end */}
             <div className="md:flex-1 md:min-w-fit flex items-center justify-end gap-2 min-w-0">
-                <TutorialStep step={5} {...tour} text="Tap here to add the customer and apply their fixed prices." onNext={() => nextStep(6)} mobileArrowAlign="left">
+                <TutorialStep step={5} {...tour} text={customerPricingEnabled ? 'Tap here to add the customer and apply their fixed prices.' : 'Tap here to add the customer.'} onNext={() => nextStep(6)} mobileArrowAlign="left">
                     <span data-tour="5" className="xl:hidden inline-flex">{renderCustomerChip()}</span>
                 </TutorialStep>
                 {items.length > 0 && (
@@ -2716,6 +2725,7 @@ const Sales: React.FC = () => {
                     totalTax={taxAmount}
                     onPaymentComplete={handleSavePaymentWithOptions}
                     showBillOptions={!isEditMode}
+                    excludeBillId={isEditMode ? invoiceToEdit?.id : undefined}
                     isPartyNameEditable={!isEditMode}
                     originalBillTotal={calculatedOriginalTotal}
                     initialPartyName={isEditMode ? invoiceToEdit?.partyName : customerName}
@@ -3133,6 +3143,7 @@ ${colClass || ''}`}
                 originalBillTotal={calculatedOriginalTotal}
                 onPaymentComplete={handleSavePaymentWithOptions}
                 showBillOptions={!isEditMode}
+                excludeBillId={isEditMode ? invoiceToEdit?.id : undefined}
                 initialDiscount={invoiceToEdit?.manualDiscount}
                 allowDueBilling={salesSettings?.allowDueBilling ?? false}
                 isPartyNameEditable={!isEditMode}

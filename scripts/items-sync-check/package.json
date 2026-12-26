@@ -1,0 +1,13 @@
+{
+  "name": "items-sync-check",
+  "private": true,
+  "description": "Read-only: find what in one company's item data keeps items off its devices. See index.mjs.",
+  "type": "module",
+  "main": "index.mjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.7.0"
+  }
+}

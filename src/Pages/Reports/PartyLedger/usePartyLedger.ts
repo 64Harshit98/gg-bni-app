@@ -23,6 +23,8 @@ export const normalizePartyNumber = (num?: string): string => {
 };
 /** A customers/ or suppliers/ document. */
 interface MasterRecord {
+    /** Firestore doc id (the phone, or the name for a party without one). Absent on records added locally. */
+    id?: string;
     name: string;
     number: string;
     createdAt?: number;
@@ -353,12 +355,17 @@ export default function usePartyLedger() {
                 const supRef = collection(db, 'companies', companyId, 'suppliers');
                 const [custSnap, supSnap] = await Promise.all([getDocs(custRef), getDocs(supRef)]);
 
+                // A party with no mobile is saved with number '' under its name as the doc id.
+                // Fall back to the id only when `number` is absent (legacy phone-keyed docs);
+                // otherwise the name becomes the "number" and, if it has digits ("Shop 21"),
+                // a second row that its bills never join.
                 setCustomersMaster(custSnap.docs.map(d => {
                     const data = d.data();
                     const createdAtMillis = data.createdAt instanceof Timestamp ? data.createdAt.toMillis() : undefined;
                     return {
+                        id: d.id,
                         name: data.name || data.partyName || 'Unknown',
-                        number: data.number || d.id,
+                        number: data.number ?? d.id,
                         createdAt: createdAtMillis,
                         address: data.address || '',      // NEW
                         gstNumber: data.gstNumber || '',  // NEW
@@ -369,8 +376,9 @@ export default function usePartyLedger() {
                     const data = d.data();
                     const createdAtMillis = data.createdAt instanceof Timestamp ? data.createdAt.toMillis() : undefined;
                     return {
+                        id: d.id,
                         name: data.name || data.partyName || 'Unknown',
-                        number: data.number || d.id,
+                        number: data.number ?? d.id,
                         createdAt: createdAtMillis,
                         address: data.address || '',      // NEW
                         gstNumber: data.gstNumber || '',  // NEW
@@ -876,6 +884,17 @@ export default function usePartyLedger() {
         if (normalizedNumber) {
             try { await deleteDoc(doc(db, 'companies', companyId, 'customers', normalizedNumber)); } catch { /* may not exist */ }
             try { await deleteDoc(doc(db, 'companies', companyId, 'suppliers', normalizedNumber)); } catch { /* may not exist */ }
+        } else {
+            // A party without a phone is keyed by its name (any spelling the bills used).
+            // Only records with no number: a phone party of the same name is someone else.
+            const nameOnly = (list: MasterRecord[]) =>
+                list.filter(m => m.id && !normalizePartyNumber(m.number) && m.name.trim().toLowerCase() === nameLower);
+            for (const m of nameOnly(customersMaster)) {
+                try { await deleteDoc(doc(db, 'companies', companyId, 'customers', m.id!)); } catch { /* may not exist */ }
+            }
+            for (const m of nameOnly(suppliersMaster)) {
+                try { await deleteDoc(doc(db, 'companies', companyId, 'suppliers', m.id!)); } catch { /* may not exist */ }
+            }
         }
 
         // Their personal remark goes too, so it can't resurface on a new customer with the same phone / name

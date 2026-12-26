@@ -9,6 +9,8 @@ import { loyaltyBillLine } from './loyaltyBillLine';
 import { makeBillUpiQr, qrPayAmount, scanToPayLabel } from './upiQr';
 import { settleBillTotal, sumExpenses } from './billTotals';
 import { resolveThermalColumns, normalizeExtras, normalizeLabels, type ColKey } from '../Pages/utils/invcoiceColumns';
+import { isDirectPrintEnabled } from '../lib/thermalPrinter/bluetoothPrinter';
+import { printThermalDirect } from '../lib/thermalPrinter/printDirect';
 
 /** Units that need no label next to the quantity on the KOT. */
 const PLAIN_UNIT = /^(pcs?|nos?|pieces?|units?|n\/a)?$/i;
@@ -719,10 +721,21 @@ export const generateThermalReceipt = async (
     }
     // --- OUTPUT ROUTING ---
     if (action === ACTION.PRINT) {
-        printPdf(doc, {
+        const openPdf = () => printPdf(doc, {
             fileName: `${isEstimate ? 'Estimate' : 'Receipt'}_${data.invoice.number}.pdf`,
             title: `${isEstimate ? 'Estimate' : 'Receipt'} ${data.invoice.number}`,
         });
+        // Paired Bluetooth printer (Bill settings → Thermal printer): send the
+        // bill straight to it instead of opening the PDF and the print dialog.
+        // Not awaited: the cashier can start the next bill while it prints;
+        // progress and errors show in printDirect's own status panel.
+        if (isDirectPrintEnabled()) {
+            printThermalDirect(doc.output('blob'), paperWidthMm, openPdf).catch(err =>
+                console.error('Bluetooth print failed:', err),
+            );
+        } else {
+            openPdf();
+        }
     } else if (action === ACTION.DOWNLOAD) {
         doc.save(`${isEstimate ? 'Estimate' : 'Receipt'}_${data.invoice.number}.pdf`);
     } else if (action === ACTION.BLOB) {

@@ -4,6 +4,7 @@ import { getFinancialYear, nextNumberFromCounter } from '../../../UseComponents/
 import { clearSalesReportCache } from '../../Reports/SalesReportComponents/salesReportCache';
 import { clearPurchaseReportCache } from '../../Reports/PurchaseReportComponents/purchaseReportCache';
 import { clearExpenseRangeCache, EXPENSE_CATEGORIES, EXPENSE_PAID_FROM } from '../../../Pages/Reports/ExpenseReport/expenseRangeCache';
+import { getPartyDocId } from '../../../constants/customerSource';
 import type { ImportDuplicate, ImportedExpense, ImportedVoucher } from './import.types';
 
 export interface WriteContext {
@@ -135,17 +136,21 @@ const buildPurchaseDoc = (v: ImportedVoucher, ctx: WriteContext, invoiceNumber: 
   voucherName: ctx.voucherName ?? 'Purchase',
   ...importMeta(ctx, v.lines.length > 0 ? 'itemwise' : 'summary'),
 });
-// Creates customers/ or suppliers/ docs (id = 10-digit mobile) so imported parties show up in
-// search suggestions. Never overwrites an existing party; balances are not touched
-// (the ledger gets dues from the bills). createdAt = the party's earliest imported bill.
+// Creates customers/ or suppliers/ docs so imported parties show up in search suggestions.
+// Keyed like the live save (getPartyDocId: 10-digit mobile, else the name), so a party
+// with no mobile (fully paid bill, or a mobile that was not 10 digits) gets one too.
+// Never overwrites an existing party; balances are not touched (the ledger gets dues
+// from the bills). createdAt = the party's earliest imported bill.
 async function upsertParties(saved: ImportedVoucher[], companyId: string) {
   const parties = new Map<string, { entity: 'sales' | 'purchase'; name: string; phone: string; first: Date; gstin: string; address: string }>();
   saved.forEach(v => {
-    if (!v.partyNumber) return;
-    const key = `${v.entity}|${v.partyNumber}`;
+    const name = (v.partyName ?? '').trim();
+    if (!v.partyNumber && !name) return;
+    // Same grouping as the party ledger: by mobile, else by name ignoring case
+    const key = `${v.entity}|${v.partyNumber || `name:${name.toLowerCase()}`}`;
     const cur = parties.get(key);
     if (!cur) parties.set(key, {
-      entity: v.entity, name: v.partyName, phone: v.partyNumber, first: v.date,
+      entity: v.entity, name, phone: v.partyNumber, first: v.date,
       gstin: (v.partyGstin ?? '').trim().toUpperCase(), address: (v.partyAddress ?? '').trim(),
     });
     else {
@@ -157,7 +162,7 @@ async function upsertParties(saved: ImportedVoucher[], companyId: string) {
   for (const p of parties.values()) {
     try {
       const isCustomer = p.entity === 'sales';
-      const ref = doc(db, 'companies', companyId, isCustomer ? 'customers' : 'suppliers', p.phone);
+      const ref = doc(db, 'companies', companyId, isCustomer ? 'customers' : 'suppliers', getPartyDocId(p.name, p.phone));
       const snap = await getDoc(ref);
       if (!snap.exists()) {
         await setDoc(ref, sanitize({

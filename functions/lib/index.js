@@ -1,10 +1,12 @@
-const vision = require('@google-cloud/vision');
 const axios = require("axios");
 const cors = require("cors")({ origin: true });
 const functions = require("firebase-functions");
 const admin = require("firebase-admin");
 const crypto = require("crypto");
-const Razorpay = require("razorpay");
+// @google-cloud/vision and razorpay are required lazily (getVisionClient,
+// getRazorpayInstance): every function in this file — getPublicStorefront
+// included — runs this top level on a cold start, and only two of them use
+// either library.
 
 const PLAN_CATALOG = require("./plans.json");
 const freePlan = require("./freePlan");
@@ -21,6 +23,8 @@ if (!admin.apps.length) {
     admin.initializeApp();
 }
 const db = admin.firestore();
+// Per-company read counts for the super-admin Usage page (see usageMeter.js).
+const { meter, flushUsage } = require("./usageMeter");
 
 // IST is UTC+5:30. Cloud Functions run in UTC, so naive `Date.setHours(23,59,59,999)`
 // sets end-of-day in the *server's* local time (UTC), not the end of the IST calendar
@@ -38,8 +42,15 @@ function istEndOfDay(baseDate, addDays) {
     return new Date(Date.UTC(y, m, d + addDays, 23, 59, 59, 999) - IST_OFFSET_MS);
 }
 
-// Initialize Vision API Client
-const client = new vision.ImageAnnotatorClient();
+// Vision API client, created on first use and reused by the instance.
+let visionClient = null;
+function getVisionClient() {
+    if (!visionClient) {
+        const vision = require('@google-cloud/vision');
+        visionClient = new vision.ImageAnnotatorClient();
+    }
+    return visionClient;
+}
 
 // ============================================================================
 //  COORDINATE-BASED INVOICE TABLE READER
@@ -610,7 +621,7 @@ exports.scanSmartInvoice = functions.https.onCall(async (data, context) => {
             imageContext: { languageHints: ['en', 'hi'] },
         };
 
-        const [result] = await client.annotateImage(request);
+        const [result] = await getVisionClient().annotateImage(request);
 
         // If nothing was found, return early
         if (!result.textAnnotations || result.textAnnotations.length === 0) {
@@ -1777,6 +1788,10 @@ exports.getPublicCatalogueItems = functions.https.onRequest(async (req, res) => 
             companyRef.collection("items").where("isListed", "==", true).get(),
             companyRef.collection("itemGroups").get(),
         ]);
+        const m = meter("getPublicCatalogueItems");
+        m.read(String(cId), "items", itemsSnap);
+        m.read(String(cId), "itemGroups", groupsSnap);
+        await flushUsage();
 
         const items = itemsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
         const itemGroups = groupsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
@@ -2361,6 +2376,8 @@ exports.getPublicItem = functions
                 .doc(String(itemId));
 
             const itemSnap = await itemRef.get();
+            meter("getPublicItem").read(String(cId), "items", 1);
+            await flushUsage();
 
             if (!itemSnap.exists) {
                 res.status(404).json({ error: "Item not found" });
@@ -2430,6 +2447,7 @@ exports.getPublicPreview = functions
             return;
         }
 
+        const m = meter("getPublicPreview");
         try {
             let companyId = cId ? String(cId) : null;
             if (!companyId) {
@@ -2437,7 +2455,9 @@ exports.getPublicPreview = functions
                     .where("domainAliases", "array-contains", String(sub).toLowerCase())
                     .limit(1)
                     .get();
+                m.read(snap.empty ? null : snap.docs[0].id, "companies", snap);
                 if (snap.empty) {
+                    await flushUsage();
                     res.status(404).json({ error: "Store not found" });
                     return;
                 }
@@ -2446,6 +2466,7 @@ exports.getPublicPreview = functions
 
             const companyRef = db.collection("companies").doc(companyId);
             const infoSnap = await companyRef.collection("business_info").doc(companyId).get();
+            m.read(companyId, "business_info", 1);
             const info = infoSnap.exists ? infoSnap.data() : {};
 
             const businessName = info.businessName || "Catalogue";
@@ -2460,6 +2481,7 @@ exports.getPublicPreview = functions
             if (cat) {
                 const catKey = String(cat).toLowerCase();
                 const groupsSnap = await companyRef.collection("itemGroups").get();
+                m.read(companyId, "itemGroups", groupsSnap);
                 const group = groupsSnap.docs.find(
                     (d) => slugify(d.data().name) === catKey || d.id === String(cat)
                 );
@@ -2475,6 +2497,8 @@ exports.getPublicPreview = functions
                             itemsRef.where("itemGroupId", "==", group.id).limit(25).get(),
                             itemsRef.where("itemGroupIds", "array-contains", group.id).limit(25).get(),
                         ]);
+                        m.read(companyId, "items", byId);
+                        m.read(companyId, "items", byIds);
                         const withImage = [...byId.docs, ...byIds.docs]
                             .map((d) => d.data())
                             .find((i) => i.isListed && i.imageUrl);
@@ -2489,6 +2513,7 @@ exports.getPublicPreview = functions
                 }
             }
 
+            await flushUsage();
             res.set(
                 "Cache-Control",
                 "public, max-age=60, s-maxage=3600, stale-while-revalidate=600"
@@ -2496,6 +2521,7 @@ exports.getPublicPreview = functions
             res.status(200).json(preview);
         } catch (error) {
             console.error("Error fetching public preview:", error);
+            await flushUsage();
             res.status(500).json({ error: "Internal Server Error" });
         }
     });
@@ -2535,7 +2561,15 @@ const createdAtMillis = (doc) => {
 };
 const STOREFRONT_DOMAIN_TTL_MS = 5 * 60 * 1000;
 const STOREFRONT_MISS_TTL_MS = 60 * 1000;
-const STOREFRONT_PAYLOAD_TTL_MS = 10 * 1000;
+// A cached payload is trusted for STOREFRONT_VERSION_CHECK_MS. After that the
+// next request reads only the shop's storefront_version doc (1 read) and
+// reloads the whole catalogue (~1 read per listed item) only if the version
+// changed — the triggers below bump it on every storefront-relevant write.
+// STOREFRONT_PAYLOAD_MAX_AGE_MS is the safety net: a bump that failed (e.g.
+// contention during a bulk import) is healed by a full reload at that age.
+const STOREFRONT_VERSION_CHECK_MS = 10 * 1000;
+const STOREFRONT_PAYLOAD_MAX_AGE_MS = 15 * 60 * 1000;
+const STOREFRONT_VERSION_DOC = "storefront_version";
 const STOREFRONT_CACHE_MAX = 200;
 // The business_info fields a storefront shows. That doc also holds private
 // settings such as the merchant's botMasterToken, which must never go out in
@@ -2596,7 +2630,7 @@ function storefrontBusinessInfo(data) {
     return out;
 }
 
-async function resolveStorefrontSub(sub) {
+async function resolveStorefrontSub(sub, m) {
     const cached = ttlGet(storefrontDomainCache, sub);
     if (cached !== undefined) return cached;
 
@@ -2604,6 +2638,7 @@ async function resolveStorefrontSub(sub) {
         .where("domainAliases", "array-contains", sub)
         .limit(1)
         .get();
+    if (m) m.read(snap.empty ? null : snap.docs[0].id, "companies", snap);
     const value = snap.empty ? null : {
         companyId: snap.docs[0].id,
         subdomain: snap.docs[0].data().subdomain || null,
@@ -2614,12 +2649,37 @@ async function resolveStorefrontSub(sub) {
     return value;
 }
 
-async function loadStorefrontPayload(companyId) {
-    const cached = ttlGet(storefrontPayloadCache, companyId);
-    if (cached !== undefined) return cached;
+// The version token of a storefront_version doc: its last bump time, or ""
+// for a shop that has never been bumped (no doc yet).
+function storefrontVersionOf(snap) {
+    const v = snap.exists ? snap.data().v : null;
+    return v && typeof v.toMillis === "function" ? String(v.toMillis()) : "";
+}
+
+// companyId -> { value: payload | null, version, loadedAt, checkedAt }
+async function loadStorefrontPayload(companyId, m) {
+    const now = Date.now();
+    const entry = storefrontPayloadCache.get(companyId);
+    if (entry && now - entry.checkedAt < STOREFRONT_VERSION_CHECK_MS) return entry.value;
 
     const companyRef = db.collection("companies").doc(companyId);
     const settingsRef = companyRef.collection("settings");
+
+    // Read the version BEFORE the catalogue: a write that lands during the
+    // load bumps it past what we store, so the next check reloads.
+    const versionSnap = await settingsRef.doc(STOREFRONT_VERSION_DOC).get();
+    const version = storefrontVersionOf(versionSnap);
+
+    // Unknown companies are only re-checked once STOREFRONT_MISS_TTL_MS is up.
+    const maxAge = entry && entry.value === null ? STOREFRONT_MISS_TTL_MS : STOREFRONT_PAYLOAD_MAX_AGE_MS;
+    if (entry && entry.version === version && now - entry.loadedAt < maxAge) {
+        // Only bill a shop we know exists: cId is public input, and metering an
+        // unknown id would create usage docs under a company that isn't there.
+        if (m) m.read(entry.value ? companyId : null, "settings", 1);
+        entry.checkedAt = now;
+        return entry.value;
+    }
+
     const [
         companySnap, infoSnap, salesSettingsSnap, pinnedCatSnap, pinnedItemsSnap,
         storePageSnap, itemSettingsSnap, groupsSnap, itemsSnap, addOnTemplatesSnap,
@@ -2636,8 +2696,19 @@ async function loadStorefrontPayload(companyId) {
         companyRef.collection("addOnTemplates").get(),
     ]);
 
+    if (m) {
+        // An unknown companyId is billed too, but there's no shop to charge it to.
+        const owner = companySnap.exists ? companyId : null;
+        m.read(owner, "companies", 1);
+        m.read(owner, "business_info", 1);
+        m.read(owner, "settings", 6); // 5 storefront settings + storefront_version
+        m.read(owner, "itemGroups", groupsSnap);
+        m.read(owner, "items", itemsSnap);
+        m.read(owner, "addOnTemplates", addOnTemplatesSnap);
+    }
+
     if (!companySnap.exists) {
-        ttlSet(storefrontPayloadCache, companyId, null, STOREFRONT_MISS_TTL_MS);
+        rememberStorefrontPayload(companyId, null, version, now);
         return null;
     }
 
@@ -2667,25 +2738,105 @@ async function loadStorefrontPayload(companyId) {
         enableAddOns: itemSettingsSnap.exists && itemSettingsSnap.data().enableAddOns === true,
         addOnTemplates: addOnTemplatesSnap.docs.map((d) => ({ ...toPlain(d.data()), id: d.id })),
     };
-    ttlSet(storefrontPayloadCache, companyId, payload, STOREFRONT_PAYLOAD_TTL_MS);
+    rememberStorefrontPayload(companyId, payload, version, now);
     return payload;
 }
 
+function rememberStorefrontPayload(companyId, value, version, now) {
+    storefrontPayloadCache.delete(companyId);
+    if (storefrontPayloadCache.size >= STOREFRONT_CACHE_MAX) {
+        storefrontPayloadCache.delete(storefrontPayloadCache.keys().next().value);
+    }
+    storefrontPayloadCache.set(companyId, { value, version, loadedAt: now, checkedAt: now });
+}
+
+// ---- storefront_version bumps --------------------------------------------
+// Everything loadStorefrontPayload reads, except the company doc itself (only
+// its existence is used). Triggers catch every write path — the POS, imports,
+// the admin and other functions — without touching client code.
+const STOREFRONT_SETTINGS_DOCS = new Set([
+    "catalogue-sales-settings", "pinned_categories", "pinned_items", "store_page", "item-settings",
+]);
+
+async function bumpStorefrontVersion(change, companyId, reason) {
+    const m = meter("bumpStorefrontVersion");
+    const companyRef = db.collection("companies").doc(companyId);
+    try {
+        // A delete may be part of deleteCompanyData wiping the whole shop:
+        // don't re-create a doc (or usage docs) under a company that's gone.
+        if (!change.after.exists) {
+            const companySnap = await companyRef.get();
+            if (!companySnap.exists) return null;
+            m.read(companyId, "companies", 1);
+        }
+        await companyRef.collection("settings").doc(STOREFRONT_VERSION_DOC)
+            .set({ v: admin.firestore.FieldValue.serverTimestamp() });
+        m.write(companyId, "settings", 1);
+    } catch (error) {
+        // Contention during a burst (bulk import): a later bump in the burst
+        // or STOREFRONT_PAYLOAD_MAX_AGE_MS makes up for it.
+        console.warn("storefront_version bump failed:", companyId, reason, error.message);
+    }
+    await flushUsage();
+    return null;
+}
+
+// Unlisted items are not in the storefront, so their writes (e.g. stock of a
+// POS-only item) don't invalidate it. A listed<->unlisted flip does.
+exports.storefrontVersionOnItem = functions.firestore
+    .document("companies/{companyId}/items/{itemId}")
+    .onWrite((change, context) => {
+        const before = change.before.exists && change.before.data().isListed === true;
+        const after = change.after.exists && change.after.data().isListed === true;
+        if (!before && !after) return null;
+        return bumpStorefrontVersion(change, context.params.companyId, "items");
+    });
+
+exports.storefrontVersionOnItemGroup = functions.firestore
+    .document("companies/{companyId}/itemGroups/{groupId}")
+    .onWrite((change, context) => bumpStorefrontVersion(change, context.params.companyId, "itemGroups"));
+
+exports.storefrontVersionOnAddOnTemplate = functions.firestore
+    .document("companies/{companyId}/addOnTemplates/{templateId}")
+    .onWrite((change, context) => bumpStorefrontVersion(change, context.params.companyId, "addOnTemplates"));
+
+exports.storefrontVersionOnBusinessInfo = functions.firestore
+    .document("companies/{companyId}/business_info/{infoId}")
+    .onWrite((change, context) => bumpStorefrontVersion(change, context.params.companyId, "business_info"));
+
+// Filtered by doc id — never storefront_version itself, which would loop.
+exports.storefrontVersionOnSettings = functions.firestore
+    .document("companies/{companyId}/settings/{settingId}")
+    .onWrite((change, context) => {
+        if (!STOREFRONT_SETTINGS_DOCS.has(context.params.settingId)) return null;
+        return bumpStorefrontVersion(change, context.params.companyId, context.params.settingId);
+    });
+
+// minInstances: 1 keeps one instance warm (~$3/month idle at 256 MB): buyers
+// skip the cold start, and the domain/payload caches above survive between
+// visits. Same name and region, so the URL (FUNCTIONS_BASE_URL, the
+// firebase.json rewrite) is unchanged.
 exports.getPublicStorefront = functions
     .region("us-central1")
+    .runWith({ minInstances: 1 })
     .https.onRequest(async (req, res) => {
         const sub = typeof req.query.sub === "string" ? req.query.sub.toLowerCase() : null;
         const cId = typeof req.query.cId === "string" ? req.query.cId : null;
+        const m = meter("getPublicStorefront");
 
-        const fail = (status, error) => {
-            res.set("Cache-Control", "no-store");
-            res.status(status).json({ error });
+        // Every exit goes through send(): the usage write must finish before the
+        // response (gen1 functions get no CPU afterwards).
+        const send = async (status, body, cacheControl) => {
+            await flushUsage();
+            res.set("Cache-Control", cacheControl);
+            res.status(status).json(body);
         };
+        const fail = (status, error) => send(status, { error }, "no-store");
 
         const validSub = !!sub && STOREFRONT_SUB_RE.test(sub);
         const validCId = !!cId && STOREFRONT_CID_RE.test(cId);
         if (!validSub && !validCId) {
-            fail(400, "Missing or invalid sub / cId");
+            await fail(400, "Missing or invalid sub / cId");
             return;
         }
 
@@ -2693,32 +2844,30 @@ exports.getPublicStorefront = functions
             let companyId = validSub ? null : cId;
 
             if (validSub) {
-                const resolved = await resolveStorefrontSub(sub);
+                const resolved = await resolveStorefrontSub(sub, m);
                 if (!resolved) {
-                    fail(404, "Store not found");
+                    await fail(404, "Store not found");
                     return;
                 }
                 // An old alias: point the buyer at the merchant's current subdomain
                 // (the client redirects, keeping the path).
                 if (resolved.subdomain && resolved.subdomain !== sub) {
-                    res.set("Cache-Control", STOREFRONT_CACHE_CONTROL);
-                    res.status(200).json({ redirectToSubdomain: resolved.subdomain });
+                    await send(200, { redirectToSubdomain: resolved.subdomain }, STOREFRONT_CACHE_CONTROL);
                     return;
                 }
                 companyId = resolved.companyId;
             }
 
-            const payload = await loadStorefrontPayload(companyId);
+            const payload = await loadStorefrontPayload(companyId, m);
             if (!payload) {
-                fail(404, "Store not found");
+                await fail(404, "Store not found");
                 return;
             }
 
-            res.set("Cache-Control", payload.planTier === "lite" ? STOREFRONT_LITE_CACHE_CONTROL : STOREFRONT_CACHE_CONTROL);
-            res.status(200).json(payload);
+            await send(200, payload, payload.planTier === "lite" ? STOREFRONT_LITE_CACHE_CONTROL : STOREFRONT_CACHE_CONTROL);
         } catch (error) {
             console.error("Error fetching public storefront:", error);
-            fail(500, "Internal Server Error");
+            await fail(500, "Internal Server Error");
         }
     });
 
@@ -2781,6 +2930,7 @@ function getRazorpayInstance() {
     if (!keyId || !keySecret) {
         throw new functions.https.HttpsError("failed-precondition", "Payment gateway is not configured.");
     }
+    const Razorpay = require("razorpay");
     return new Razorpay({ key_id: keyId, key_secret: keySecret });
 }
 
@@ -2958,11 +3108,11 @@ exports.createIciciOrder = functions.runWith({ secrets: ["ICICI_PG_SECRET_KEY"] 
     const companyId = context.auth.token.companyId;
 
     const { planId, couponCode, product } = data;
-    // "subscription" (default) = the yearly POS/Catalogue plans, activated by
-    // extending the company's own expiryDate/pack below. "whatsapp" = a
-    // Sellar WhatsApp message-quota top-up — a different product entirely,
-    // never touches the company's subscription fields; see the
-    // targetCollection branch below and paymentWebhook.ts's matching branch.
+    // "subscription" (default) = the POS/Catalogue plans (1-year or 3-year
+    // term), activated by extending the company's own expiryDate/pack below.
+    // "whatsapp" = a Sellar WhatsApp message-quota top-up — a different
+    // product entirely, never touches the company's subscription fields; see
+    // the targetCollection branch below and paymentWebhook.ts's matching branch.
     const isWhatsapp = product === "whatsapp";
     const whatsappPlan = isWhatsapp ? WHATSAPP_PLANS[planId] : null;
     const subPlan = isWhatsapp ? null : resolvePlanId(planId);

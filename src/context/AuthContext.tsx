@@ -18,6 +18,8 @@ import { getDefaultCataPermissions } from '../Catalogue/Settings/CataloguePermis
 import { isMerchantSubdomain } from '../lib/subdomain';
 import { authRetryDelayMs, isTransientAuthError } from '../lib/authErrors';
 import { rememberPartnerDevice } from '../lib/deviceId';
+import { setMeterActor } from '../lib/firestoreMeter/meter';
+import { isSuperAdmin } from '../constants/superAdmin';
 
 const AUTH_RESOLUTION_TIMEOUT_MS = 8000;
 
@@ -89,6 +91,23 @@ export const ensureCataPermissionsExist = async (companyId: string, role: string
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [authState, setAuthState] = useState<AuthState>({ status: 'pending', user: null });
   const [dbOperations, setDbOperations] = useState<any>(null);
+
+  // Tell the Firestore usage meter who is reading. Super admins and partners
+  // browse other shops' data, so their reads are billed to _platform rather
+  // than to those shops.
+  const meterUid = authState.user?.uid;
+  const meterCompanyId = authState.user?.companyId;
+  useEffect(() => {
+    if (!meterUid) {
+      setMeterActor(null);
+      return;
+    }
+    const isPartnerAccount = meterCompanyId === 'PARTNER_ACCOUNT';
+    setMeterActor({
+      companyId: isPartnerAccount ? null : meterCompanyId,
+      platform: isPartnerAccount || isSuperAdmin(meterUid),
+    });
+  }, [meterUid, meterCompanyId]);
 
   // --- INITIALIZE DEFAULTS ---
   const initializeDefaults = async (companyId: string) => {

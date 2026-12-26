@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   LayoutGrid, Building2, LineChart, MessageSquare, Ticket,
-  Users, Tag, MessageCircle, Menu, X, Receipt, BellRing, Gift,
+  Users, Tag, MessageCircle, Menu, X, Receipt, BellRing, Gift, Database,
 } from 'lucide-react';
 import { useAuth } from '../context/auth-context';
 import { ROUTES } from '../constants/routes.constants';
@@ -21,6 +21,7 @@ const NAV_GROUPS: { title?: string; items: NavItem[] }[] = [
     items: [
       { label: 'Companies', to: ROUTES.SUPER_ADMIN, icon: Building2 },
       { label: 'Billing Activity', to: ROUTES.SUPER_ADMIN_BILLING, icon: Receipt },
+      { label: 'Firestore Usage', to: ROUTES.SUPER_ADMIN_USAGE, icon: Database },
     ],
   },
   {

@@ -442,6 +442,37 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      // Per-company Firestore usage counters, written by src/lib/firestoreMeter.
+      // Storefront and bill-download visitors are unauthenticated but still
+      // read a shop's data, so anyone may write — but only increments on a
+      // fixed shape: the three totals must be ints that never go down.
+      // Reading is for master admins (bypass at the top) and the company's
+      // own members (catch-all below).
+      match /usage/{day} {
+        function usageShapeOk() {
+          let d = request.resource.data;
+          return day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            && d.keys().hasOnly(['companyId', 'day', 'reads', 'writes', 'deletes', 'byCollection', 'byHour', 'bySource', 'byUtcHour', 'updatedAt'])
+            && d.companyId == companyId
+            && d.day == day
+            && d.reads is int && d.writes is int && d.deletes is int
+            && d.byCollection is map && d.byCollection.size() <= 500
+            && d.byHour is map && d.byHour.size() <= 24
+            // 'screen|collection' pairs; the client caps each flush at 200, this
+            // caps the whole day's doc (a rejected write drops that flush).
+            && d.get('bySource', {}) is map && d.get('bySource', {}).size() <= 2000
+            // 'YYYY-MM-DDTHH' UTC hours; one local day spans ~25 (more for a
+            // device in an odd time zone), so 72 is generous.
+            && d.get('byUtcHour', {}) is map && d.get('byUtcHour', {}).size() <= 72
+            && d.updatedAt == request.time;
+        }
+        allow create: if usageShapeOk();
+        allow update: if usageShapeOk()
+          && request.resource.data.reads >= resource.data.reads
+          && request.resource.data.writes >= resource.data.writes
+          && request.resource.data.deletes >= resource.data.deletes;
+      }
+
       // Catch-all for any other collections not explicitly listed above
       match /{collection}/{docId} {
         allow read, write: if isCompanyMember(companyId) && !hasOwnRules(collection);

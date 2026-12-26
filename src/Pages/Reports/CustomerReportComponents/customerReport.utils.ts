@@ -188,12 +188,14 @@ export const buildCustomerRows = ({
       row.dueEntries.push({ label: 'Opening Due', amount: ob.dueAmount, date: ob.createdAt, isOpeningBalance: true });
     });
 
+  // Same key as the row (phone first, name only when there is no phone), so a credit
+  // never reaches another customer who merely shares the name.
+  // Merged numbers ka credit add hota hai (overwrite nahi)
   const creditByKey = new Map<string, number>();
   credits.forEach((c) => {
-    const digits = resolvePhone(aliases, phoneDigits(c.number));
-    // Merged numbers ka credit add hota hai (overwrite nahi)
-    if (digits) creditByKey.set(`p:${digits}`, (creditByKey.get(`p:${digits}`) || 0) + c.creditBalance);
-    if (c.name) creditByKey.set(`n:${c.name.toLowerCase()}`, c.creditBalance);
+    const key = customerKey(c.name, resolvePhone(aliases, phoneDigits(c.number)));
+    if (key === 'walkin') return;
+    creditByKey.set(key, (creditByKey.get(key) || 0) + c.creditBalance);
   });
 
   // Same key as the row, so a remark never reaches another customer who merely
@@ -217,10 +219,7 @@ export const buildCustomerRows = ({
   return [...map.values()].map((row) => ({
     ...row,
     remark: remarkByKey.get(row.key) || '',
-    creditNote:
-      creditByKey.get(row.phone ? `p:${row.phone}` : '') ??
-      creditByKey.get(row.name ? `n:${row.name.toLowerCase()}` : '') ??
-      0,
+    creditNote: creditByKey.get(row.key) || 0,
     recentBills: row.recentBills.sort((a, b) => b.date - a.date),
   }));
 };

@@ -23,6 +23,20 @@ import {
     type BillSettingsData,
     type BusinessInfoData,
 } from './BillPaper';
+import {
+    forgetPrinter,
+    getPrinterPrefs,
+    isBluetoothSupported,
+    isPrinterConnected,
+    onPrinterChange,
+    pickPrinter,
+    reconnectSavedPrinter,
+    setPrinterPrefs,
+    type PrintSpeed,
+    type PrintWidth,
+    type ThermalPrinterPrefs,
+} from '../../lib/thermalPrinter/bluetoothPrinter';
+import { printTestPage } from '../../lib/thermalPrinter/printDirect';
 
 // --- Interfaces ---
 // The raw shape persisted at companies/{companyId}/settings/bill — a single
@@ -247,6 +261,203 @@ const Chip: React.FC<{ on: boolean; changed?: boolean; disabled?: boolean; label
         {badge && <span className="text-[9px] font-semibold tracking-wide px-1 rounded-sm bg-slate-200 text-slate-600">{badge}</span>}
     </button>
 );
+
+const SELECT = 'h-9 px-2.5 rounded-sm border border-slate-400 bg-white text-sm text-slate-900 outline-none focus:outline-2 focus:outline focus:outline-offset-1 focus:outline-blue-600';
+
+// Bluetooth thermal printer for THIS device. Kept in localStorage (see
+// lib/thermalPrinter/bluetoothPrinter.ts), not in settings/bill: each phone
+// or PC pairs with the printer next to it, so it applies immediately and is
+// not part of the page's Save / Discard.
+const ThermalPrinterCard: React.FC<{ paperMm: 58 | 80 }> = ({ paperMm }) => {
+    const [prefs, setPrefs] = useState<ThermalPrinterPrefs>(getPrinterPrefs);
+    const [connected, setConnected] = useState(isPrinterConnected);
+    const [busy, setBusy] = useState<'connect' | 'test' | null>(null);
+    const [error, setError] = useState('');
+    const supported = isBluetoothSupported();
+
+    useEffect(() => {
+        const sync = () => {
+            setPrefs(getPrinterPrefs());
+            setConnected(isPrinterConnected());
+        };
+        const off = onPrinterChange(sync);
+        // Quietly restore the saved printer so the status is accurate.
+        if (supported && getPrinterPrefs().deviceId) void reconnectSavedPrinter().then(sync);
+        return off;
+    }, [supported]);
+
+    const update = (patch: Partial<ThermalPrinterPrefs>) => setPrefs(setPrinterPrefs(patch));
+
+    const handleConnect = async () => {
+        setError('');
+        setBusy('connect');
+        try {
+            await pickPrinter();
+            update({ enabled: true });
+        } catch (err) {
+            setError((err as Error).message);
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    const handleTest = async () => {
+        setError('');
+        setBusy('test');
+        try {
+            await printTestPage(paperMm);
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    const defaultDots = paperMm === 80 ? 576 : 384;
+
+    return (
+        <div className={OPT}>
+            <div className={OPT_X}>
+                <div>
+                    <div className={OPT_T}><Icon name="print" />Bluetooth printer on this device</div>
+                    <div className={OPT_D}>
+                        Print thermal bills straight to the printer, with no PDF page or print dialog.
+                        Saved on this phone or computer right away. You don&rsquo;t need to press Save.
+                    </div>
+                </div>
+
+                {!supported ? (
+                    <div className={NOTE}>
+                        <Icon name="info" />
+                        <span>
+                            This browser can&rsquo;t connect to Bluetooth printers. Use Chrome on Android, or Chrome / Edge
+                            on a computer. On iPhone, bills keep opening as a PDF.
+                        </span>
+                    </div>
+                ) : (
+                    <>
+                        <div className="flex flex-wrap items-center gap-2.5 p-3 rounded-sm border border-indigo-100 bg-indigo-50/60">
+                            <span
+                                className={`w-2.5 h-2.5 rounded-full shrink-0 ${connected ? 'bg-green-600' : prefs.deviceId ? 'bg-amber-500' : 'bg-slate-400'}`}
+                                aria-hidden="true"
+                            />
+                            <div className="flex-1 min-w-[140px]">
+                                <b className="block text-sm font-semibold leading-5">
+                                    {prefs.deviceName || 'No printer connected'}
+                                </b>
+                                <small className="block text-xs text-slate-500">
+                                    {connected
+                                        ? 'Connected'
+                                        : prefs.deviceId
+                                            ? 'Saved. Connects when you print.'
+                                            : 'Turn the printer on, then tap Connect printer.'}
+                                </small>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                <button
+                                    type="button"
+                                    className={`${prefs.deviceId ? BTN_SECONDARY : BTN_PRIMARY} ${BTN_SM}`}
+                                    onClick={handleConnect}
+                                    disabled={busy !== null}
+                                >
+                                    {busy === 'connect' ? 'Connecting…' : prefs.deviceId ? 'Change printer' : 'Connect printer'}
+                                </button>
+                                {prefs.deviceId && (
+                                    <>
+                                        <button
+                                            type="button"
+                                            className={`${BTN_SECONDARY} ${BTN_SM}`}
+                                            onClick={handleTest}
+                                            disabled={busy !== null}
+                                        >
+                                            {busy === 'test' ? 'Printing…' : 'Test print'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className={`${BTN_DANGER} ${BTN_SM}`}
+                                            onClick={() => { forgetPrinter(); setError(''); }}
+                                            disabled={busy !== null}
+                                        >
+                                            Forget
+                                        </button>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+
+                        {error && (
+                            <div className={NOTE}>
+                                <Icon name="info" />
+                                <span>{error}</span>
+                            </div>
+                        )}
+
+                        <div className="flex items-center justify-between gap-4">
+                            <div>
+                                <div className="text-sm font-medium leading-5">Print bills directly to this printer</div>
+                                <div className={OPT_D}>When off, Print opens the PDF like before.</div>
+                            </div>
+                            <Toggle
+                                checked={prefs.enabled && !!prefs.deviceId}
+                                onChange={v => {
+                                    if (!prefs.deviceId) return;
+                                    update({ enabled: v });
+                                }}
+                            />
+                        </div>
+
+                        <details className="text-sm">
+                            <summary className="cursor-pointer select-none text-xs font-medium text-blue-600 hover:underline">
+                                Printer not in the list, or prints wrongly?
+                            </summary>
+                            <div className="grid gap-3 mt-3">
+                                <ul className="m-0 pl-4 list-disc text-xs leading-[18px] text-slate-600 grid gap-1">
+                                    <li>Turn the printer on and keep it near the phone. Disconnect it from any other phone or app.</li>
+                                    <li>In Android settings, allow Chrome to use <b>Nearby devices</b> (and Location on older Android), and turn Bluetooth on.</li>
+                                    <li>
+                                        Only Bluetooth Low Energy printers appear in the list. If yours never shows up, it only
+                                        supports classic Bluetooth. Bills will keep opening as a PDF on that printer.
+                                    </li>
+                                    <li>Edges cut off or the print looks too small? Change the print width below.</li>
+                                    <li>Garbled or half-printed bills? Choose a slower sending speed.</li>
+                                </ul>
+                                <label className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-sm">Print width</span>
+                                    <select
+                                        className={SELECT}
+                                        value={String(prefs.widthDots)}
+                                        onChange={e =>
+                                            update({ widthDots: e.target.value === 'auto' ? 'auto' : (Number(e.target.value) as PrintWidth) })
+                                        }
+                                    >
+                                        <option value="auto">Automatic ({defaultDots} dots)</option>
+                                        <option value="384">384 dots · 2-inch printers</option>
+                                        <option value="512">512 dots · some 3-inch printers</option>
+                                        <option value="576">576 dots · most 3-inch printers</option>
+                                    </select>
+                                </label>
+                                <label className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-sm">Sending speed</span>
+                                    <select
+                                        className={SELECT}
+                                        value={prefs.speed}
+                                        onChange={e => update({ speed: e.target.value as PrintSpeed })}
+                                    >
+                                        <option value="safe">Slow · most reliable</option>
+                                        <option value="normal">Normal</option>
+                                        <option value="fast">Fast</option>
+                                    </select>
+                                </label>
+                                <div className="flex items-center justify-between gap-4">
+                                    <span className="text-sm">Cut paper after each bill</span>
+                                    <Toggle checked={prefs.cut} onChange={v => update({ cut: v })} />
+                                </div>
+                            </div>
+                        </details>
+                    </>
+                )}
+            </div>
+        </div>
+    );
+};
 
 // Live bill preview. Reads the same state the page already holds — it does
 // not touch Firestore or change any setting.
@@ -1058,6 +1269,9 @@ const BillSettings: React.FC = () => {
                                 />
                             </div>
                         )}
+
+                        {/* Bluetooth thermal printer (per device, saved immediately) */}
+                        {isThermalFmt && <ThermalPrinterCard paperMm={settings.printFormat === 'THERMAL80' ? 80 : 58} />}
 
                         {/* Duplicate toggle */}
                         <div className={`${OPT} ${optBg(chg.duplicate)}`}>

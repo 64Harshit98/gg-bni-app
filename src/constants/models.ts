@@ -1,3 +1,9 @@
+/** A photo URL and its thumbnail. An array of pairs, not a map: URLs contain '.' and '/', unsafe as Firestore map keys. */
+export interface ItemThumb {
+  src: string;
+  thumb: string;
+}
+
 export interface Invoice {
   id: string;
   invoiceNumber: string;
@@ -38,6 +44,8 @@ export interface Item {
   isListed?: boolean;
   imageUrl?: string | null;
   imageUrls?: string[];
+  /** Small (~400px) copies of photos in imageUrl/imageUrls, for storefront cards. See src/lib/itemPhotoUpload.ts */
+  thumbs?: ItemThumb[];
   description?: string;
   firestoreDocId?: string;
   packetSize?: number;

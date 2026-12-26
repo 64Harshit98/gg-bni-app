@@ -21,8 +21,10 @@ export const Photo: React.FC<{
     className?: string;
     tone?: number;
     fit?: 'cover' | 'contain';
+    /** Above-the-fold photo (the first hero slide): load right away at high priority instead of lazily */
+    priority?: boolean;
     children?: React.ReactNode;
-}> = ({ src, fallbacks, alt, className, tone = 0, fit = 'cover', children }) => {
+}> = ({ src, fallbacks, alt, className, tone = 0, fit = 'cover', priority, children }) => {
     const candidates = [...new Set([src, ...(fallbacks || [])].filter((u): u is string => !!u))];
     const candidatesKey = candidates.join('|');
     const [broken, setBroken] = useState<Set<string>>(new Set());
@@ -32,7 +34,7 @@ export const Photo: React.FC<{
     return (
         <div className={cx('relative overflow-hidden rounded-sm', show ? (fit === 'contain' ? 'bg-white' : 'bg-sf-sunken') : toneClass(tone), className)}>
             {show ? (
-                <img key={current} src={current} alt={alt} loading="lazy"
+                <img key={current} src={current} alt={alt} loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : undefined} decoding="async"
                     onLoad={(e) => { if (e.currentTarget.naturalWidth <= 1) setBroken((b) => new Set(b).add(current)); }}
                     onError={() => setBroken((b) => new Set(b).add(current))}
                     className={cx('absolute inset-0 h-full w-full', fit === 'contain' ? 'object-contain' : 'object-cover')} />
@@ -44,23 +46,44 @@ export const Photo: React.FC<{
     );
 };
 
-/** Product photo that cross-fades through the item's (and its variants') photos. */
-export const ProductPhoto: React.FC<{ images: string[]; alt: string; tone?: number; className?: string; children?: React.ReactNode; dots?: boolean }> = ({ images, alt, tone = 0, className, children, dots = true }) => {
+/**
+ * Product photo that cross-fades through the item's (and its variants') photos.
+ * `images` may be thumbnails, with `fullImages` the full photos at the same
+ * positions: a thumbnail that fails to load falls back to its full photo.
+ * Only the photos needed are downloaded: the current one, and the next once
+ * the current has loaded (so the cross-fade never waits). Photos already shown
+ * stay mounted, so fading back to them costs nothing.
+ */
+export const ProductPhoto: React.FC<{ images: string[]; fullImages?: string[]; alt: string; tone?: number; className?: string; children?: React.ReactNode; dots?: boolean }> = ({ images, fullImages, alt, tone = 0, className, children, dots = true }) => {
     const [broken, setBroken] = useState<Set<string>>(new Set());
+    const [loaded, setLoaded] = useState<Set<string>>(new Set());
     const [idx, setIdx] = useState(0);
-    const valid = useMemo(() => images.filter((u) => !broken.has(u)), [images, broken]);
+    const [reached, setReached] = useState(0);
+    const valid = useMemo(() => images
+        .map((src, i) => {
+            if (!broken.has(src)) return src;
+            const full = fullImages?.[i];
+            return full && full !== src && !broken.has(full) ? full : null;
+        })
+        .filter((u): u is string => !!u), [images, fullImages, broken]);
     useEffect(() => {
         if (valid.length <= 1) return;
         const t = setInterval(() => setIdx((p) => (p + 1) % valid.length), 3000);
         return () => clearInterval(t);
     }, [valid.length]);
     const current = idx >= valid.length ? 0 : idx;
+    useEffect(() => setReached((r) => Math.max(r, current)), [current]);
     if (valid.length === 0) return <Photo src={null} alt={alt} tone={tone} className={className}>{children}</Photo>;
+    const next = (current + 1) % valid.length;
+    const mounted = (i: number) => i <= reached || i === current || (i === next && loaded.has(valid[current]));
     return (
         <div className={cx('relative overflow-hidden bg-white', className)}>
-            {valid.map((url, i) => (
-                <img key={url + i} src={url} alt={alt} loading="lazy"
-                    onLoad={(e) => { if (e.currentTarget.naturalWidth <= 1) setBroken((p) => new Set(p).add(url)); }}
+            {valid.map((url, i) => mounted(i) && (
+                <img key={url + i} src={url} alt={alt} loading="lazy" decoding="async"
+                    onLoad={(e) => {
+                        if (e.currentTarget.naturalWidth <= 1) setBroken((p) => new Set(p).add(url));
+                        else setLoaded((p) => (p.has(url) ? p : new Set(p).add(url)));
+                    }}
                     onError={() => setBroken((p) => new Set(p).add(url))}
                     className={cx('absolute inset-0 h-full w-full object-contain transition-opacity duration-700', i === current ? 'opacity-100' : 'opacity-0')} />
             ))}
@@ -143,6 +166,8 @@ export interface ProductCardProps {
     name: string;
     unit?: string;
     images: string[];
+    /** Full photos at the same positions as `images` (thumbnails); used if a thumbnail fails */
+    fullImages?: string[];
     tone?: number;
     price: number;
     mrp?: number;
@@ -209,7 +234,7 @@ export const ProductCard: React.FC<ProductCardProps> = (p) => {
         <article id={p.id} onClick={p.onOpen}
             className={cx('group flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-sm border bg-white shadow-sf-card transition-shadow hover:shadow-sf-float',
                 p.highlight ? 'border-sf-primary outline-2 outline-offset-2 outline-sf-primary' : 'border-sf-line')}>
-            <ProductPhoto images={p.images} alt={p.name} tone={p.tone} className={cx('aspect-square', p.outOfStock && 'grayscale-[.6]')}>
+            <ProductPhoto images={p.images} fullImages={p.fullImages} alt={p.name} tone={p.tone} className={cx('aspect-square', p.outOfStock && 'grayscale-[.6]')}>
                 {tag && <span className="absolute left-2 top-2">{tag}</span>}
             </ProductPhoto>
             <div className={cx('flex flex-1 flex-col', p.rail ? 'gap-1 px-3 pb-3 pt-2.5' : small ? 'gap-1.5 p-3' : 'gap-1.5 px-4 pb-4 pt-3')}>

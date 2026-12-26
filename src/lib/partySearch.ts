@@ -10,8 +10,10 @@ export interface PartyHit {
 
 /**
  * Prefix search on companies/{cid}/{customers|suppliers} by name or number — the
- * same query the billing screens and PaymentDrawer use (lower-case, plus a
- * capitalised variant for names). Returns at most ~10 unique parties.
+ * same query the billing screens and PaymentDrawer use. Firestore ranges are
+ * case-sensitive, so names are tried as typed, lower-case, capitalised and
+ * UPPER-CASE (imported sheets often keep party names in capitals).
+ * Returns at most `max` parties per spelling tried.
  */
 export const searchParties = async (
     companyId: string,
@@ -26,7 +28,7 @@ export const searchParties = async (
     const ref = collection(db, 'companies', companyId, collectionName);
     const lower = t.toLowerCase();
     const cap = lower.charAt(0).toUpperCase() + lower.slice(1);
-    const variants = field === 'name' ? Array.from(new Set([lower, cap, t])) : [t];
+    const variants = field === 'name' ? Array.from(new Set([lower, cap, t, t.toUpperCase()])) : [t];
 
     const snaps = await Promise.all(variants.map(v =>
         getDocs(query(ref, where(field, '>=', v), where(field, '<=', v + ''), limit(max)))
@@ -36,7 +38,10 @@ export const searchParties = async (
     snaps.forEach(snap => snap.forEach(d => {
         if (map.has(d.id)) return;
         const data = d.data();
-        map.set(d.id, { id: d.id, name: data.name || '', number: data.number || d.id, data });
+        // Name-only parties are keyed by name, so the doc id is only a usable
+        // fallback number when it is actually a phone (legacy phone-keyed docs).
+        const idAsPhone = /^\d{10}$/.test(d.id) ? d.id : '';
+        map.set(d.id, { id: d.id, name: data.name || '', number: data.number || idAsPhone, data });
     }));
     return Array.from(map.values());
 };

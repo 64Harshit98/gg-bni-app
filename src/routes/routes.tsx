@@ -25,6 +25,7 @@ const PaymentReturnPage = lazy(() => import('../Pages/Account/PaymentReturnPage'
 const DataExport = lazy(() => import('../Pages/Account/DataExport'));
 const SuperAdminCompanies = lazy(() => import('../Pages/Account/SuperAdmin'));
 const SuperAdminBillingActivity = lazy(() => import('../Pages/Account/SuperAdminBillingActivity'));
+const SuperAdminUsage = lazy(() => import('../Pages/Account/SuperAdminUsage'));
 const SuperAdminCoupons = lazy(() => import('../Pages/Account/SuperAdminCoupons'));
 const SuperAdminWhatsapp = lazy(() => import('../Pages/Account/SuperAdminWhatsapp'));
 const SuperAdminAlerts = lazy(() => import('../Pages/Account/SuperAdminAlerts'));
@@ -102,6 +103,7 @@ const router = createBrowserRouter(
                   { path: ROUTES.SUPER_ADMINHUB, element: <SuperAdminHub /> },
                   { path: ROUTES.SUPER_ADMIN, element: <SuperAdminCompanies /> },
                   { path: ROUTES.SUPER_ADMIN_BILLING, element: <SuperAdminBillingActivity /> },
+                  { path: ROUTES.SUPER_ADMIN_USAGE, element: <SuperAdminUsage /> },
                   { path: ROUTES.APP_LEADS, element: <LeadPage /> },
                   { path: ROUTES.WEBSITE_QUERY, element: <WebsiteLeads /> },
                   { path: ROUTES.SUPPORT_TICKET, element: <SuperAdminSupportTicket /> },

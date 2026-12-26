@@ -259,25 +259,26 @@ describe('staff', () => {
 describe('partners', () => {
     const start = { name: 'Ravi', role: 'agent', tier: 'Bronze', unpaidBalance: 0, totalEarned: 0, minPayoutLimit: 500 };
     const agent = () => as('agent1', '', 'agent');
-    it('sign up at zero', async () => {
-        await assertSucceeds(setDoc(doc(agent(), 'agents/agent1'), start));
-        await assertFails(setDoc(doc(as('agent2', '', 'agent'), 'agents/agent2'), { ...start, unpaidBalance: 9000 }));
-        await assertFails(setDoc(doc(as('agent2', '', 'agent'), 'agents/agent2'), { ...start, tier: 'Platinum' }));
+    // Sign-up, KYC, payout details and withdrawals go through the saathi* functions.
+    it('cannot write their own partner record', async () => {
+        await assertFails(setDoc(doc(agent(), 'agents/agent1'), start));
     });
-    it('cannot raise their own balance or tier; can save a UPI ID', async () => {
+    it('cannot raise their own balance or tier, or set payout details; can save a nominee', async () => {
         await seed((db) => setDoc(doc(db, 'agents/agent1'), start));
         const ref = doc(agent(), 'agents/agent1');
         await assertFails(updateDoc(ref, { unpaidBalance: 100000 }));
         await assertFails(updateDoc(ref, { tier: 'Platinum' }));
-        await assertSucceeds(updateDoc(ref, { upiId: 'ravi@upi', hasPendingRequest: true }));
+        await assertFails(updateDoc(ref, { upiId: 'ravi@upi' }));
+        await assertFails(setDoc(doc(agent(), 'agents/agent1/private/payout'), { upiId: 'ravi@upi' }));
+        await assertSucceeds(updateDoc(ref, { nominee: { name: 'Sita', relation: 'Wife', phone: '' } }));
     });
-    it('can ask only for what they are owed', async () => {
-        await seed((db) => setDoc(doc(db, 'agents/agent1'), { ...start, unpaidBalance: 1500 }));
-        const ask = (amount: number, agentId = 'agent1') =>
-            setDoc(doc(collection(agent(), 'payoutRequests')), { agentId, amount, status: 'pending' });
-        await assertSucceeds(ask(1500));
-        await assertFails(ask(1501));
-        await assertFails(ask(100, 'agent2'));
+    it('cannot file payout requests; old ones stay readable', async () => {
+        await seed(async (db) => {
+            await setDoc(doc(db, 'agents/agent1'), { ...start, unpaidBalance: 1500 });
+            await setDoc(doc(db, 'payoutRequests/r1'), { agentId: 'agent1', amount: 500, status: 'paid' });
+        });
+        await assertFails(setDoc(doc(collection(agent(), 'payoutRequests')), { agentId: 'agent1', amount: 500, status: 'pending' }));
+        await assertSucceeds(getDoc(doc(agent(), 'payoutRequests/r1')));
     });
     it('see their own alerts only; flags and secrets are closed', async () => {
         await seed(async (db) => {

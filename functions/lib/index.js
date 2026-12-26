@@ -13,6 +13,7 @@ const freePlan = require("./freePlan");
 // Free forever plan for shops that have never paid (see src/constants/freePlan.ts).
 const LITE_PACK = "enterprise_lite";
 const FREE_LIMITS = { salesPerMonth: 50, ordersPerMonth: 10, items: 100, liveItems: 25 };
+const saathiQuotes = require("./saathi/quotes");
 
 const SUPER_ADMIN_UIDS = [
     "6vwZ1HRqX7VSnh5KP4JW0TKeuZm2",
@@ -1869,90 +1870,9 @@ exports.autoAwardUserReferralCredit = functions.firestore
         }
     });
 
-exports.autoCalculateCommissionOnExtension = functions.firestore
-    .document('companies/{companyId}')
-    .onUpdate(async (change) => {
-        const beforeData = change.before.data();
-        const afterData = change.after.data();
-
-        const oldExpiry = beforeData.expiryDate?.toDate() || new Date(0);
-        const newExpiry = afterData.expiryDate?.toDate() || new Date(0);
-        if (newExpiry <= oldExpiry) return null;
-
-        const createdAt = afterData.createdAt?.toDate();
-        if (!createdAt) return null;
-
-        const oneYearFromCreation = new Date(createdAt);
-        oneYearFromCreation.setDate(oneYearFromCreation.getDate() + 365);
-        if (newExpiry < oneYearFromCreation) return null;
-
-        // The Sellar Saathi engine pays partners on shops it has given an `owner`.
-        // This trigger must never pay for the same sale.
-        if (afterData.owner) return null;
-
-        const referral = afterData.referralDetails;
-        if (!referral || !referral.referrerId) return null;
-
-        const lastPaid = afterData.lastCommissionPaidAt?.toDate() || new Date(0);
-        const timeSinceLastPay = new Date().getTime() - lastPaid.getTime();
-        if (timeSinceLastPay < 24 * 60 * 60 * 1000) return null;
-
-        try {
-            const agentRef = db.doc(`agents/${referral.referrerId}`);
-            const agentSnap = await agentRef.get();
-            if (!agentSnap.exists) return null;
-
-            const agentData = agentSnap.data() || {};
-            const tier = String(agentData.tier || 'bronze').toLowerCase();
-            const pack = String(afterData.pack || "").toLowerCase();
-            const paidPlan = resolvePlanId(`${pack}:${afterData.planTerm || "1y"}`);
-            // Within 30 days of sign-up: full commission. Later, or on a referral
-            // partner's code: a one-time fee, and the shop is Sellar's from then on.
-            const payout = freePlan.partnerPayout({
-                pack, tier,
-                planPrice: paidPlan ? paidPlan.price : 0,
-                signedUpAt: createdAt,
-                paidAt: afterData.paidAt?.toDate?.() || new Date(),
-                isRenewal: !!beforeData.lastCommissionPaidAt || beforeData.hasPaid === true,
-                isReferralPartner: agentData.kind === 'referral',
-                accountOwner: afterData.accountOwner,
-            });
-            if (!payout) return null;
-
-            const companyRef = change.after.ref;
-            const newCommissionRef = db.collection('commissions').doc();
-            const batch = db.batch();
-
-            batch.update(agentRef, {
-                unpaidBalance: admin.firestore.FieldValue.increment(payout.amount),
-                totalEarned: admin.firestore.FieldValue.increment(payout.amount)
-            });
-
-            batch.update(companyRef, {
-                lastCommissionPaidAt: admin.firestore.FieldValue.serverTimestamp(),
-                accountOwner: payout.accountOwner
-            });
-
-            batch.set(newCommissionRef, {
-                agentId: referral.referrerId,
-                companyId: change.after.id,
-                companyName: afterData.name || 'Referred Business',
-                amount: payout.amount,
-                type: payout.type,
-                // false for the one-time fee: it counts toward no meter, tier or race.
-                countsToward: payout.countsToward,
-                tierApplied: tier,
-                date: admin.firestore.FieldValue.serverTimestamp(),
-                status: 'pending'
-            });
-
-            await batch.commit();
-            return true;
-        } catch (error) {
-            console.error("Error auto-calculating commission:", error);
-            return null;
-        }
-    });
+// Partner commission is worked out by the Sellar Saathi engine (functions/src/saathi):
+// a paid paymentOrders doc becomes a saathiSales doc, which becomes ledger lines.
+// The old autoCalculateCommissionOnExtension trigger is gone; deploying removes it.
 
 exports.approveManualPayment = functions.https.onCall(async (data, context) => {
     // Extends any company's plan, so super admins only.
@@ -1985,15 +1905,10 @@ exports.approveManualPayment = functions.https.onCall(async (data, context) => {
         });
 
         const referral = companyData.referralDetails;
+        // Partners are paid by the Saathi engine (use "Mark paid" in Super admin → Saathi → Shops,
+        // which records the sale). Only the shop-to-shop referral month stays here.
         if (referral && referral.referrerId && amountPaid > 0) {
-            if (referral.referrerType === 'agent' || referral.referrerType === 'agency') {
-                const commissionAmount = amountPaid * 0.10;
-                const agentRef = db.doc(`agents/${referral.referrerId}`);
-                batch.update(agentRef, {
-                    unpaidBalance: admin.firestore.FieldValue.increment(commissionAmount),
-                    totalEarned: admin.firestore.FieldValue.increment(commissionAmount)
-                });
-            } else if (referral.referrerType === 'company') {
+            if (referral.referrerType === 'company' || referral.type === 'company') {
                 const referrerCompanyRef = db.doc(`companies/${referral.referrerId}`);
                 const referrerSnap = await referrerCompanyRef.get();
                 if (referrerSnap.exists) {
@@ -2040,34 +1955,8 @@ async function generateUniqueReferralCode(name, phoneNumber) {
     return `${prefix}${Math.floor(1000 + Math.random() * 9000)}`;
 }
 
-exports.registerAgentProfile = functions.https.onCall(async (data) => {
-    const { email, password, name, phoneNumber, isAgency } = data;
-    if (!email || !password || !name) throw new functions.https.HttpsError("invalid-argument", "Missing required fields.");
-
-    try {
-        const role = isAgency ? "agency" : "agent";
-        const ownReferralCode = await generateUniqueReferralCode(name, phoneNumber);
-
-        const userRecord = await admin.auth().createUser({ email, password, displayName: name });
-        await admin.auth().setCustomUserClaims(userRecord.uid, { role });
-
-        const batch = db.batch();
-        batch.set(db.doc(`agents/${userRecord.uid}`), {
-            name, email, phoneNumber: phoneNumber || '', role, isAgency,
-            ownReferralCode, unpaidBalance: 0, totalEarned: 0, minPayoutLimit: 500, upiId: "",
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-        batch.set(db.doc(`referrals/${ownReferralCode}`), {
-            ownerId: userRecord.uid, type: role, usageCount: 0,
-            createdAt: admin.firestore.FieldValue.serverTimestamp()
-        });
-
-        await batch.commit();
-        return { status: "success", uid: userRecord.uid, role };
-    } catch (error) {
-        if (error.code === 'auth/email-already-exists') throw new functions.https.HttpsError("already-exists", "Email already in use.");
-        throw new functions.https.HttpsError("internal", "Registration failed.");
-    }
+exports.registerAgentProfile = functions.https.onCall(async () => {
+    throw new functions.https.HttpsError("failed-precondition", "Partner sign-up has moved. Update the app and try again.");
 });
 
 exports.generateMyReferralCode = functions.https.onCall(async (data, context) => {
@@ -2888,6 +2777,13 @@ function resolvePlanId(planId) {
     return { pack, term, days, price, name: plan.name };
 }
 
+// The app also sends the term on its own ("1y" when it says nothing). It only
+// counts for a bare pack; a plan id that names its term wins.
+function planIdWithTerm(planId, term) {
+    const id = String(planId || "");
+    return id.includes(":") || term !== "3y" ? id : `${id}:3y`;
+}
+
 // WhatsApp message-quota plans — mirrors SELLAR_WHATSAPP_PLANS and
 // OFFICIAL_WHATSAPP_PLANS in src/Pages/Additional/Whatsapp/SellarWhatsappPlans.ts.
 // A completely separate product from the subscription plans above: never
@@ -2997,7 +2893,7 @@ exports.validateCoupon = functions.https.onCall(async (data, context) => {
     }
     const { code, planId, product } = data;
     const isWhatsapp = product === "whatsapp";
-    const subPlan = isWhatsapp ? null : resolvePlanId(planId);
+    const subPlan = isWhatsapp ? null : resolvePlanId(planIdWithTerm(planId, data.term));
     const baseAmount = isWhatsapp ? (WHATSAPP_PLANS[planId] && WHATSAPP_PLANS[planId].price) : (subPlan && subPlan.price);
     if (!baseAmount) throw new functions.https.HttpsError("invalid-argument", "Unknown plan.");
 
@@ -3115,15 +3011,31 @@ exports.createIciciOrder = functions.runWith({ secrets: ["ICICI_PG_SECRET_KEY"] 
     // the targetCollection branch below and paymentWebhook.ts's matching branch.
     const isWhatsapp = product === "whatsapp";
     const whatsappPlan = isWhatsapp ? WHATSAPP_PLANS[planId] : null;
-    const subPlan = isWhatsapp ? null : resolvePlanId(planId);
-    const baseAmount = isWhatsapp ? (whatsappPlan && whatsappPlan.price) : (subPlan && subPlan.price);
+    // In-app upgrade (Sellar Saathi): the price is the new plan minus the credit for the
+    // unused months of the current one, worked out by the same quote the plans page shows.
+    const isUpgrade = !isWhatsapp && data.kind === "upgrade";
+    let upgradeQuote = null;
+    if (isUpgrade) {
+        try {
+            upgradeQuote = await saathiQuotes.upgradeQuoteFor({ db, now: () => new Date() }, companyId, { planId, term: data.term });
+        } catch (e) {
+            if (e && e.code && e.message) throw new functions.https.HttpsError(e.code, e.message);
+            throw e;
+        }
+        if (upgradeQuote.price < 1) {
+            throw new functions.https.HttpsError("failed-precondition", "Your credit covers this upgrade. Message Sellar support to switch.");
+        }
+    }
+    // A plan bought outright: 1 or 3 years at the plans.json price, the one the plans page shows.
+    const subPlan = isWhatsapp || isUpgrade ? null : resolvePlanId(planIdWithTerm(planId, data.term));
+    const baseAmount = isWhatsapp ? (whatsappPlan && whatsappPlan.price) : isUpgrade ? upgradeQuote.price : (subPlan && subPlan.price);
     if (!baseAmount) throw new functions.https.HttpsError("invalid-argument", "Unknown plan.");
 
     let taxableAmount = baseAmount;
     let discountAmount = 0;
     let appliedCode = null;
 
-    if (couponCode) {
+    if (couponCode && !isUpgrade) {
         const result = await resolveCoupon(couponCode, planId, companyId, baseAmount, isWhatsapp);
         if (!result.valid) throw new functions.https.HttpsError("failed-precondition", result.message);
         taxableAmount = result.taxableAmount;
@@ -3192,7 +3104,21 @@ exports.createIciciOrder = functions.runWith({ secrets: ["ICICI_PG_SECRET_KEY"] 
         // them without its own copy of the plan catalog.
         ...(isWhatsapp
             ? { product: "whatsapp", waKind: whatsappPlan.kind, planDays: WHATSAPP_PLAN_DAYS, planQuota: whatsappPlan.quota }
-            : { pack: subPlan.pack, planTerm: subPlan.term, planDays: subPlan.days }),
+            : isUpgrade
+                ? {
+                    kind: "upgrade",
+                    pack: upgradeQuote.toPlan,
+                    planTerm: upgradeQuote.toTerm,
+                    planDays: upgradeQuote.toTerm === "3y" ? 1095 : 365,
+                    upgrade: {
+                        fromPlan: upgradeQuote.fromPlan,
+                        fromTerm: upgradeQuote.fromTerm,
+                        credit: upgradeQuote.credit,
+                        usedMonths: upgradeQuote.usedMonths,
+                        listPrice: upgradeQuote.listPrice,
+                    },
+                }
+                : { pack: subPlan.pack, planTerm: subPlan.term, planDays: subPlan.days }),
         baseAmount,
         discountAmount,
         taxRate: TAX_RATE,
@@ -3726,3 +3652,7 @@ exports.endMyTrial = functions.https.onCall(async (data, context) => {
 // points at this function, so it must be exported from the entry point or it
 // never gets deployed (ICICI then lands the customer on a Cloud Functions 404).
 exports.paymentWebhook = require("./paymentWebhook").paymentWebhook;
+
+// Sellar Saathi CRM (TypeScript in functions/src/crm, compiled to lib/crm).
+Object.assign(exports, require("./crm"));
+Object.assign(exports, require("./saathi"));

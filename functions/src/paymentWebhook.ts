@@ -153,6 +153,31 @@ function parseAdvice(body: Record<string, unknown>): ParsedAdvice | null {
     };
 }
 
+/** The payer's UPI ID and name, if ICICI sent them (field names vary by payment mode). */
+function payerFrom(body: Record<string, unknown>): {upiId: string | null; name: string | null} {
+    const pick = (...keys: string[]) => {
+        for (const k of keys) {
+            const v = body[k];
+            if (typeof v === "string" && v.trim()) return v.trim().slice(0, 120);
+        }
+        return null;
+    };
+    return {
+        upiId: pick("payerVPA", "payerVpa", "vpa", "customerVPA", "upiId"),
+        name: pick("payerName", "customerName", "accountHolderName", "nameOnCard"),
+    };
+}
+
+function withoutHash(body: Record<string, unknown>): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(body)) {
+        if (k.toLowerCase() === "securehash") continue;
+        if (v === undefined || typeof v === "function") continue;
+        out[k] = typeof v === "string" ? v.slice(0, 500) : v;
+    }
+    return out;
+}
+
 interface PaymentOrder {
     targetCollection?: string;
     targetDocId?: string;
@@ -160,6 +185,8 @@ interface PaymentOrder {
     /** Subscription orders: the pack to switch to and its term (planId is "{pack}:{term}"). */
     pack?: string;
     planTerm?: string;
+    /** "upgrade": the new plan starts today (the old plan's unused months were credited in the price). */
+    kind?: string;
     planDays?: number;
     planQuota?: number;
     waKind?: "sellar" | "official";
@@ -368,6 +395,9 @@ export const paymentWebhook = onRequest(
                     {
                         status: advice.status === "success" ? "paid" : "failed",
                         ...(advice.status === "success" ? {paidAt: admin.firestore.FieldValue.serverTimestamp()} : {}),
+                        // Kept for partner fraud checks (payer UPI ID / name), without the hash.
+                        payer: payerFrom(body),
+                        rawAdvice: withoutHash(body),
                     },
                     {merge: true}
                 );
@@ -377,7 +407,9 @@ export const paymentWebhook = onRequest(
                     const currentExpiry = companyData.expiryDate && companyData.expiryDate.toDate ?
                         companyData.expiryDate.toDate() :
                         new Date();
-                    const baseDate = currentExpiry > new Date() ? currentExpiry : new Date();
+                    // A renewal adds to what's left; an upgrade starts the new plan today.
+                    const baseDate = order.kind !== "upgrade" &&
+                        currentExpiry > new Date() ? currentExpiry : new Date();
                     const newExpiryDate = istEndOfDay(baseDate, order.planDays || 365);
 
                     tx.set(

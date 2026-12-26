@@ -22,6 +22,7 @@ import BackButton from '../../Components/BackButton';
 import PlanLockNote from '../../Components/plan/PlanLockNote';
 import { useAuth } from '../../context/auth-context';
 import { isLitePlan } from '../../constants/freePlan';
+import YourPartner from '../../Components/YourPartner';
 
 /* ------------------------------------------------------------------
  * SELLAR design system — "Help & Support" page (Tailwind only).
@@ -424,6 +425,7 @@ const SupportPage: React.FC = () => {
                 </div>
               </div>
             )}
+            <YourPartner />
           </ContactCard>
 
           <ContactCard

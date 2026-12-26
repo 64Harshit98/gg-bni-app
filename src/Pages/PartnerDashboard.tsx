@@ -3,8 +3,10 @@ import { useAuth } from '../context/auth-context';
 import { auth, db } from '../lib/Firebase';
 import { doc, collection, query, where, getDocs, getDoc, updateDoc, addDoc, deleteDoc, serverTimestamp, arrayUnion } from 'firebase/firestore';
 import { signOut } from 'firebase/auth';
-import { FiCopy, FiShare2, FiUsers, FiTrendingUp, FiList, FiPhone, FiLogOut, FiAward, FiClock, FiCheckCircle, FiPlus, FiTrash2, FiX, FiEdit2, FiMessageSquare, FiChevronDown, FiChevronUp } from 'react-icons/fi';
+import { FiCopy, FiShare2, FiUsers, FiTrendingUp, FiList, FiPhone, FiLogOut, FiAward, FiClock, FiCheckCircle, FiPlus, FiTrash2, FiEdit2, FiMessageSquare, FiChevronDown, FiChevronUp } from 'react-icons/fi';
+import { Link } from 'react-router-dom';
 import { CustomButton } from '../Components/CustomButton';
+import { ROUTES } from '../constants/routes.constants';
 import { ROLES, Variant } from '../enums';
 import { Spinner } from '../constants/Spinner';
 import { LuIndianRupee } from 'react-icons/lu';
@@ -637,12 +639,13 @@ const PartnerDashboard: React.FC = () => {
                                 <div className="flex justify-between items-center">
                                     <h3 className={`text-lg font-bold ${theme.headerText}`}>Leads</h3>
                                     {leadsTab === 'myLeads' && (
-                                        <button
-                                            onClick={() => setShowAddForm(prev => !prev)}
+                                        // New leads go through the Saathi CRM (duplicate check, 15-day hold).
+                                        <Link
+                                            to={ROUTES.PARTNER_LEADS}
                                             className={`flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xs bg-white shadow-sm hover:shadow transition-all ${theme.textMain}`}
                                         >
-                                            {showAddForm ? <FiX size={14} /> : <FiPlus size={14} />} {showAddForm ? 'Close' : 'Add Lead'}
-                                        </button>
+                                            <FiPlus size={14} /> Open Leads
+                                        </Link>
                                     )}
                                 </div>
                                 {/* Tab Toggle */}
@@ -716,6 +719,9 @@ const PartnerDashboard: React.FC = () => {
 
                                 {leadsTab === 'myLeads' && (
                                     <div className="w-full">
+                                        <div className="mb-4 rounded-xs border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
+                                            Leads now live on the new <Link to={ROUTES.PARTNER_LEADS} className="font-semibold underline">Leads page</Link>, with follow-ups and a 15-day hold. The leads below move there at launch.
+                                        </div>
                                         {/* Inline Add Lead Form */}
                                         {showAddForm && (
                                             <div className="border border-slate-200 rounded-xs p-4 mb-4 bg-slate-50">

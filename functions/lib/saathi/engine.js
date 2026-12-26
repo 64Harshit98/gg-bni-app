@@ -1,0 +1,249 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.computeLines = exports.lineCommission = void 0;
+// The Saathi commission engine: one paid sale in, ledger lines out. Pure, so every
+// rule in the tech list has a test (engine.test.ts). The first matching rule wins:
+//   no owner / removed partner → nothing
+//   add-on → owner gets inventory 75%, design 25%, WhatsApp own number 500/700/800
+//   Calci → 200 (1-year) or 600 (3-year), all at once
+//   offer shop (999 / 1,499 until 31 Dec) → 50%, all at once
+//   renewal (ever paid, or matches an old customer) → tier rate, locked while dormant
+//   upgrade → new plan's commission minus what was already paid for this period
+//   3-year → flat 2,500 / 4,000 / 5,000, outside the line
+//   new 1-year → the monthly line (50% under it, price minus 500 above it)
+// Referral partners get a flat 1,000 once per paid shop instead. A recruiter gets 250
+// on each new sale his recruit makes in the recruit's first 12 months.
+const dates_1 = require("./dates");
+const none = (reason) => ({ resolvedAs: "none", lines: [], lineAdd: 0, ownSale: false, reason });
+/** Commission on `base` rupees when `used` of the month's line is already gone. */
+function lineCommission(base, used, lineAmount, cfg) {
+    if (base <= 0)
+        return 0;
+    const room = Math.max(0, lineAmount - used);
+    const under = Math.min(base, room);
+    const over = base - under;
+    // A sale that crosses the line takes the 500 cut only on its part above it.
+    const overPay = over > 0 ? over - cfg.line.overCut * (over / base) : 0;
+    return (0, dates_1.round2)(under * cfg.line.underRate + Math.max(0, overPay));
+}
+exports.lineCommission = lineCommission;
+function full(agentId, type, basis, amount, ctx, note) {
+    return {
+        agentId,
+        type,
+        portion: "full",
+        basis,
+        amount: (0, dates_1.round2)(amount),
+        status: "pending",
+        availableAt: ctx.availableAt,
+        bonusDueAt: null,
+        bonusCondition: null,
+        note,
+    };
+}
+function split(agentId, type, basis, amount, ctx, cfg, bonus, note, locked = false) {
+    if (amount <= 0)
+        return [];
+    if (!cfg.splitTypes.includes(type)) {
+        const l = full(agentId, type, basis, amount, ctx, note);
+        return [locked ? { ...l, status: "locked" } : l];
+    }
+    const main = (0, dates_1.round2)(amount * cfg.split.main);
+    const rest = (0, dates_1.round2)(amount - main);
+    const lines = [
+        {
+            agentId,
+            type,
+            portion: "main",
+            basis,
+            amount: main,
+            status: locked ? "locked" : "pending",
+            availableAt: ctx.availableAt,
+            bonusDueAt: null,
+            bonusCondition: null,
+            note,
+        },
+    ];
+    if (rest > 0) {
+        lines.push({
+            agentId,
+            type,
+            portion: "bonus",
+            basis,
+            amount: rest,
+            status: locked ? "locked" : "bonus_due",
+            availableAt: null,
+            bonusDueAt: bonus.at,
+            bonusCondition: bonus.condition,
+            note,
+        });
+    }
+    return lines;
+}
+/** Bonus waits for the renewal: plan end + grace days. */
+function renewalBonus(sale, cfg) {
+    var _a;
+    const end = (_a = sale.periodEnd) !== null && _a !== void 0 ? _a : (0, dates_1.addMonths)(sale.paidAt, sale.term === "3y" ? 36 : 12);
+    return { at: new Date(end.getTime() + cfg.split.graceDays * dates_1.DAY_MS), condition: "renewal" };
+}
+/** 3-year plans: 12 months after payment, if the shop is active then. */
+const activeBonus = (sale) => ({ at: (0, dates_1.addMonths)(sale.paidAt, 12), condition: "shopActive" });
+const isCalci = (p) => p === "pos_basic";
+function computeLines(sale, shop, ctx, cfg) {
+    const owner = ctx.owner;
+    if (!owner)
+        return none("Sellar's own shop");
+    if (owner.status === "removed")
+        return none("The partner has left");
+    const base = Math.max(0, sale.base);
+    const lineAmount = owner.kind === "agency" ? cfg.line.agency : cfg.line.agent;
+    // ── Add-ons pay the owner, whoever bought them ──
+    if (sale.kind === "addon") {
+        let amount = 0;
+        if (sale.addon === "inventory")
+            amount = base * cfg.addons.inventory;
+        else if (sale.addon === "design")
+            amount = base * cfg.addons.design;
+        else if (sale.addon === "whatsapp_official")
+            amount = cfg.addons.whatsappOfficial[sale.addonPack || ""] || 0;
+        if (amount <= 0)
+            return none("This add-on pays no commission");
+        return {
+            resolvedAs: "addon",
+            lines: [full(owner.id, "addon", base, amount, ctx, addonNote(sale))],
+            lineAdd: 0,
+            ownSale: false,
+            reason: "Add-on",
+        };
+    }
+    if (!sale.planId)
+        return none("No plan on this sale");
+    const result = primary(sale, shop, ctx, cfg, owner, base, lineAmount);
+    // ── Recruit share: 250 on each new sale in the recruit's first 12 months ──
+    const recruitSale = result.resolvedAs === "new_sale" || result.resolvedAs === "three_year";
+    const inWindow = !ctx.ownerFirstSaleAt || sale.paidAt < (0, dates_1.addMonths)(ctx.ownerFirstSaleAt, cfg.recruit.months);
+    if (recruitSale && ctx.recruiter && ctx.recruiter.active && inWindow && cfg.recruit.flat > 0) {
+        result.lines.push(full(ctx.recruiter.id, "recruit", base, cfg.recruit.flat, ctx, "Your recruit's sale"));
+    }
+    return result;
+}
+exports.computeLines = computeLines;
+function primary(sale, shop, ctx, cfg, owner, base, lineAmount) {
+    var _a, _b, _c, _d, _e;
+    const plan = sale.planId;
+    const referral = owner.kind === "referral";
+    // ── Calci: flat, all at once, counted nowhere else ──
+    if (isCalci(plan)) {
+        if (referral)
+            return none("Referral partners earn nothing on Calci");
+        const flat = sale.term === "3y" ? cfg.threeYear.pos_basic : cfg.calciOneYear;
+        const amount = sale.kind === "upgrade" ? Math.max(0, flat - (((_a = ctx.upgrade) === null || _a === void 0 ? void 0 : _a.alreadyPaid) || 0)) : flat;
+        if (amount <= 0)
+            return none("Nothing more to pay on this Calci plan");
+        return {
+            resolvedAs: "calci",
+            lines: [full(owner.id, "calci", base, amount, ctx, "Calci")],
+            lineAdd: 0,
+            ownSale: false,
+            reason: "Calci",
+        };
+    }
+    const renewal = (shop.everPaidBefore || shop.matchedCustomer) && sale.kind !== "upgrade";
+    // ── Old-lead offer shops ──
+    const offerPrice = cfg.offer.prices.some((p) => Math.abs(p - base) < 1);
+    if (shop.isOfferShop && !renewal && sale.kind === "new" && offerPrice && sale.paidAt <= new Date(cfg.offer.until)) {
+        if (referral)
+            return referralFlat(owner, shop, base, ctx, cfg);
+        return {
+            resolvedAs: "offer",
+            lines: [full(owner.id, "offer", base, base * cfg.offer.rate, ctx, "Offer price")],
+            lineAdd: 0,
+            ownSale: false,
+            reason: "Offer shop",
+        };
+    }
+    // ── Renewal: tier rate, locked while the partner is dormant ──
+    if (renewal) {
+        if (referral)
+            return none("Referral partners are paid once per shop");
+        const rate = (_b = cfg.renewalRates[owner.tier]) !== null && _b !== void 0 ? _b : cfg.renewalRates.Bronze;
+        const amount = (0, dates_1.round2)(base * rate);
+        const locked = !owner.activeForRenewals;
+        const note = shop.matchedCustomer && !shop.everPaidBefore ? "Renewal (matched an old customer)" : "Renewal";
+        return {
+            resolvedAs: "renewal",
+            lines: split(owner.id, "renewal", base, amount, ctx, cfg, renewalBonus(sale, cfg), note, locked),
+            lineAdd: 0,
+            ownSale: false,
+            reason: locked ? "Renewal, locked: no own sale last month" : "Renewal",
+        };
+    }
+    // ── Upgrade: the new plan's commission minus what was already paid ──
+    if (sale.kind === "upgrade") {
+        if (referral)
+            return none("Referral partners are paid once per shop");
+        const already = ((_c = ctx.upgrade) === null || _c === void 0 ? void 0 : _c.alreadyPaid) || 0;
+        const listPrice = (_e = (_d = ctx.upgrade) === null || _d === void 0 ? void 0 : _d.targetListPrice) !== null && _e !== void 0 ? _e : base;
+        if (sale.term === "3y") {
+            const amount = Math.max(0, (0, dates_1.round2)(cfg.threeYear[plan] - already));
+            return {
+                resolvedAs: "upgrade",
+                lines: split(owner.id, "upgrade", base, amount, ctx, cfg, activeBonus(sale), "Upgrade to 3 years"),
+                lineAdd: 0,
+                ownSale: false,
+                reason: "Upgrade to 3 years",
+            };
+        }
+        const fresh = lineCommission(listPrice, ctx.lineUsed, lineAmount, cfg);
+        const amount = Math.max(0, (0, dates_1.round2)(fresh - already));
+        return {
+            resolvedAs: "upgrade",
+            lines: split(owner.id, "upgrade", base, amount, ctx, cfg, renewalBonus(sale, cfg), "Upgrade"),
+            // What the shop pays to move between 1-year plans counts toward the line.
+            lineAdd: base,
+            ownSale: false,
+            reason: "Upgrade",
+        };
+    }
+    if (referral)
+        return referralFlat(owner, shop, base, ctx, cfg);
+    // ── 3-year: flat, outside the line ──
+    if (sale.term === "3y") {
+        const amount = cfg.threeYear[plan];
+        return {
+            resolvedAs: "three_year",
+            lines: split(owner.id, "three_year", base, amount, ctx, cfg, activeBonus(sale), "3-year plan"),
+            lineAdd: 0,
+            ownSale: true,
+            reason: "3-year plan",
+        };
+    }
+    // ── New 1-year: the monthly line ──
+    const amount = lineCommission(base, ctx.lineUsed, lineAmount, cfg);
+    return {
+        resolvedAs: "new_sale",
+        lines: split(owner.id, "new_sale", base, amount, ctx, cfg, renewalBonus(sale, cfg), "New sale"),
+        lineAdd: base,
+        ownSale: true,
+        reason: "New sale",
+    };
+}
+function referralFlat(owner, shop, base, ctx, cfg) {
+    if (shop.referralPaid)
+        return none("Referral already paid for this shop");
+    return {
+        resolvedAs: "referral",
+        lines: [full(owner.id, "referral", base, cfg.referralFlat, ctx, "Referral")],
+        lineAdd: 0,
+        ownSale: false,
+        reason: "Referral partner",
+    };
+}
+function addonNote(sale) {
+    if (sale.addon === "inventory")
+        return "Inventory setup";
+    if (sale.addon === "design")
+        return "Bill and label design";
+    return "WhatsApp on own number";
+}
+//# sourceMappingURL=engine.js.map

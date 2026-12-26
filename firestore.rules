@@ -108,7 +108,20 @@ service cloud.firestore {
     // must not grant members a second, looser way to write them.
     function hasOwnRules(collection) {
       return collection in ['sales', 'items', 'Orders', 'usage', 'heldOrders',
-        'users', 'permissions', 'cata_permissions'];
+        'users', 'permissions', 'cata_permissions', 'ownerLog'];
+    }
+
+    // Sellar Saathi CRM roles (sellarRole custom claim, set by crmSetStaff).
+    function isSellarAdmin() {
+      return isAuthenticated() && request.auth.token.sellarRole == 'admin';
+    }
+    function isSellarCaller() {
+      return isAuthenticated() && request.auth.token.sellarRole == 'caller';
+    }
+    function canReadLead(lead) {
+      return isSellarAdmin()
+        || (isSellarCaller() && lead.owner.type == 'sellar')
+        || (isAuthenticated() && lead.owner.agentId == request.auth.uid);
     }
 
     // --- Master Admin Access ---
@@ -116,20 +129,24 @@ service cloud.firestore {
       allow read, write: if request.auth.uid == "6vwZ1HRqX7VSnh5KP4JW0TKeuZm2";
       allow read, write: if request.auth.uid == "1AKioGfop8PmHhry6uXOz8Rw6qT2";
       }
-    // Tier, balances and code are set by Cloud Functions and super admins. A
-    // partner starts at zero and can change only their own payout and contact details.
+    // Partner records are written by the saathi* functions (sign-up, KYC, payouts, tiers).
+    // A partner can only change his nominee, photo and address himself.
     match /agents/{userId} {
       allow read: if isAuthenticated() && request.auth.uid == userId;
-      allow create: if isAuthenticated() && request.auth.uid == userId
-        && request.resource.data.get('unpaidBalance', 0) == 0
-        && request.resource.data.get('totalEarned', 0) == 0
-        && request.resource.data.get('minPayoutLimit', 500) == 500
-        && request.resource.data.get('tier', 'Bronze') == 'Bronze'
-        && request.resource.data.get('role', '') in ['agent', 'agency'];
       allow update: if isAuthenticated() && request.auth.uid == userId
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'upiId', 'hasPendingRequest', 'name', 'phoneNumber', 'address', 'photoURL'
-        ]);
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nominee', 'photoURL', 'address']);
+      // CRM admins pick a partner when changing a lead's owner.
+      allow read: if isSellarAdmin();
+    }
+    // Payout details and PAN: the partner and Sellar admins can read; only functions write.
+    match /agents/{userId}/private/{docId} {
+      allow read: if isSellarAdmin() || (isAuthenticated() && request.auth.uid == userId);
+      allow write: if false;
+    }
+    // The month's line ("9,000 of 15,000 done") and own sales.
+    match /agents/{userId}/months/{month} {
+      allow read: if isSellarAdmin() || (isAuthenticated() && request.auth.uid == userId);
+      allow write: if false;
     }
     // Devices a partner logs in on, to flag shops they sign up from their own phone.
     // Read by Cloud Functions only.
@@ -141,13 +158,8 @@ service cloud.firestore {
     match /commissions/{commissionId} {
       allow read: if request.auth != null && resource.data.agentId == request.auth.uid;
     }
-
+    // Old payout requests: read-only now (withdrawals go through saathiRequestWithdrawal).
     match /payoutRequests/{requestId} {
-      // Only for themselves, and never more than they are owed.
-      allow create: if isAuthenticated() && request.resource.data.agentId == request.auth.uid
-        && request.resource.data.status == 'pending'
-        && request.resource.data.amount > 0
-        && request.resource.data.amount <= get(/databases/$(database)/documents/agents/$(request.auth.uid)).data.get('unpaidBalance', 0);
       allow read: if request.auth != null && resource.data.agentId == request.auth.uid;
     }
 
@@ -160,6 +172,31 @@ service cloud.firestore {
       allow update: if isAuthenticated() && resource.data.assignee == 'agent' && resource.data.agentId == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneAt'])
         && request.resource.data.status == 'done';
+    }
+
+    // --- Sellar Saathi money ---
+    match /saathiLedger/{lineId} {
+      allow read: if isSellarAdmin() || (isAuthenticated() && resource.data.agentId == request.auth.uid);
+      allow write: if false;
+    }
+    match /saathiPayouts/{payoutId} {
+      allow read: if isSellarAdmin() || (isAuthenticated() && resource.data.agentId == request.auth.uid);
+      allow write: if false;
+    }
+    match /saathiSales/{saleId} {
+      allow read: if isSellarAdmin();
+      allow write: if false;
+    }
+    match /saathiPayoutBatches/{batchId} {
+      allow read: if isSellarAdmin();
+      allow write: if false;
+    }
+    match /saathiConfig/{version} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+    match /panIndex/{pan} {
+      allow read, write: if false;
     }
 
     match /manualLeads/{leadId} {
@@ -185,14 +222,20 @@ service cloud.firestore {
       // Plan, expiry, referral and ownership fields are written only by Cloud
       // Functions (payments, sign-up, migration) and super admins (bypass above).
       // ownerPhoneNumber is one of them: password reset by WhatsApp trusts it.
+      // owner, reservation and saathi hold the Sellar Saathi partner and paid state.
       allow update: if isCompanyMember(companyId)
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'pack', 'expiryDate', 'isTrial', 'validity', 'hasPaid', 'paidAt', 'planTerm',
           'referralDetails', 'referralCredits', 'lastCommissionPaidAt', 'accountOwner',
           'ownerUID', 'ownerPhoneNumber',
-          'freeAfterTrialAt', 'trialEndedAt', 'movedToFreeAt', 'previousPack', 'previousExpiryDate'
+          'freeAfterTrialAt', 'trialEndedAt', 'movedToFreeAt', 'previousPack', 'previousExpiryDate',
+          'owner', 'reservation', 'saathi'
         ]);
       allow read: if request.auth != null && resource.data.referralDetails.referrerId == request.auth.uid;
+      match /ownerLog/{logId} {
+        allow read: if isSellarAdmin();
+        allow write: if false;
+      }
 
       // =========================================================
       // PUBLIC READ ACCESS (For QR Bill Download)
@@ -492,6 +535,41 @@ service cloud.firestore {
     // the master-admin bypass at the top of this file and Cloud Functions
     // (Admin SDK, which bypasses rules entirely). They hold Sellar's and
     // companies' WhatsApp credentials and must never be client-readable.
+
+    // --- Sellar Saathi CRM ---
+    // Reads only; every write goes through the crm* callables, which check
+    // leadIndex in the same transaction. Partners see their own leads,
+    // callers see Sellar's leads only, Sellar admins see everything.
+
+    match /crmLeads/{leadId} {
+      allow read: if canReadLead(resource.data);
+      allow write: if false;
+      match /{sub}/{docId} {
+        allow read: if (sub == 'activities' || sub == 'tasks')
+          && canReadLead(get(/databases/$(database)/documents/crmLeads/$(leadId)).data);
+        allow write: if false;
+      }
+    }
+    match /leadIndex/{key} {
+      allow read, write: if false;
+    }
+    match /agents/{userId}/crmDays/{day} {
+      allow read: if isAuthenticated() && request.auth.uid == userId;
+      allow write: if false;
+    }
+    match /sellarStaff/{uid} {
+      allow read: if isSellarAdmin() || isSellarCaller() || (isAuthenticated() && request.auth.uid == uid);
+      allow write: if false;
+    }
+    match /crmSettings/{id} {
+      allow read: if isSellarAdmin() || isSellarCaller();
+      allow write: if isSellarAdmin();
+    }
+    // Saved views (filters, columns, sort) belong to the person who made them.
+    match /crmViews/{viewId} {
+      allow read, update, delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.uid == request.auth.uid;
+    }
 
     // --- Global Data ---
     match /permissions/{role} {

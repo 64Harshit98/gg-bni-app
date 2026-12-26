@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import { useAuth } from '../../context/auth-context';
@@ -16,9 +16,13 @@ import {
 import { isLitePlan } from '../../constants/freePlan';
 import { PlanUsageRows } from '../../Components/plan/PlanUsageCard';
 import { UPGRADE_FEATURES, isUpgradeFeature } from '../../constants/upgradeFeatures';
+import { SaathiCallError, applyPaymentCode, upgradeQuote, type UpgradeQuote } from '../../lib/saathi/api';
+import { isPaidShop, isUpgrade, type PlanId } from '../../lib/saathi/money';
 
 // Upgrade / renew screen. Plans come from src/constants/plans.json (the same
-// prices createIciciOrder charges). Free shops pay in the app only.
+// prices createIciciOrder charges). Free shops pay in the app only. A paid shop
+// moving to a bigger plan or to 3 years upgrades (Sellar Saathi): it pays the
+// new price minus the credit for its unused months, priced by saathiUpgradeQuote.
 
 const PLAN_POINTS: Record<PaidPack, string[]> = {
     pos_pro: [
@@ -103,6 +107,30 @@ const SubscriptionPage: React.FC = () => {
             .catch(() => { /* email is only shown for reference */ });
     }, [currentUser]);
 
+    // Sellar Saathi: the shop's term, partner and paid state.
+    const companyId = (currentUser as { companyId?: string } | null)?.companyId;
+    const [shop, setShop] = useState<{ paid: boolean; everPaid: boolean; term: PlanTerm; partner: string; ownerType: string; reservedUntil: Date | null } | null>(null);
+    useEffect(() => {
+        if (!companyId) return;
+        getDoc(doc(db, 'companies', companyId)).then((snap) => {
+            const c = snap.data() || {};
+            const owner = (c.owner || {}) as Record<string, unknown>;
+            const res = (c.reservation || null) as { until?: { toDate?: () => Date }; status?: string } | null;
+            const until = res?.until?.toDate ? res.until.toDate() : null;
+            setShop({
+                paid: isPaidShop(c),
+                everPaid: c.saathi?.everPaid === true || isPaidShop(c),
+                term: c.planTerm === '3y' ? '3y' : '1y',
+                partner: owner.type === 'agent' ? String(owner.agentName || '') : '',
+                ownerType: String(owner.type || ''),
+                reservedUntil: res && res.status === 'active' && until && until > new Date() ? until : null,
+            });
+        }).catch((e) => console.warn('Shop record not loaded', e));
+    }, [companyId]);
+    const currentTerm: PlanTerm = shop?.term || '1y';
+    const isUpgradeTo = (pack: PaidPack, term: PlanTerm) =>
+        !isLite && isPlanActive && !!shop?.paid && isUpgrade({ planId: currentPack, term: currentTerm }, { planId: pack, term });
+
     // Term chosen per plan card; 3 years is the default and the highlighted one.
     const [terms, setTerms] = useState<Record<string, PlanTerm>>({});
     const termOf = (pack: PaidPack): PlanTerm => terms[pack] ?? '3y';
@@ -123,23 +151,84 @@ const SubscriptionPage: React.FC = () => {
     const currentPlanName = getPlanInfo(currentPack)?.name || LEGACY_PLAN_NAMES[currentPack] || currentPack;
     const checkoutPrice = checkout ? checkout.plan.prices[checkout.term] : 0;
     const checkoutPlanId = checkout ? planOrderId(checkout.plan.pack, checkout.term) : '';
-    const isSwitchingPlan = !isLite && isPlanActive && !!checkout && checkout.plan.pack !== currentPack;
+    // Upgrade price for a paid shop: the new plan minus the credit for its unused months.
+    const [quote, setQuote] = useState<UpgradeQuote | null>(null);
+    const [quoteState, setQuoteState] = useState<'idle' | 'loading' | 'none'>('idle');
+    const [quoteNote, setQuoteNote] = useState('');
+    const quoteSeq = useRef(0); // a quote for a plan picked earlier must not land on this one
+
+    const isSwitchingPlan = !isLite && isPlanActive && !!checkout && !quote
+        && (checkout.plan.pack !== currentPack || checkout.term !== currentTerm);
 
     const checkoutBreakdown = useMemo(() => {
         if (!checkout) return null;
+        if (quote) {
+            const taxAmount = Math.round(quote.price * PLAN_TAX_RATE);
+            return { discountAmount: 0, taxAmount, total: quote.price + taxAmount };
+        }
         if (appliedCoupon) return { discountAmount: appliedCoupon.discountAmount, taxAmount: appliedCoupon.taxAmount, total: appliedCoupon.finalAmount };
         const taxAmount = Math.round(checkoutPrice * PLAN_TAX_RATE);
         return { discountAmount: 0, taxAmount, total: checkoutPrice + taxAmount };
-    }, [checkout, checkoutPrice, appliedCoupon]);
+    }, [checkout, checkoutPrice, appliedCoupon, quote]);
 
     const openCheckout = (plan: PlanInfo) => {
-        setCheckout({ plan, term: termOf(plan.pack) });
+        const term = termOf(plan.pack);
+        setCheckout({ plan, term });
         setCouponInput('');
         setCouponError('');
         setAppliedCoupon(null);
         setPayError('');
         setConfirmPlanSwitch(false);
         setAcceptedTerms(false);
+        setQuote(null);
+        setQuoteNote('');
+        // A paid shop changing plan or term asks for an upgrade price. If the
+        // server says it isn't an upgrade, the shop buys the plan outright.
+        const seq = ++quoteSeq.current;
+        const isCurrent = plan.pack === currentPack && term === currentTerm;
+        if (!isLite && isPlanActive && shop?.paid && !isCurrent) {
+            setQuoteState('loading');
+            upgradeQuote(plan.pack as PlanId, term)
+                .then((q) => {
+                    if (seq !== quoteSeq.current) return;
+                    setQuote(q);
+                    setQuoteState('idle');
+                })
+                .catch((e) => {
+                    if (seq !== quoteSeq.current) return;
+                    setQuoteState('none');
+                    setQuoteNote(e instanceof SaathiCallError && e.code === 'failed-precondition' ? e.message : '');
+                });
+        } else {
+            setQuoteState('idle');
+        }
+    };
+    const closeCheckout = () => {
+        quoteSeq.current++;
+        setCheckout(null);
+    };
+
+    // Partner code: only for an unpaid partner shop whose 30 days have run out.
+    const [payCode, setPayCode] = useState('');
+    const [payCodeMsg, setPayCodeMsg] = useState<{ ok: boolean; text: string } | null>(null);
+    const [payCodeBusy, setPayCodeBusy] = useState(false);
+    const canChangeCode = !!shop && !shop.everPaid && shop.ownerType === 'agent' && !shop.reservedUntil;
+    const handleApplyPartnerCode = async () => {
+        if (!payCode.trim()) return;
+        setPayCodeBusy(true);
+        setPayCodeMsg(null);
+        try {
+            const r = await applyPaymentCode(payCode.trim().toUpperCase());
+            if (r.applied) {
+                setShop((s) => (s ? { ...s, partner: r.name || s.partner, ownerType: 'agent' } : s));
+                setPayCodeMsg({ ok: true, text: `Partner: ${r.name}${r.city ? `, ${r.city}` : ''}` });
+            } else {
+                setPayCodeMsg({ ok: false, text: r.reason || "This code can't be added." });
+            }
+        } catch (e) {
+            setPayCodeMsg({ ok: false, text: (e as Error).message });
+        }
+        setPayCodeBusy(false);
     };
 
     const handleApplyCoupon = async () => {
@@ -147,7 +236,7 @@ const SubscriptionPage: React.FC = () => {
         setCouponApplying(true);
         setCouponError('');
         try {
-            const result = await validateCoupon(couponInput.trim(), checkoutPlanId);
+            const result = await validateCoupon(couponInput.trim(), checkoutPlanId, 'subscription', checkout.term);
             if (!result.valid) {
                 setCouponError(result.message);
                 setAppliedCoupon(null);
@@ -172,7 +261,10 @@ const SubscriptionPage: React.FC = () => {
         setPaying(true);
         setPayError('');
         try {
-            const order = await createIciciOrder(checkoutPlanId, appliedCoupon?.code);
+            const order = await createIciciOrder(checkoutPlanId, quote ? undefined : appliedCoupon?.code, 'subscription', {
+                term: checkout.term,
+                kind: quote ? 'upgrade' : undefined,
+            });
             window.location.href = order.redirectURI;
         } catch (err: any) {
             setPayError(err.message || 'Failed to start payment.');
@@ -250,6 +342,34 @@ const SubscriptionPage: React.FC = () => {
                                     <small className={label}>Account</small>
                                     <span className="break-all">{accountName}{userEmail ? ` · ${userEmail}` : ''}</span>
                                 </div>
+                                {shop?.partner && (
+                                    <div className="flex flex-col gap-0.5 text-[13px] leading-5 min-w-0">
+                                        <small className={label}>Your partner</small>
+                                        <span className="break-words font-medium">{shop.partner}</span>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                        {isLite && shop?.partner && (
+                            <div className="flex flex-col gap-0.5 mt-2.5 text-[13px] leading-5 min-w-0">
+                                <small className={label}>Your partner</small>
+                                <span className="break-words font-medium">{shop.partner}</span>
+                            </div>
+                        )}
+
+                        {canChangeCode && (
+                            <div className="mt-3 max-w-[360px]">
+                                <label htmlFor="sp-partner-code" className="block text-[13px] font-medium mb-1">Partner code (optional)</label>
+                                <div className="flex gap-2">
+                                    <input id="sp-partner-code" name="partner-code" type="text" autoComplete="off" spellCheck={false} autoCapitalize="characters"
+                                        className="flex-1 min-w-0 h-9 text-sm bg-white text-[#0f172b] border border-[#7a8aa3] rounded-sm px-3 uppercase placeholder:normal-case placeholder:text-[#5b6b86] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#155dfc]"
+                                        value={payCode} onChange={(e) => { setPayCode(e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 12)); setPayCodeMsg(null); }}
+                                        placeholder="Partner's code…" />
+                                    <button className={`${btnSecondary} !h-9`} onClick={handleApplyPartnerCode} disabled={payCodeBusy || !payCode.trim()}>
+                                        {payCodeBusy ? 'Checking…' : 'Add'}
+                                    </button>
+                                </div>
+                                <p aria-live="polite" className={`m-0 mt-1 text-xs leading-[18px] ${payCodeMsg?.ok ? 'text-[#008236]' : 'text-[#45556c]'}`}>{payCodeMsg?.text}</p>
                             </div>
                         )}
                     </div>
@@ -264,6 +384,7 @@ const SubscriptionPage: React.FC = () => {
                         const price = plan.prices[term];
                         const isCurrent = !isLite && isPlanActive && plan.pack === currentPack;
                         const recommended = plan.pack === recommendedPack;
+                        const upgrading = isUpgradeTo(plan.pack, term);
                         return (
                             <div key={plan.pack} className={`relative grid gap-2 content-start rounded-sm bg-white p-4 ${recommended ? 'border-2 border-[#155dfc] p-[15px]' : 'border border-[#dfe6fb]'}`}>
                                 {(recommended || isCurrent) && (
@@ -305,7 +426,7 @@ const SubscriptionPage: React.FC = () => {
                                 </ul>
 
                                 <button onClick={() => openCheckout(plan)} className={`${recommended || isCurrent ? btnPrimary : btnSecondary} w-full`}>
-                                    {isCurrent ? 'Renew' : isLite ? `Upgrade to ${plan.name}` : `Choose ${plan.name}`} · {rupees(price)}
+                                    {upgrading ? `Upgrade to ${plan.name}` : isCurrent ? 'Renew' : isLite ? `Upgrade to ${plan.name}` : `Choose ${plan.name}`} · {rupees(price)}
                                 </button>
                             </div>
                         );
@@ -313,7 +434,8 @@ const SubscriptionPage: React.FC = () => {
                 </div>
 
                 <div className="grid gap-1 text-center text-xs leading-[18px] text-[#5b6b86]">
-                    <p className="m-0">All prices are plus 18% GST. Your bills, items, customers and udhaar carry straight over.</p>
+                    <p className="m-0">All prices are plus 18% GST. Plans are billed for 1 or 3 years. Your bills, items, customers and udhaar carry straight over.</p>
+                    <p className="m-0">WhatsApp automation is an add-on, bought separately from WhatsApp in the app.</p>
                     <p className="m-0">No refunds, exchanges, swaps or transfers are possible after purchase, as technical enablement is allotted immediately.</p>
                 </div>
             </div>
@@ -324,14 +446,28 @@ const SubscriptionPage: React.FC = () => {
                     <div className="bg-white w-full max-w-[448px] rounded-t-sm sm:rounded-sm shadow-2xl p-5 max-h-[92vh] overflow-y-auto text-[#0f172b]"
                         role="dialog" aria-modal="true" aria-labelledby="sp-checkout-title">
                         <h3 id="sp-checkout-title" className="m-0 text-lg leading-[26px] font-semibold">Checkout</h3>
-                        <p className="m-0 mt-0.5 mb-4 text-sm text-[#5b6b86]">{checkout.plan.name} — {checkout.term === '3y' ? '3 years' : '1 year'}</p>
+                        <p className="m-0 mt-0.5 mb-4 text-sm text-[#5b6b86]">{checkout.plan.name} — {checkout.term === '3y' ? '3 years' : '1 year'}{quote ? ', upgrade' : ''}</p>
+                        {quoteState === 'loading' && <p className="m-0 mb-3 text-sm text-[#45556c]" aria-live="polite">Working out your upgrade price…</p>}
+                        {quoteNote && <p className="m-0 mb-3 p-3 rounded-sm text-[13px] leading-[19px] bg-[#e6eeff] text-[#1e3a8a]">{quoteNote}</p>}
+                        {quote && (
+                            <p className="m-0 mb-3 text-[13px] leading-[19px] text-[#45556c]">
+                                You've used {quote.usedMonths} {quote.usedMonths === 1 ? 'month' : 'months'} of your current plan. The rest comes off the new price.
+                                Your new plan starts today and runs to {new Date(quote.endAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}.
+                            </p>
+                        )}
 
                         <dl className="grid gap-1.5 m-0 mb-4 p-4 bg-[#f5f7ff] border border-[#dfe6fb] rounded-sm text-sm tabular-nums">
                             <div className="flex justify-between gap-3">
                                 <dt className="text-[#45556c]">Plan price</dt>
-                                <dd className="m-0 text-right">{rupees(checkoutPrice)}</dd>
+                                <dd className="m-0 text-right">{rupees(quote ? quote.listPrice : checkoutPrice)}</dd>
                             </div>
-                            {appliedCoupon && (
+                            {quote && (
+                                <div className="flex justify-between gap-3 text-[#008236]">
+                                    <dt>Credit for unused months</dt>
+                                    <dd className="m-0 text-right">-{rupees(quote.credit)}</dd>
+                                </div>
+                            )}
+                            {appliedCoupon && !quote && (
                                 <div className="flex justify-between gap-3 text-[#008236]">
                                     <dt>Coupon ({appliedCoupon.code})</dt>
                                     <dd className="m-0 text-right">-{rupees(appliedCoupon.discountAmount)}</dd>
@@ -347,7 +483,7 @@ const SubscriptionPage: React.FC = () => {
                             </div>
                         </dl>
 
-                        <div className="mb-4">
+                        <div className={`mb-4 ${quote || quoteState === 'loading' ? 'hidden' : ''}`}>
                             <label htmlFor="sp-coupon" className="block text-[13px] font-medium mb-1.5">Coupon code</label>
                             <div className="flex gap-2">
                                 <input id="sp-coupon" type="text"
@@ -394,9 +530,9 @@ const SubscriptionPage: React.FC = () => {
                         {payError && <p className="m-0 mb-3 text-sm text-[#d5000c]">{payError}</p>}
 
                         <div className="flex items-center justify-end gap-2">
-                            <button className={btnGhost} onClick={() => setCheckout(null)}>Cancel</button>
+                            <button className={btnGhost} onClick={closeCheckout}>Cancel</button>
                             <button className={`${btnPrimary} flex-1 sm:flex-none sm:min-w-[160px]`} onClick={handlePayNow}
-                                disabled={paying || !acceptedTerms || (isSwitchingPlan && !confirmPlanSwitch)}>
+                                disabled={paying || !acceptedTerms || quoteState === 'loading' || !checkoutPrice || (isSwitchingPlan && !confirmPlanSwitch)}>
                                 {paying ? 'Processing…' : `Pay ₹${checkoutTotal}`}
                             </button>
                         </div>
@@ -405,7 +541,7 @@ const SubscriptionPage: React.FC = () => {
                         {!isLite && (
                             <div className="mt-3 text-center">
                                 <button className="bg-transparent border-0 p-0 text-xs text-[#45556c] underline cursor-pointer hover:text-[#0f172b]"
-                                    onClick={() => { setCheckout(null); setIsContactModalOpen(true); }}>
+                                    onClick={() => { closeCheckout(); setIsContactModalOpen(true); }}>
                                     Prefer to pay offline? Contact admin instead
                                 </button>
                             </div>

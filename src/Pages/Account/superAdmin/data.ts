@@ -161,6 +161,17 @@ export interface AdminCompany {
   referralType: string | null;
   referralCredits: number;
   lastRenewalReminderAt: Date | null;
+  /** Sellar Saathi (set by the server): who owns the shop, its 30-day reservation and paid state. */
+  saathi: {
+    ownerType: 'agent' | 'sellar' | null;
+    agentId: string | null;
+    agentName: string;
+    reservedUntil: Date | null;
+    everPaid: boolean;
+    isOfferShop: boolean;
+    hasPaid: boolean | null;
+    planTerm: string;
+  };
 }
 
 export type CompanyStatus = 'active' | 'expiring' | 'expired' | 'check_date';
@@ -246,6 +257,16 @@ export const loadCompanies = (force = false) => cached<AdminCompany[]>('companie
       referralType: ref.type || ref.referrerType || null,
       referralCredits: data.referralCredits || 0,
       lastRenewalReminderAt: toDate(data.lastRenewalReminderAt),
+      saathi: {
+        ownerType: data.owner?.type === 'agent' || data.owner?.type === 'sellar' ? data.owner.type : null,
+        agentId: data.owner?.agentId || null,
+        agentName: data.owner?.agentName || '',
+        reservedUntil: data.reservation?.status === 'active' ? toDate(data.reservation?.until) : null,
+        everPaid: data.saathi?.everPaid === true,
+        isOfferShop: data.saathi?.isOfferShop === true,
+        hasPaid: typeof data.hasPaid === 'boolean' ? data.hasPaid : null,
+        planTerm: data.planTerm || '1y',
+      },
     });
   });
 

@@ -5,10 +5,10 @@ import { useShopUser } from './auth-context';
 import { type SalesSettings, getDefaultSalesSettings } from '../Pages/Settings/SalesSetting';
 import { type PurchaseSettings, getDefaultPurchaseSettings } from '../Pages/Settings/Purchasesetting';
 import { type ItemSettings, getDefaultItemSettings } from '../Pages/Settings/ItemSetting';
-import { ROLES } from '../enums';
 import { type CatalogueSalesSettings, getDefaultCatalogueSalesSettings } from '../Catalogue/Settings/CatalogueSalesSetting';
 import { type RawBillSettings, getDefaultBillSettings } from '../Pages/Settings/BillSetting';
 import { type LoyaltySettings, getDefaultLoyaltySettings, LOYALTY_SETTINGS_DOC } from '../lib/loyalty';
+import { hasShop } from '../constants/accounts';
 
 interface SettingsContextType {
     salesSettings: SalesSettings | null;
@@ -48,15 +48,20 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
     const [loyaltySettings, setLoyaltySettings] = useState<LoyaltySettings | null>(null);
     const [loadingLoyaltySettings, setLoadingLoyaltySettings] = useState(true);
 
+    // Partners and Sellar's sales team log in with a placeholder company (constants/accounts).
+    // They have no shop, so there are no settings to read, and creating them is denied:
+    // without this, the bill settings effect retried that write in a loop.
+    const shopId = hasShop(currentUser?.companyId) ? currentUser?.companyId : undefined;
+
     useEffect(() => {
-        if (!currentUser?.companyId) {
+        if (!shopId) {
             setLoadingCatalogueSettings(false);
             setCatalogueSettings(null);
             return;
         }
 
         setLoadingCatalogueSettings(true);
-        const companyId = currentUser.companyId;
+        const companyId = shopId;
         const docRef = doc(db, 'companies', companyId, 'settings', 'catalogue-sales-settings');
 
         const unsubscribe = onSnapshot(docRef, (docSnap) => {
@@ -82,22 +87,18 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
         });
 
         return () => unsubscribe();
-    }, [currentUser?.companyId]);
+    }, [shopId]);
 
     // --- FETCH SALES SETTINGS ---
     useEffect(() => {
-        if (currentUser?.role === ROLES.AGENT || currentUser?.role === ROLES.AGENCY) {
-            return;
-        }
-
-        if (!currentUser?.companyId) {
+        if (!shopId) {
             setLoadingSalesSettings(false);
             setSalesSettings(null);
             return;
         }
 
         setLoadingSalesSettings(true);
-        const companyId = currentUser.companyId;
+        const companyId = shopId;
         const docRef = doc(db, 'companies', companyId, 'settings', 'sales-settings');
 
         const unsubscribeSales = onSnapshot(docRef, (docSnap) => {
@@ -129,18 +130,18 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
         });
 
         return () => unsubscribeSales();
-    }, [currentUser?.companyId]);
+    }, [shopId]);
 
     // --- FETCH PURCHASE SETTINGS ---
     useEffect(() => {
-        if (!currentUser?.companyId) {
+        if (!shopId) {
             setLoadingPurchaseSettings(false);
             setPurchaseSettings(null);
             return;
         }
 
         setLoadingPurchaseSettings(true);
-        const companyId = currentUser.companyId;
+        const companyId = shopId;
         const docRef = doc(db, 'companies', companyId, 'settings', 'purchase-settings');
 
         const unsubscribePurchase = onSnapshot(docRef, (docSnap) => {
@@ -167,18 +168,18 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
         });
 
         return () => unsubscribePurchase();
-    }, [currentUser?.companyId]);
+    }, [shopId]);
 
     // --- FETCH ITEM SETTINGS ---
     useEffect(() => {
-        if (!currentUser?.companyId) {
+        if (!shopId) {
             setLoadingItemSettings(false);
             setItemSettings(null);
             return;
         }
 
         setLoadingItemSettings(true);
-        const companyId = currentUser.companyId;
+        const companyId = shopId;
         const docRef = doc(db, 'companies', companyId, 'settings', 'item-settings');
 
         const unsubscribeItem = onSnapshot(docRef, (docSnap) => {
@@ -205,7 +206,7 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
         });
 
         return () => unsubscribeItem();
-    }, [currentUser?.companyId]);
+    }, [shopId]);
 
     // --- FETCH BILL SETTINGS ---
     // Unlike the other four settings docs above (which are provisioned by the
@@ -220,14 +221,14 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
     // CatalogueBill.tsx/pdfGenerator.ts no longer need a hardcoded
     // terms-and-conditions fallback string of their own.
     useEffect(() => {
-        if (!currentUser?.companyId) {
+        if (!shopId) {
             setLoadingBillSettings(false);
             setBillSettings(null);
             return;
         }
 
         setLoadingBillSettings(true);
-        const companyId = currentUser.companyId;
+        const companyId = shopId;
         const docRef = doc(db, 'companies', companyId, 'settings', 'bill');
 
         const unsubscribeBill = onSnapshot(docRef, (docSnap) => {
@@ -255,21 +256,21 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
         });
 
         return () => unsubscribeBill();
-    }, [currentUser?.companyId]);
+    }, [shopId]);
 
     // --- FETCH LOYALTY SETTINGS ---
     // Not provisioned at signup, and off by default — so a missing doc simply
     // means "loyalty off". Defaults are merged in memory only; the doc is
     // written the first time someone saves the Loyalty settings page.
     useEffect(() => {
-        if (!currentUser?.companyId) {
+        if (!shopId) {
             setLoadingLoyaltySettings(false);
             setLoyaltySettings(null);
             return;
         }
 
         setLoadingLoyaltySettings(true);
-        const companyId = currentUser.companyId;
+        const companyId = shopId;
         const docRef = doc(db, 'companies', companyId, 'settings', LOYALTY_SETTINGS_DOC);
 
         const unsubscribeLoyalty = onSnapshot(docRef, (docSnap) => {
@@ -283,7 +284,7 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
         });
 
         return () => unsubscribeLoyalty();
-    }, [currentUser?.companyId]);
+    }, [shopId]);
 
     const isLoadingSettings = loadingSalesSettings || loadingPurchaseSettings || loadingItemSettings || loadingCatalogueSettings || loadingBillSettings;
 

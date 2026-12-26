@@ -9,6 +9,11 @@ import ErrorBoundary from '../context/ErrorBoundary';
 import { NotificationProvider } from '../context/NotificationContext';
 import { ShopHoursGuard } from '../context/ShopHoursGuard';
 import OneLoginGuard from '../context/OneLoginGuard';
+import AppUpdateBanner from '../Components/AppUpdateBanner';
+import { startAppUpdateCheck } from '../lib/appUpdate';
+
+// Watch for new deploys so open counters move onto new builds (lib/appUpdate.ts).
+startAppUpdateCheck();
 
 // The merchant dashboard (app.sellar.in): full provider tree. Loaded by
 // src/main.tsx only when the visitor is NOT on a merchant storefront
@@ -30,6 +35,7 @@ const AdminApp: React.FC = () => (
           </ShopHoursGuard>
         </AuthProvider>
       </Provider>
+      <AppUpdateBanner />
     </React.StrictMode>
   </ErrorBoundary>
 );

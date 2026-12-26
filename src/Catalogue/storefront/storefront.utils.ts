@@ -32,6 +32,25 @@ export const getItemImages = (item: Item): string[] =>
         .filter((u): u is string => typeof u === 'string' && u.trim() !== '')
         .map(fixCoverUrl))];
 
+// Thumbnail of a photo, if one was made at upload (or by scripts/thumbs-backfill).
+const thumbOf = (item: Item, url: string): string | undefined =>
+    item.thumbs?.find((t) => t && t.src === url && typeof t.thumb === 'string' && t.thumb.trim() !== '')?.thumb;
+
+/**
+ * The item's photos for small places (cards, rails, category tiles, swatches):
+ * same order as getItemImages, each replaced by its thumbnail when there is one.
+ * Pair with getItemImages(item) as the full-size fallback at the same positions.
+ */
+export const getItemThumbs = (item: Item): string[] =>
+    getItemImages(item).map((url) => thumbOf(item, url) ?? url);
+
+/** Thumbnail first, then the full photo it came from — for fallback chains (CategoryTile). */
+export const getItemThumbsWithFallback = (item: Item): string[] =>
+    getItemImages(item).flatMap((url) => {
+        const thumb = thumbOf(item, url);
+        return thumb ? [thumb, url] : [url];
+    });
+
 /** Category slug for an item: its first real category. */
 export const findItemGroup = (item: Item, groups: ItemGroup[]) => {
     const ids = getItemGroupIds(item).filter((id) => id !== 'uncategorized');

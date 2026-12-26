@@ -95,6 +95,7 @@ export const ROUTES = {
   SUPER_ADMINHUB: '/super-admin',
   SUPER_ADMIN: '/super-admin/companies',
   SUPER_ADMIN_BILLING: '/super-admin/billing-activity',
+  SUPER_ADMIN_USAGE: '/super-admin/usage',
   SUPER_ADMIN_COUPONS: '/super-admin/coupons',
   SUPER_ADMIN_WHATSAPP: '/super-admin/whatsapp',
   SUPER_ADMIN_ALERTS: '/super-admin/alerts',

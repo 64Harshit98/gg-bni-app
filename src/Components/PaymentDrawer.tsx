@@ -23,6 +23,7 @@ import { CUSTOMER_REMARKS_COLLECTION, getPartyDocId } from '../constants/custome
 import { useOptionalLoyaltySettings } from '../context/SettingsContext';
 import { todayDateInputValue } from '../lib/format';
 import { loadAliases, groupPhones, loadGroupCredit, deductGroupCredit } from '../Pages/Reports/CustomerReportComponents/customerAliases';
+import { saleDue } from '../Pages/Reports/CustomerReportComponents/customerReport.utils';
 import {
     LOYALTY_PAYMENT_KEY,
     calcEarnPoints,
@@ -951,6 +952,7 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
     }, [isOpen, remarkId, companyIdForRemark]);
 
     // --- PAST DUE: what this party already owes from earlier bills + opening balance ---
+    // Same rules as the Customer report (saleDue + its opening-balance filter), so both show the same number.
     const [pastDue, setPastDue] = useState<{ phone: string; amount: number } | null>(null);
     const pastDuePhone = !isCalculator && enableCustomerDetails && /^\d{10}$/.test(partyNumber.trim()) ? partyNumber.trim() : '';
     const companyIdForDue = currentUser?.companyId;
@@ -977,14 +979,14 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
                 let total = 0;
                 billSnaps.forEach((snap) => snap.docs.forEach((d) => {
                     if (excludeBillId && d.id === excludeBillId) return;
-                    const data: any = d.data();
-                    total += Number(data.paymentMethods?.due ?? data.dueAmount ?? 0) || 0;
+                    total += saleDue(d.data() as Parameters<typeof saleDue>[0]);
                 }));
                 obSnaps.forEach((snap) => snap.docs.forEach((d) => {
-                    const data: any = d.data();
-                    if ((data.partyType || 'Customer') !== (isSale ? 'Customer' : 'Supplier')) return;
-                    if ((data.balanceType || 'due') !== 'due') return;
-                    total += Number(data.dueAmount ?? data.amount ?? 0) || 0;
+                    const data = d.data();
+                    if (data.balanceType === 'advance' || data.source === 'catalogue') return;
+                    if ((data.partyType === 'Supplier') !== !isSale) return;
+                    const due = Number(data.dueAmount ?? data.amount ?? 0) || 0;
+                    if (due > 0) total += due;
                 }));
 
                 if (!cancelled) setPastDue({ phone: pastDuePhone, amount: parseFloat(total.toFixed(2)) });

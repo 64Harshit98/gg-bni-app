@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Outlet, ScrollRestoration, useLocation } from 'react-router-dom';
 import { logAnalyticsEvent } from '../lib/Firebase';
+import { onNavigation } from '../lib/appUpdate';
 
 // Shared root route element for both the admin app (routes.tsx) and the
 // public storefront (storefrontRoutes.tsx): scroll restoration + an
@@ -14,6 +15,8 @@ const RootLayout: React.FC = () => {
       page_location: window.location.href,
       page_title: document.title,
     });
+    // A pending app update reloads here, between screens (no-op on the storefront).
+    onNavigation();
   }, [location]);
 
   return (

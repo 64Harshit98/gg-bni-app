@@ -7,7 +7,7 @@ import type { CatalogueSalesSettings } from '../Settings/CatalogueSalesSetting';
 import { getAllTiers, getEffectivePriceInfo } from '../../Pages/utils/pricingUtils';
 import { productState } from './productState';
 import { PriceBlock, QtyStepper, Tag, btnClass, toneClass } from './StoreUI';
-import { formatINR, getItemImages, getPriceRounding, roundToInterval } from './storefront.utils';
+import { formatINR, getItemImages, getItemThumbs, getPriceRounding, roundToInterval } from './storefront.utils';
 import { ZoomPhoto } from './ZoomPhoto';
 import { OffersStrip } from '../../Catalogue/storefront/OfferStrip';
 import { getVisibleOffers } from '../../Catalogue/Orders/hooks/offers';
@@ -259,11 +259,12 @@ export const ProductView: React.FC<Props> = (p) => {
                                 {p.variants.map((v, i) => {
                                     const on = v.id === item.id;
                                     const vs = productState(v, settings, 0);
-                                    const img = getItemImages(v)[0];
+                                    const img = getItemThumbs(v)[0];
+                                    const fullImg = getItemImages(v)[0];
                                     const chipClass = cx('flex min-h-12 items-center gap-2.5 rounded-sm py-1.5 pl-1.5 pr-3 text-left', on ? 'border-2 border-sf-primary bg-sf-soft' : 'border border-sf-control bg-white', vs.outOfStock && !on && 'opacity-60');
                                     const chip = (
                                         <>
-                                            <span className={cx('size-9 shrink-0 overflow-hidden rounded-sm', img ? 'bg-white' : toneClass(i))}>{img && <img src={img} alt="" onError={(e) => { e.currentTarget.style.display = 'none'; }} className="h-full w-full object-cover" />}</span>
+                                            <span className={cx('size-9 shrink-0 overflow-hidden rounded-sm', img ? 'bg-white' : toneClass(i))}>{img && <img src={img} alt="" onError={(e) => { if (fullImg && e.currentTarget.src !== fullImg) e.currentTarget.src = fullImg; else e.currentTarget.style.display = 'none'; }} className="h-full w-full object-cover" />}</span>
                                             <span className="min-w-0">
                                                 <b className="block max-w-[160px] truncate text-[13px] font-medium leading-[18px] text-slate-900">{v.name}</b>
                                                 <small className="block text-xs tabular-nums text-slate-500">{vs.outOfStock ? 'Out of stock' : pricesVisible ? formatINR(rp(vs.price)) : ''}</small>

@@ -1,8 +1,39 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { collection, getDocs } from 'firebase/firestore';
+import {
+  collection, getDocs, query, where, orderBy, limit, getCountFromServer, Timestamp,
+} from 'firebase/firestore';
 import { db } from '../../lib/Firebase';
 
-const CACHE_KEY = 'superAdminDashboardCache_v1';
+const CACHE_KEY = 'superAdminDashboardCache_v2';
+
+const toDate = (v: any): Date | null => {
+  if (!v) return null;
+  if (typeof v.toDate === 'function') return v.toDate();
+  const d = v instanceof Date ? v : new Date(v);
+  return isNaN(d.getTime()) ? null : d;
+};
+
+/**
+ * Today's doc count + newest doc date for one subcollection, answered from the
+ * automatic single-field `createdAt` index: 1 read for the count (per 1,000
+ * matches) + 1 read for the newest doc — instead of downloading every bill.
+ */
+const fetchSubStats = async (
+  companyId: string,
+  sub: 'sales' | 'Orders',
+  todayStart: Date,
+): Promise<{ todayCount: number; latest: Date | null }> => {
+  const ref = collection(db, 'companies', companyId, sub);
+  const [countSnap, latestSnap] = await Promise.all([
+    getCountFromServer(query(ref, where('createdAt', '>=', Timestamp.fromDate(todayStart)))),
+    getDocs(query(ref, orderBy('createdAt', 'desc'), limit(1))),
+  ]);
+  const latestDoc = latestSnap.docs[0]?.data();
+  return {
+    todayCount: countSnap.data().count,
+    latest: latestDoc ? toDate(latestDoc.createdAt) ?? toDate(latestDoc.date) : null,
+  };
+};
 
 interface DashboardCache {
   fetchedAt: string; // ISO timestamp
@@ -95,41 +126,16 @@ export default function SuperAdminBillingActivity() {
           }
         }
 
-        const processDocumentDate = (docData: any, isSalesDoc: boolean) => {
-          let docDateObj: Date | null = null;
-          if (docData.createdAt?.toDate) {
-            docDateObj = docData.createdAt.toDate();
-          } else if (docData.date) {
-            docDateObj = new Date(docData.date);
-          }
-
-          if (docDateObj) {
-            if (!latestActivityDate || docDateObj > latestActivityDate) {
-              latestActivityDate = docDateObj;
-            }
-
-            const docDateReset = new Date(docDateObj);
-            docDateReset.setHours(0, 0, 0, 0);
-
-            if (docDateReset.getTime() === todayStart.getTime()) {
-              if (isSalesDoc) {
-                todaySalesCount += 1;
-              } else {
-                todayOrdersCount += 1;
-              }
-            }
-          }
-        };
-
         try {
-          const ordersRef = collection(db, 'companies', companyId, 'Orders');
-          const ordersSnapshot = await getDocs(ordersRef);
-          ordersSnapshot.forEach((doc) => processDocumentDate(doc.data(), false));
-
-          const salesRef = collection(db, 'companies', companyId, 'sales');
-          const salesSnapshot = await getDocs(salesRef);
-          salesSnapshot.forEach((doc) => processDocumentDate(doc.data(), true));
-
+          const [orders, sales] = await Promise.all([
+            fetchSubStats(companyId, 'Orders', todayStart),
+            fetchSubStats(companyId, 'sales', todayStart),
+          ]);
+          todayOrdersCount = orders.todayCount;
+          todaySalesCount = sales.todayCount;
+          for (const d of [orders.latest, sales.latest]) {
+            if (d && (!latestActivityDate || d > latestActivityDate)) latestActivityDate = d;
+          }
         } catch (subErr) {
           console.error(`Failed to fetch subcollections for company ${companyId}:`, subErr);
         }

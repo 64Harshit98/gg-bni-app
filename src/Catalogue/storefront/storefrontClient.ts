@@ -14,7 +14,7 @@ import { capFreeStoreItems, setStorefrontPlanTier } from './storefrontPlan';
 //      server-side (getPublicStorefront function, proxied/rewritten by
 //      index.js on App Hosting and firebase.json on Firebase Hosting),
 //      picked up from index.html's early prefetch when available;
-//   2. if that fails or isn't deployed (e.g. Vite dev), the same reads via
+//   2. if that fails, is slow (see loadUncached) or isn't deployed (e.g. Vite dev), the same reads via
 //      the Firestore client SDK, in parallel — server reads only: plain
 //      getDocs/getDoc quietly answer from the (empty) local cache when the
 //      device is offline, which used to show a valid store as "not found";
@@ -78,6 +78,8 @@ declare global {
 
 const API_TIMEOUT_MS = 10_000;
 const FIRESTORE_TIMEOUT_MS = 15_000;
+// How long the API gets on its own before the Firestore reads start in parallel.
+export const HEDGE_DELAY_MS = 3_000;
 
 // A merchant subdomain always wins; otherwise the company id from the URL
 // path (legacy /catalogue/:companyId links on the main domain).
@@ -208,17 +210,62 @@ const loadViaFirestore = async (target: StorefrontTarget): Promise<StorefrontDat
   };
 };
 
-const loadUncached = async (target: StorefrontTarget, key: string): Promise<StorefrontData> => {
-  try {
+// Hedged load: the API goes first; if it hasn't answered within
+// HEDGE_DELAY_MS (a cold server chain can take 8-10s), the Firestore reads
+// start alongside it and whichever succeeds first wins — instead of waiting
+// for the API to time out and only then starting Firestore. An API that
+// fails early starts Firestore at once, exactly as before.
+//   - API "not found" (JSON 404) is authoritative and ends the load.
+//   - A Firestore failure (including "not found") while the API is still
+//     pending waits for the API: it can still answer with the store.
+//   - Both failed: the Firestore error, as before (retryable unless "not found").
+const loadUncached = (target: StorefrontTarget, key: string): Promise<StorefrontData> =>
+  new Promise<StorefrontData>((resolve, reject) => {
+    let settled = false;
+    let apiFailed = false;
+    let firestoreStarted = false;
+    let firestoreFailure: { error: unknown } | null = null;
+
+    const finish = (settle: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(hedgeTimer);
+      settle();
+    };
+    const succeed = (data: StorefrontData) => finish(() => resolve(data));
+    const fail = (error: unknown) => finish(() => reject(error));
+
+    const startFirestore = () => {
+      if (firestoreStarted || settled) return;
+      firestoreStarted = true;
+      withTimeout(loadViaFirestore(target), FIRESTORE_TIMEOUT_MS, 'Storefront Firestore load').then(
+        succeed,
+        (error) => {
+          if (apiFailed) fail(error);
+          else firestoreFailure = { error };
+        }
+      );
+    };
+
+    // Only ever read after this line runs: finish() is reached from promise callbacks.
+    const hedgeTimer = setTimeout(() => {
+      console.warn(`Storefront API slow (>${HEDGE_DELAY_MS}ms), also loading from Firestore`);
+      startFirestore();
+    }, HEDGE_DELAY_MS);
+
     // Bounds the whole API load (headers + body), including a prefetched
     // request, which can't be aborted but can stop being waited on.
-    return await withTimeout(loadViaApi(key), API_TIMEOUT_MS, 'Storefront API');
-  } catch (error) {
-    if (error instanceof StorefrontNotFoundError) throw error;
-    console.warn('Storefront API unavailable, falling back to Firestore:', error);
-  }
-  return withTimeout(loadViaFirestore(target), FIRESTORE_TIMEOUT_MS, 'Storefront Firestore load');
-};
+    withTimeout(loadViaApi(key), API_TIMEOUT_MS, 'Storefront API').then(succeed, (error) => {
+      apiFailed = true;
+      if (error instanceof StorefrontNotFoundError) {
+        fail(error);
+        return;
+      }
+      console.warn('Storefront API unavailable, falling back to Firestore:', error);
+      if (firestoreFailure) fail(firestoreFailure.error);
+      else startFirestore();
+    });
+  });
 
 // Memoized per store for the lifetime of the page, so moving between the
 // catalogue, a category and checkout costs no further requests.

@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ROUTES } from '../constants/routes.constants';
-import type { Item } from '../constants/models';
+import type { Item, ItemThumb } from '../constants/models';
+import { mergeItemThumbs, photoUploadMetadata, uploadItemThumb } from '../lib/itemPhotoUpload';
 import { useAuth, useDatabase } from '../context/auth-context';
 import { useCatalogueData } from '../context/CatalogueDataContext';
 import { useItemSettings } from '../context/SettingsContext';
@@ -1056,13 +1057,16 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
 
             // Apply formatting logic in case user pasted a raw Drive/Dropbox link
             let newImageUrl = formData.imageUrl ? formatImageUrl(formData.imageUrl) : null;
+            // Thumbnails of photos uploaded in this save (see src/lib/itemPhotoUpload.ts)
+            const newThumbs: ItemThumb[] = [];
 
             if (imageFile) {
                 if (!storage) throw new Error("Firebase Storage is not initialized.");
 
                 const storagePath = `companies/${companyId}/items/${item.id}/${Date.now()}_${imageFile.name}`;
                 const storageRef = ref(storage, storagePath);
-                const uploadTask = uploadBytesResumable(storageRef, imageFile);
+                const thumbUpload = uploadItemThumb(storage, storagePath, imageFile);
+                const uploadTask = uploadBytesResumable(storageRef, imageFile, photoUploadMetadata(imageFile));
 
                 await new Promise<void>((resolve, reject) => {
                     uploadTask.on(
@@ -1083,6 +1087,8 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                         }
                     );
                 });
+                const thumbUrl = await thumbUpload;
+                if (thumbUrl && newImageUrl) newThumbs.push({ src: newImageUrl, thumb: thumbUrl });
             }
 
             // NEW — upload any newly added additional photos
@@ -1090,14 +1096,22 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
             for (const file of additionalImageFiles) {
                 const extraPath = `companies/${companyId}/items/${item.id}/extra_${Date.now()}_${Math.random().toString(36).slice(2)}`;
                 const extraRef = ref(storage, extraPath);
+                const thumbUpload = uploadItemThumb(storage, extraPath, file);
+                let extraUrl = '';
                 await new Promise<void>((resolve, reject) => {
-                    const task = uploadBytesResumable(extraRef, file);
+                    const task = uploadBytesResumable(extraRef, file, photoUploadMetadata(file));
                     task.on('state_changed', undefined, reject, async () => {
-                        newlyUploadedAdditionalUrls.push(await getDownloadURL(task.snapshot.ref));
+                        extraUrl = await getDownloadURL(task.snapshot.ref);
+                        newlyUploadedAdditionalUrls.push(extraUrl);
                         resolve();
                     });
                 });
+                const thumbUrl = await thumbUpload;
+                if (thumbUrl && extraUrl) newThumbs.push({ src: extraUrl, thumb: thumbUrl });
             }
+
+            const finalImageUrls = [newImageUrl, ...existingAdditionalUrls, ...newlyUploadedAdditionalUrls].filter((u): u is string => Boolean(u));
+            const previousThumbs = (item as { thumbs?: ItemThumb[] }).thumbs;
 
             const currentMultiplier = unitMultiplierFor(formData.unit, formData.packetSize);
 
@@ -1119,7 +1133,9 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                 barcode: String(formData.barcode || ''),
                 isListed: formData.isListed ?? false,
                 imageUrl: newImageUrl,
-                imageUrls: [newImageUrl, ...existingAdditionalUrls, ...newlyUploadedAdditionalUrls].filter((u): u is string => Boolean(u)),
+                imageUrls: finalImageUrls,
+                // Untouched when there is nothing to add and the item had none (don't write an empty field everywhere)
+                ...(newThumbs.length || previousThumbs ? { thumbs: mergeItemThumbs(previousThumbs, newThumbs, finalImageUrls) } : {}),
                 description: String(formData.description || ''),
                 unit: String(formData.unit || ''),
                 unitMultiplier: currentMultiplier,

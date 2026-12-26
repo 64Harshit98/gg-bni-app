@@ -205,3 +205,97 @@ describe('loadStorefront', () => {
         expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 });
+
+describe('loadStorefront hedging (slow API)', () => {
+    const docsOf = (...docs: { id: string; data: object }[]) =>
+        ({ empty: docs.length === 0, docs: docs.map((d) => ({ id: d.id, data: () => d.data })) });
+    const mockFirestoreStore = () => {
+        firestore.getDocsFromServer
+            .mockResolvedValueOnce(docsOf({ id: 'c1', data: { subdomain: 'acme' } }))
+            .mockResolvedValueOnce(docsOf())
+            .mockResolvedValueOnce(docsOf({ id: 'i1', data: { name: 'Boot', isListed: true } }))
+            .mockResolvedValueOnce(docsOf());
+        firestore.getDocFromServer.mockResolvedValue({ exists: () => false });
+    };
+    // A fetch that answers only when the test says so.
+    const deferredFetch = () => {
+        let respond!: (r: Response) => void;
+        let failWith!: (e: unknown) => void;
+        fetchMock.mockReturnValue(new Promise<Response>((res, rej) => { respond = res; failWith = rej; }));
+        return { respond: (r: Response) => respond(r), failWith: (e: unknown) => failWith(e) };
+    };
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('does not touch Firestore when the API answers before the hedge delay', async () => {
+        const api = deferredFetch();
+        const { loadStorefront, HEDGE_DELAY_MS } = await loadClient();
+        const load = loadStorefront({ kind: 'sub', sub: 'acme' });
+
+        await vi.advanceTimersByTimeAsync(HEDGE_DELAY_MS - 100);
+        api.respond(jsonResponse(payload));
+        await expect(load).resolves.toEqual(payload);
+        await vi.advanceTimersByTimeAsync(HEDGE_DELAY_MS);
+        expect(firestore.getDocsFromServer).not.toHaveBeenCalled();
+    });
+
+    it('starts Firestore after the hedge delay and uses it when the API is still pending', async () => {
+        deferredFetch(); // never answers
+        mockFirestoreStore();
+        const { loadStorefront, HEDGE_DELAY_MS } = await loadClient();
+        const load = loadStorefront({ kind: 'sub', sub: 'acme' });
+
+        await vi.advanceTimersByTimeAsync(HEDGE_DELAY_MS - 1);
+        expect(firestore.getDocsFromServer).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        const data = await load;
+        expect(data.items).toEqual([{ id: 'i1', name: 'Boot', isListed: true }]);
+    });
+
+    it('keeps the API answer when Firestore says "not found" while the API is still pending', async () => {
+        const api = deferredFetch();
+        firestore.getDocsFromServer.mockResolvedValueOnce(docsOf()); // no domainAliases match
+        const { loadStorefront, HEDGE_DELAY_MS } = await loadClient();
+        const load = loadStorefront({ kind: 'sub', sub: 'acme' });
+
+        await vi.advanceTimersByTimeAsync(HEDGE_DELAY_MS);
+        expect(firestore.getDocsFromServer).toHaveBeenCalledTimes(1);
+        api.respond(jsonResponse(payload));
+        await expect(load).resolves.toEqual(payload);
+    });
+
+    it('API "not found" wins even while the hedged Firestore load is running', async () => {
+        const api = deferredFetch();
+        firestore.getDocsFromServer.mockReturnValue(new Promise(() => {})); // Firestore hangs
+        const { loadStorefront, StorefrontNotFoundError, HEDGE_DELAY_MS } = await loadClient();
+        const load = loadStorefront({ kind: 'sub', sub: 'acme' });
+        const outcome = load.catch((e: unknown) => e);
+
+        await vi.advanceTimersByTimeAsync(HEDGE_DELAY_MS);
+        api.respond(jsonResponse({ error: 'Store not found' }, 404));
+        expect(await outcome).toBeInstanceOf(StorefrontNotFoundError);
+    });
+
+    it('rejects with a retryable error when both fail, and does not memoize it', async () => {
+        const api = deferredFetch();
+        firestore.getDocsFromServer.mockRejectedValueOnce(new Error('offline'));
+        const { loadStorefront, StorefrontNotFoundError, HEDGE_DELAY_MS } = await loadClient();
+        const target = { kind: 'sub', sub: 'acme' } as const;
+        const outcome = loadStorefront(target).catch((e: unknown) => e);
+
+        await vi.advanceTimersByTimeAsync(HEDGE_DELAY_MS);
+        api.failWith(new TypeError('Failed to fetch'));
+        const error = await outcome;
+        expect(error).toBeInstanceOf(Error);
+        expect(error).not.toBeInstanceOf(StorefrontNotFoundError);
+
+        fetchMock.mockResolvedValue(jsonResponse(payload));
+        await expect(loadStorefront(target)).resolves.toEqual(payload);
+    });
+});

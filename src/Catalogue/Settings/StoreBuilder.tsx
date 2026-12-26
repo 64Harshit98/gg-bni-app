@@ -4,8 +4,8 @@ import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, Image as ImageIcon, LayoutGrid, Loader2, MapPin, Monitor, MoreHorizontal, Pin, Plus, Smartphone, Sparkles, Trash2, Type, CheckCircle2, Columns2, Images, X } from 'lucide-react';
 import { db } from '../../lib/Firebase';
 import { useAuth } from '../../context/auth-context';
-import { getItemGroupsByCompany, getItemsByCompany } from '../../lib/ItemsFirebase';
-import type { Item, ItemGroup } from '../../constants/models';
+import { useListedItems } from '../../context/CatalogueDataContext';
+import type { ItemGroup } from '../../constants/models';
 import { ROUTES } from '../../constants/routes.constants';
 import type { BusinessInfo } from '../storefront/useStorefront';
 import { SECTION_INFO, emptySection, newId, starterStorePage, type SectionType, type StoreSection } from '../storefront/storePage.types';
@@ -13,7 +13,7 @@ import { StoreSectionView, type SectionContext } from '../storefront/StoreSectio
 import { SectionEditor, DragHandle } from '../storefront/SectionEditors';
 import { ProductCard, Sheet, btnClass } from '../storefront/StoreUI';
 import { deleteStoreImages } from '../storefront/uploadStoreImage';
-import { getItemGroupIds, getItemImages, initialsOf } from '../storefront/storefront.utils';
+import { getItemGroupIds, getItemImages, getItemThumbs, initialsOf } from '../storefront/storefront.utils';
 import { productState } from '../storefront/productState';
 import BackButton from '../../Components/BackButton';
 import useTutorial from '../hooks/useTutorial';
@@ -70,8 +70,8 @@ const StoreBuilder: React.FC = () => {
     const { currentUser } = useAuth();
     const companyId = currentUser?.companyId || '';
     const [loading, setLoading] = useState(true);
-    const [groups, setGroups] = useState<ItemGroup[]>([]);
-    const [items, setItems] = useState<Item[]>([]);
+    // Shared delta-synced lists instead of re-reading every listed item per visit.
+    const { items, groups } = useListedItems();
     const [business, setBusiness] = useState<BusinessInfo>({});
     const [pinnedItems, setPinnedItems] = useState<Set<string>>(new Set());
     const [pinnedCats, setPinnedCats] = useState<Set<string>>(new Set());
@@ -95,9 +95,7 @@ const StoreBuilder: React.FC = () => {
         if (!companyId) return;
         (async () => {
             try {
-                const [g, it, bi, pi, pc, sp, co] = await Promise.all([
-                    getItemGroupsByCompany(companyId),
-                    getItemsByCompany(companyId),
+                const [bi, pi, pc, sp, co] = await Promise.all([
                     getDoc(doc(db, 'companies', companyId, 'business_info', companyId)),
                     getDoc(doc(db, 'companies', companyId, 'settings', 'pinned_items')),
                     getDoc(doc(db, 'companies', companyId, 'settings', 'pinned_categories')),
@@ -105,7 +103,7 @@ const StoreBuilder: React.FC = () => {
                     getDoc(doc(db, 'companies', companyId)),
                 ]);
                 const biz = (bi.exists() ? bi.data() : {}) as BusinessInfo;
-                setGroups(g); setItems(it); setBusiness(biz);
+                setBusiness(biz);
                 setPinnedItems(new Set(pi.exists() ? pi.data().ids || [] : []));
                 setPinnedCats(new Set(pc.exists() ? pc.data().ids || [] : []));
                 const sub = co.exists() ? co.data().subdomain : '';
@@ -279,7 +277,7 @@ const StoreBuilder: React.FC = () => {
         groups, liveItems, pinnedCategoryIds: pinnedCats, business, preview: true, categoryHref: () => '#',
         renderPinnedCards: () => liveItems.filter((i) => pinnedItems.has(i.id!)).slice(0, 8).map((item, i) => {
             const s = productState(item, null, 0);
-            return <ProductCard key={item.id} rail tone={i} name={item.name} unit={s.unit} images={getItemImages(item)} price={s.price} mrp={s.mrp}
+            return <ProductCard key={item.id} rail tone={i} name={item.name} unit={s.unit} images={getItemThumbs(item)} fullImages={getItemImages(item)} price={s.price} mrp={s.mrp}
                 hasOptions={s.hasOptions} outOfStock={s.outOfStock} onOpen={() => { }} onAdd={() => { }} onInc={() => { }} onDec={() => { }} onNotify={() => { }} />;
         }),
     };

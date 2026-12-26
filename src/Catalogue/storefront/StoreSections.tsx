@@ -6,7 +6,7 @@ import type { BusinessInfo } from './useStorefront';
 import type { CategoryGroupsData, FactIcon, HeroData, HeroSlide, StoreButton, StoreSection } from './storePage.types';
 import { HERO_DEFAULT_INTERVAL, heroSlides } from './storePage.types';
 import { CategoryCard, CategoryTile, Photo, btnClass } from './StoreUI';
-import { categorySlug, formatPhone, getItemImages, itemInGroup, normalizeUrl, whatsappUrl } from './storefront.utils';
+import { categorySlug, formatPhone, getItemImages, getItemThumbsWithFallback, itemInGroup, normalizeUrl, whatsappUrl } from './storefront.utils';
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -95,7 +95,7 @@ const CategoriesSection: React.FC<{ data: CategoryGroupsData; ctx: SectionContex
         [data.groups, ctx.groups, ctx.liveItems, ctx.pinnedCategoryIds]);
     // Category photo, then any photo of its items (capped) — a broken link falls through to the next one
     const covers = (g: ItemGroup) =>
-        [g.imageUrl, ...ctx.liveItems.filter((i) => itemInGroup(i, g.id!)).flatMap(getItemImages)]
+        [g.imageUrl, ...ctx.liveItems.filter((i) => itemInGroup(i, g.id!)).flatMap(getItemThumbsWithFallback)]
             .filter((u): u is string => !!u).slice(0, 12);
     // Simple layout: one photo per item, used only when the category has no photo of its own
     const itemShots = (g: ItemGroup) =>
@@ -192,7 +192,7 @@ const SlideTrack: React.FC<{ slides: HeroSlide[]; index: number; alt: string }> 
     <div className="absolute inset-0 flex transition-transform duration-700 ease-out motion-reduce:transition-none" style={{ transform: `translateX(-${index * 100}%)` }}>
         {slides.length ? slides.map((s, i) => (
             <div key={s.id} aria-hidden={i !== index} className="h-full w-full shrink-0">
-                <Photo src={s.url} alt={i === 0 ? alt : `${alt} photo ${i + 1}`} className="h-full w-full rounded-none" />
+                <Photo src={s.url} alt={i === 0 ? alt : `${alt} photo ${i + 1}`} priority={i === 0} className="h-full w-full rounded-none" />
             </div>
         )) : <Photo alt={alt} className="h-full w-full shrink-0 rounded-none" />}
     </div>

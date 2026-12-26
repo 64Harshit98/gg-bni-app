@@ -515,7 +515,7 @@ export const usePurchaseCart = ({
         const tierId = tier?.id;
         const existingMatches = items.filter(i => i.productId === item.id && (i.tierId || undefined) === tierId);
 
-                if (existingMatches.length > 0) {
+        if (existingMatches.length > 0) {
             // Purchase Settings: "Ask when item is already in cart" (default ON)
             if (purchaseSettings?.showDuplicateItemPrompt ?? true) {
                 setDuplicateItemPrompt({ item, existingCount: existingMatches.length, tier });

@@ -15,7 +15,7 @@ import { askAction } from './storefrontPlan';
 import { AskSheet, CartBar, Note, ProductCard, StoreFooter, StoreHeader, StoreLoading, StoreMessage, WhatsAppFab } from './StoreUI';
 import { StoreSectionView, storeAddress, type SectionContext } from './StoreSections';
 import { emptySection, starterStorePage, type StorePageDoc } from './storePage.types';
-import { type CartLineItem, categorySlug, findItemGroup, formatPhone, getItemGroupIds, getItemImages, itemSlug, whatsappUrl } from './storefront.utils';
+import { type CartLineItem, categorySlug, findItemGroup, formatPhone, getItemGroupIds, getItemImages, getItemThumbs, itemSlug, whatsappUrl } from './storefront.utils';
 
 const SIMPLE_PAGE: StorePageDoc = { sections: [emptySection('categoryGroups')] };
 /** The shop's home: the owner's Store page (banners, every category as tiles, pinned products, their sections). */
@@ -103,7 +103,7 @@ const StorePage: React.FC = () => {
             const qty = cart.quantityOf(item.id);
             const s = productState(item, settings, qty);
             return (
-                <ProductCard key={item.id} rail tone={i} name={item.name} unit={s.unit} images={getItemImages(item)}
+                <ProductCard key={item.id} rail tone={i} name={item.name} unit={s.unit} images={getItemThumbs(item)} fullImages={getItemImages(item)}
                     price={s.price} mrp={s.mrp} slabPrice={s.slabPrice} priceHidden={!pricesVisible}
                     discountPercent={s.discountPercent} showDiscount={s.showDiscount} lowStock={s.lowStock}
                     outOfStock={s.outOfStock} canNotify={s.canNotify} notified={!!actions.notified[item.id!]}

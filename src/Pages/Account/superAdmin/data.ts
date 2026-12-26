@@ -200,6 +200,7 @@ export interface PaidOrder {
   finalAmount: number;
   couponCode: string | null;
   paidAt: Date | null;
+  planDays: number; // 365 for yearly, 1095 for a 3-year term
 }
 
 // ─── Cached loaders ───────────────────────────────────────
@@ -279,11 +280,13 @@ export const loadPaidOrders = (force = false) => cached<PaidOrder[]>('orders', a
       finalAmount: Number(o.finalAmount) || 0,
       couponCode: o.couponCode || null,
       paidAt: toDate(o.paidAt) || toDate(o.createdAt),
+      planDays: Number(o.planDays) || 365,
     }));
 }, force);
 
 // Estimated MRR: each paying company's most recent paid order, net of
-// discount and before GST, spread over 12 months. Falls back to list price
+// discount and before GST, spread over the months it covers (12, or 36 for a
+// 3-year term). Falls back to list price
 // for paying companies with no order on record (e.g. manually activated).
 export const estimateMrr = (companies: AdminCompany[], orders: PaidOrder[]) => {
   const lastOrder = new Map<string, PaidOrder>();
@@ -295,7 +298,7 @@ export const estimateMrr = (companies: AdminCompany[], orders: PaidOrder[]) => {
   let fromListPrice = 0;
   companies.filter(c => !c.isTestAccount && isPaying(c)).forEach(c => {
     const o = lastOrder.get(c.id);
-    if (o) fromOrders += (o.baseAmount - o.discountAmount) / 12;
+    if (o) fromOrders += (o.baseAmount - o.discountAmount) / (12 * Math.max(1, Math.round(o.planDays / 365)));
     else fromListPrice += (PLAN_PRICE_YEARLY[c.pack] || 0) / 12;
   });
   return { total: fromOrders + fromListPrice, fromOrders, fromListPrice };

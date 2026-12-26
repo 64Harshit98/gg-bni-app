@@ -13,14 +13,59 @@ import {
   serverTimestamp,
   writeBatch,
   getCountFromServer,
-  onSnapshot
+  onSnapshot,
+  Timestamp,
+  type DocumentData
 } from 'firebase/firestore';
-import { get, set, update } from 'idb-keyval';
+import { del, get, set, update } from 'idb-keyval';
 import type { Item, ItemGroup } from '../constants/models';
 import { Role, type User } from '../Role/permission';
 
 // A Firestore Timestamp in memory, a plain { seconds } once it has been through IndexedDB
 const toMillis = (value: any): number => value?.toMillis?.() ?? (value?.seconds ?? 0) * 1000;
+
+// A sync time is kept as the exact server timestamp, { seconds, nanoseconds }.
+// Stored in milliseconds, a `> syncTime` query would match the newest docs
+// again (their sub-millisecond part is past it), re-reading them on every sync:
+// every item a sale's batch updated, which all share one commit timestamp.
+// Older versions stored an ISO string; that still reads.
+type ExactTime = { seconds: number; nanoseconds: number };
+type SyncTime = string | ExactTime;
+
+const toExact = (time: SyncTime): ExactTime => {
+  if (typeof time !== 'string') return time;
+  const ms = Date.parse(time);
+  const seconds = Math.floor(ms / 1000);
+  return { seconds, nanoseconds: (ms - seconds * 1000) * 1e6 };
+};
+
+const isAfter = (a: ExactTime, b: ExactTime) =>
+  a.seconds !== b.seconds ? a.seconds > b.seconds : a.nanoseconds > b.nanoseconds;
+
+// The newest server timestamp among `values`; null, legacy numbers and the null
+// of a write the server hasn't confirmed yet are skipped.
+const newestTime = (values: unknown[]): ExactTime | null => {
+  let newest: ExactTime | null = null;
+  for (const v of values) {
+    const t = v as Partial<ExactTime> | null;
+    if (typeof t?.seconds !== 'number' || typeof t?.nanoseconds !== 'number') continue;
+    const exact = { seconds: t.seconds, nanoseconds: t.nanoseconds };
+    if (!newest || isAfter(exact, newest)) newest = exact;
+  }
+  return newest;
+};
+
+const after = (field: string, time: SyncTime) => {
+  const { seconds, nanoseconds } = toExact(time);
+  return where(field, '>', new Timestamp(seconds, nanoseconds));
+};
+
+// How often a device compares its cached item count with the server's, and how
+// long it waits after a full re-download before it may start another one.
+const COUNT_CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+const RESYNC_AT_MOST_EVERY_MS = 7 * 24 * 60 * 60 * 1000;
+// Items the cache may lack before it counts as broken: ones created while the check runs
+const COUNT_TOLERANCE = 3;
 
 export const getFirestoreOperations = (companyId: string) => {
   if (!companyId) {
@@ -35,12 +80,65 @@ export const getFirestoreOperations = (companyId: string) => {
   const STORE_KEY = `pos_items_${companyId}`;
   const TIME_KEY = `pos_sync_time_${companyId}`;
   const DELETED_TIME_KEY = `pos_deleted_sync_time_${companyId}`;
+  const COUNT_CHECK_KEY = `pos_items_count_check_${companyId}`;
+
+  const itemsChangedSince = (syncTime?: SyncTime) =>
+    syncTime ? query(itemRef, after('updatedAt', syncTime)) : query(itemRef);
+
+  // The sync time only moves on a result the server confirmed, and only to the
+  // newest updatedAt in it. A cache-only result can be part of the collection
+  // (whatever other queries happened to load), and stamping the device clock on
+  // one made later syncs skip every item it lacked. Item writes all use
+  // serverTimestamp(), and a confirmed snapshot holds every commit up to its read
+  // time, so nothing at or before the newest updatedAt in it is still unseen.
+  const advanceSyncTime = async (docs: { data: () => DocumentData; metadata: { hasPendingWrites: boolean } }[]) => {
+    if (docs.length === 0) return;
+    const newest = newestTime(docs.filter(d => !d.metadata.hasPendingWrites).map(d => d.data().updatedAt));
+    await update<SyncTime | undefined>(TIME_KEY, (current) => {
+      // Items written before updatedAt existed: fall back to the device clock, once
+      if (!newest) return current ?? new Date().toISOString();
+      return current && !isAfter(newest, toExact(current)) ? current : newest;
+    });
+  };
+
+  // Several listeners can open at once; one count check is enough
+  let countCheckRunning = false;
+
+  // True when the cache holds clearly fewer items than the server: a device
+  // whose sync time moved past items it never received only asks for changes
+  // since then, so without this it would stay short for good.
+  const cacheIsShort = async (): Promise<boolean> => {
+    if (countCheckRunning) return false;
+    countCheckRunning = true;
+    const now = Date.now();
+    try {
+      const last = (await get<{ checkedAt?: number; resyncedAt?: number }>(COUNT_CHECK_KEY)) ?? {};
+      if (now - (last.checkedAt ?? 0) < COUNT_CHECK_EVERY_MS) return false;
+      // Still short soon after a full re-download: another one would not help
+      if (now - (last.resyncedAt ?? 0) < RESYNC_AT_MOST_EVERY_MS) return false;
+      const [all, softDeleted, cached] = await Promise.all([
+        getCountFromServer(itemRef),
+        getCountFromServer(query(itemRef, where('isDeleted', '==', true))),
+        get<Item[]>(STORE_KEY),
+      ]);
+      const missing = all.data().count - softDeleted.data().count - (cached?.length ?? 0);
+      const short = missing > COUNT_TOLERANCE;
+      await set(COUNT_CHECK_KEY, { checkedAt: now, resyncedAt: short ? now : last.resyncedAt });
+      if (short) console.warn(`Item cache is missing ${missing} items, downloading them all again`);
+      return short;
+    } catch (e) {
+      console.error("Item count check failed", e);
+      return false;
+    } finally {
+      countCheckRunning = false;
+    }
+  };
 
   // Tombstones newer than the last one applied. With none applied yet this reads
   // them all once, which also clears items an earlier delete left in the cache.
-  const tombstonesQuery = (lastDeletedTime?: string) => {
+  const tombstonesQuery = (lastDeletedTime?: SyncTime) => {
     const deletedRef = collection(companyRef, 'deletedItems');
-    return lastDeletedTime ? query(deletedRef, where('deletedAt', '>', new Date(lastDeletedTime))) : query(deletedRef);
+    return lastDeletedTime ? query(deletedRef, after('deletedAt', lastDeletedTime)) : query(deletedRef);
   };
 
   // Merges into the cache as one IndexedDB transaction, so the items listener,
@@ -65,22 +163,28 @@ export const getFirestoreOperations = (companyId: string) => {
 
   // Removes tombstoned items from the cache. Barcodes are item ids, so an item
   // updated after its tombstone was added back under the same id and stays.
-  const applyTombstones = async (tombstones: { id: string; data: () => any }[]) => {
+  // `fromServer`: the same rule as the items sync time, a cache-only result may
+  // be missing older tombstones, so it must not move the deletes sync time.
+  const withoutTombstoned = (items: Item[], tombstones: { id: string; data: () => DocumentData }[]) => {
     // deletedAt is null on this device until the server confirms the delete
     const deletedAtById = new Map(tombstones.map(t => [t.id, toMillis(t.data().deletedAt) || Infinity]));
+    return items.filter(item => {
+      const deletedAt = deletedAtById.get(item.id!);
+      return deletedAt === undefined || toMillis(item.updatedAt) > deletedAt;
+    });
+  };
+
+  const applyTombstones = async (tombstones: { id: string; data: () => DocumentData }[], fromServer: boolean) => {
     let remaining: Item[] = [];
     let removed = false;
     await update<Item[]>(STORE_KEY, (cached = []) => {
-      remaining = cached.filter(item => {
-        const deletedAt = deletedAtById.get(item.id!);
-        return deletedAt === undefined || toMillis(item.updatedAt) > deletedAt;
-      });
+      remaining = withoutTombstoned(cached, tombstones);
       removed = remaining.length !== cached.length;
       return remaining;
     });
 
-    const newest = Math.max(0, ...tombstones.map(t => toMillis(t.data().deletedAt)));
-    if (newest) await set(DELETED_TIME_KEY, new Date(newest).toISOString());
+    const newest = newestTime(tombstones.map(t => t.data().deletedAt));
+    if (fromServer && newest) await set(DELETED_TIME_KEY, newest);
     return { remaining, removed };
   };
 
@@ -89,45 +193,114 @@ export const getFirestoreOperations = (companyId: string) => {
       let cancelled = false;
       let unsubscribeItems = () => { };
       let unsubscribeDeletes = () => { };
+      // Bumped when the items listener is replaced, so a callback of the old
+      // one still running can't move the sync time the new one depends on.
+      let generation = 0;
 
-      (async () => {
-        try {
-          const localItems: Item[] = (await get(STORE_KEY)) || [];
-          onData(localItems.filter(i => !i.isDeleted));
-        } catch (e) {
-          console.error("Error loading initial cache", e);
-        }
+      // The list on screen, kept here as well as in IndexedDB. When the browser
+      // can't save the cache (storage full, list too big, broken IndexedDB),
+      // items the server sent still reach the screen instead of the screen
+      // staying on whatever was saved before.
+      let shown = new Map<string, Item>();
+      // Set once a cache write or read fails: from then on IndexedDB lacks items
+      // this listener has seen, so it must not move the sync time past them.
+      let cacheFailed = false;
+      const show = (items: Item[]) => {
+        shown = new Map(items.map(i => [i.id!, i]));
+        onData(items.filter(i => !i.isDeleted));
+      };
+      const showWithoutCache = (docs: { id: string; data: () => unknown }[]) => {
+        docs.forEach(d => {
+          const item = { id: d.id, ...(d.data() as Item) };
+          if (item.isDeleted) shown.delete(item.id);
+          else shown.set(item.id, item);
+        });
+        show([...shown.values()]);
+      };
 
-        const lastSyncTime = await get(TIME_KEY);
-        const lastDeletedTime = await get(DELETED_TIME_KEY);
-        if (cancelled) return;
+      const listenForItems = (syncTime?: SyncTime) => {
+        const myGeneration = ++generation;
+        // A full download has nothing to check against yet
+        let countChecked = !syncTime;
 
-        let q;
-        if (lastSyncTime) {
-          const lastDate = new Date(lastSyncTime);
-          q = query(itemRef, where('updatedAt', '>', lastDate));
-        } else {
-          q = query(itemRef);
-        }
+        // includeMetadataChanges: without it, a cache-only first result that the
+        // server then confirms unchanged raises no second snapshot, and the
+        // sync time and count check below would never get a confirmed one.
+        unsubscribeItems = onSnapshot(itemsChangedSince(syncTime), { includeMetadataChanges: true }, async (snapshot) => {
+          // docChanges, not docs: a snapshot carries the whole result, which is
+          // every item while downloading them all, on each later change too.
+          const changed = snapshot.docChanges().filter(c => c.type !== 'removed').map(c => c.doc);
+          if (changed.length) {
+            if (cacheFailed) {
+              showWithoutCache(changed);
+            } else {
+              try {
+                show(await mergeIntoCache(changed));
+              } catch (e) {
+                cacheFailed = true;
+                console.error(`Couldn't save ${changed.length} items on this device (${(e as Error)?.name}); showing them unsaved`, e);
+                showWithoutCache(changed);
+              }
+            }
+          }
 
-        unsubscribeItems = onSnapshot(q, async (snapshot) => {
-          if (snapshot.empty) return;
+          if (snapshot.metadata.fromCache || cacheFailed || cancelled || myGeneration !== generation) return;
+          await advanceSyncTime(snapshot.docs);
 
-          const mergedItems = await mergeIntoCache(snapshot.docs);
-          await set(TIME_KEY, new Date().toISOString());
+          if (countChecked) return;
+          countChecked = true;
+          if (!(await cacheIsShort()) || cancelled || myGeneration !== generation) return;
 
-          onData(mergedItems.filter(i => !i.isDeleted));
+          // Drop the sync time first, so a download cut short starts over next
+          // time. Retire this listener before that, so its snapshots still
+          // being handled can't write the sync time back.
+          generation++;
+          unsubscribeItems();
+          await del(TIME_KEY);
+          if (!cancelled) listenForItems();
         }, (error) => {
           console.error("Live Sync Error:", error);
         });
+      };
+
+      (async () => {
+        let lastSyncTime: SyncTime | undefined;
+        let lastDeletedTime: SyncTime | undefined;
+        try {
+          show((await get<Item[]>(STORE_KEY)) || []);
+          lastSyncTime = await get<SyncTime>(TIME_KEY);
+          lastDeletedTime = await get<SyncTime>(DELETED_TIME_KEY);
+        } catch (e) {
+          // IndexedDB unreadable: download everything and keep it in memory only
+          console.error("Couldn't read the item cache on this device; downloading all items", e);
+          cacheFailed = true;
+          lastSyncTime = undefined;
+          lastDeletedTime = undefined;
+        }
+        if (cancelled) return;
+
+        listenForItems(lastSyncTime);
 
         // A hard-deleted item never shows up in the updatedAt query above,
         // so deletes only reach the cache through their tombstones.
         unsubscribeDeletes = onSnapshot(tombstonesQuery(lastDeletedTime), async (snapshot) => {
           if (snapshot.empty) return;
 
-          const { remaining, removed } = await applyTombstones(snapshot.docs);
-          if (removed) onData(remaining.filter(i => !i.isDeleted));
+          const dropFromScreen = () => {
+            const remaining = withoutTombstoned([...shown.values()], snapshot.docs);
+            if (remaining.length !== shown.size) show(remaining);
+          };
+          // The cache lacks items the screen has: filter the screen's list, not the cache
+          if (cacheFailed) return dropFromScreen();
+          try {
+            const { remaining, removed } = await applyTombstones(snapshot.docs, !snapshot.metadata.fromCache);
+            if (cacheFailed) dropFromScreen();
+            else if (removed) show(remaining);
+          } catch (e) {
+            cacheFailed = true;
+            console.error("Couldn't save deletes on this device; applying them unsaved", e);
+            dropFromScreen();
+          }
         }, (error) => {
           console.error("Live Delete Sync Error:", error);
         });
@@ -142,21 +315,19 @@ export const getFirestoreOperations = (companyId: string) => {
 
 
     syncItems: async (): Promise<Item[]> => {
-      const lastSyncTime = await get(TIME_KEY);
-      const lastDeletedTime = await get(DELETED_TIME_KEY);
+      const lastSyncTime = await get<SyncTime>(TIME_KEY);
+      const lastDeletedTime = await get<SyncTime>(DELETED_TIME_KEY);
 
       // Fetch new/updated items
-      const itemsQuery = lastSyncTime
-        ? query(itemRef, where('updatedAt', '>', new Date(lastSyncTime)))
-        : query(itemRef);
-      const itemsSnapshot = await getDocs(itemsQuery);
+      const itemsSnapshot = await getDocs(itemsChangedSince(lastSyncTime));
 
       // Fetch tombstones for anything deleted since the last one applied
       const deletedSnapshot = await getDocs(tombstonesQuery(lastDeletedTime));
 
       await mergeIntoCache(itemsSnapshot.docs);
-      const { remaining } = await applyTombstones(deletedSnapshot.docs);
-      await set(TIME_KEY, new Date().toISOString());
+      const { remaining } = await applyTombstones(deletedSnapshot.docs, !deletedSnapshot.metadata.fromCache);
+      // Offline, getDocs answers from the cache, which may hold only part of the collection
+      if (!itemsSnapshot.metadata.fromCache) await advanceSyncTime(itemsSnapshot.docs);
 
       return remaining;
     },

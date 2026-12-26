@@ -3,8 +3,8 @@ import { FiX } from 'react-icons/fi';
 import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../lib/Firebase';
 import { CUSTOMER_PRICING_COLLECTION, getPartyDocId } from '../constants/customerSource';
-import { getItemGroupsByCompany, getItemsByCompany } from '../lib/ItemsFirebase';
-import type { CustomerPricingRule, Item, ItemGroup } from '../constants/models';
+import { useListedItems } from '../context/CatalogueDataContext';
+import type { CustomerPricingRule } from '../constants/models';
 import DiscountRulesFields from './DiscountRulesFields';
 import CustomerTierField from './CustomerTierField';
 import TierOverlapNote from './TierOverlapNote';
@@ -53,8 +53,9 @@ interface Props {
 
 const CustomerPricingEditorModal: React.FC<Props> = ({ companyId, uid, party, rule, canEditTier = true, onClose, onSaved, autoApply = true, theme = 'default' }) => {
     const [draft, setDraft] = useState<Draft>(() => toDraft(rule));
-    const [items, setItems] = useState<Item[]>([]);
-    const [groups, setGroups] = useState<ItemGroup[]>([]);
+    // Shared delta-synced lists: this opens from the bill for each customer, so
+    // re-reading every listed item here cost ~a full catalogue per open.
+    const { items, groups } = useListedItems();
     const [saving, setSaving] = useState(false);
     const [confirmRemove, setConfirmRemove] = useState(false);
     const [error, setError] = useState<{ id: string; message: string } | null>(null);
@@ -62,14 +63,6 @@ const CustomerPricingEditorModal: React.FC<Props> = ({ companyId, uid, party, ru
 
     const partyId = rule?.customerId ?? getPartyDocId(party.name, party.number);
     const label = party.name || party.number;
-
-    useEffect(() => {
-        let cancelled = false;
-        Promise.all([getItemsByCompany(companyId), getItemGroupsByCompany(companyId)])
-            .then(([its, grps]) => { if (!cancelled) { setItems(its.filter(i => !i.isDeleted)); setGroups(grps); } })
-            .catch(console.error);
-        return () => { cancelled = true; };
-    }, [companyId]);
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };

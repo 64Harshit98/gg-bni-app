@@ -4,8 +4,7 @@ import { FiSearch, FiTrash2, FiX } from 'react-icons/fi';
 import { db } from '../../lib/Firebase';
 import { useAuth } from '../../context/auth-context';
 import { Spinner } from '../../constants/Spinner';
-import type { Item, ItemGroup } from '../../constants/models';
-import { getItemGroupsByCompany, getItemsByCompany } from '../../lib/ItemsFirebase';
+import { useListedItems } from '../../context/CatalogueDataContext';
 
 interface Props {
   open: boolean;
@@ -30,8 +29,8 @@ export const OrderLimitsModal: React.FC<Props> = ({ open, onClose }) => {
   const [allQty, setAllQty] = useState('');
   const [cats, setCats] = useState<{ groupId: string; qty: string }[]>([]);
   const [rows, setRows] = useState<{ itemId: string; qty: string }[]>([]);
-  const [items, setItems] = useState<Item[]>([]);
-  const [groups, setGroups] = useState<ItemGroup[]>([]);
+  // Shared delta-synced lists instead of re-reading every listed item per open.
+  const { items, groups } = useListedItems();
   const [itemQuery, setItemQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -57,15 +56,6 @@ export const OrderLimitsModal: React.FC<Props> = ({ open, onClose }) => {
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [open, companyId]);
-
-  useEffect(() => {
-    if (!open || !companyId || items.length > 0) return;
-    let cancelled = false;
-    Promise.all([getItemsByCompany(companyId), getItemGroupsByCompany(companyId)])
-      .then(([its, grps]) => { if (!cancelled) { setItems(its.filter((i) => !i.isDeleted)); setGroups(grps); } })
-      .catch((e) => console.error(e));
-    return () => { cancelled = true; };
-  }, [open, companyId, items.length]);
 
   useEffect(() => {
     if (!open) return;

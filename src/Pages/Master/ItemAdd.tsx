@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
-import type { ItemGroup, QuantitySlab, AddOnGroup, CustomField, CustomFieldType } from '../../constants/models';
+import type { ItemGroup, ItemThumb, QuantitySlab, AddOnGroup, CustomField, CustomFieldType } from '../../constants/models';
 import { type PriceTierForm, toPriceTierForm, fromPriceTierForm, emptyPriceTierForm } from '../../lib/priceTiers';
 import { validateQuantitySlabs, buildAddOnPicks, validateCustomFields, cleanCustomFields, mergeCustomFields, PRESET_CUSTOM_LABELS, canonicalCustomLabel, collectCustomLabels, fieldTypeOf, toIsoDate } from '../../constants/models';
 //import { CustomButton } from '../../Components';
@@ -20,6 +20,7 @@ import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import ExcelJS from 'exceljs';
 import { db, storage } from '../../lib/Firebase';
 import imageCompression from 'browser-image-compression';
+import { mergeItemThumbs, photoUploadMetadata, uploadItemThumb } from '../../lib/itemPhotoUpload';
 import ReactCrop, { type Crop, centerCrop, makeAspectCrop } from 'react-image-crop';
 import 'react-image-crop/dist/ReactCrop.css';
 //import { InfoTooltip } from '../../Components/InfoToolTip';
@@ -1393,19 +1394,32 @@ const ItemAdd: React.FC<ItemAddProps> = ({
       if (itemUnit === 'pkt') currentMultiplier = parseInt(packetSize, 10) || 1;
 
       let finalUploadedImageUrl = null;
+      // Thumbnails for the storefront cards (see src/lib/itemPhotoUpload.ts)
+      const newThumbs: ItemThumb[] = [];
       if (imageFile) {
-        const storageRef = ref(storage, `companies/${currentUser.companyId}/items/${finalBarcode}_${Date.now()}`);
-        await uploadBytes(storageRef, imageFile);
+        const photoPath = `companies/${currentUser.companyId}/items/${finalBarcode}_${Date.now()}`;
+        const storageRef = ref(storage, photoPath);
+        const [, thumbUrl] = await Promise.all([
+          uploadBytes(storageRef, imageFile, photoUploadMetadata(imageFile)),
+          uploadItemThumb(storage, photoPath, imageFile),
+        ]);
         finalUploadedImageUrl = await getDownloadURL(storageRef);
+        if (thumbUrl) newThumbs.push({ src: finalUploadedImageUrl, thumb: thumbUrl });
       } else if (imageUrl.trim()) {
         finalUploadedImageUrl = formatImageUrl(imageUrl);
       }
 
       const additionalUploadedUrls: string[] = [];
       for (const file of additionalImageFiles) {
-        const extraRef = ref(storage, `companies/${currentUser.companyId}/items/${finalBarcode}_extra_${Date.now()}_${Math.random().toString(36).slice(2)}`);
-        await uploadBytes(extraRef, file);
-        additionalUploadedUrls.push(await getDownloadURL(extraRef));
+        const extraPath = `companies/${currentUser.companyId}/items/${finalBarcode}_extra_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        const extraRef = ref(storage, extraPath);
+        const [, thumbUrl] = await Promise.all([
+          uploadBytes(extraRef, file, photoUploadMetadata(file)),
+          uploadItemThumb(storage, extraPath, file),
+        ]);
+        const extraUrl = await getDownloadURL(extraRef);
+        additionalUploadedUrls.push(extraUrl);
+        if (thumbUrl) newThumbs.push({ src: extraUrl, thumb: thumbUrl });
       }
 
       const newItemData: any = {
@@ -1432,6 +1446,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
         ...(unitConv ? { unitConversion: unitConv } : {}),
         imageUrl: finalUploadedImageUrl,
         imageUrls: [finalUploadedImageUrl, ...additionalUploadedUrls].filter((u): u is string => Boolean(u)),
+        ...(newThumbs.length ? { thumbs: newThumbs } : {}),
         isDeleted: false,
         variants: itemVariants,
         priceTiers: activeTiers,
@@ -1735,21 +1750,37 @@ const ItemAdd: React.FC<ItemAddProps> = ({
         }
 
         let finalUploadedImageUrl = null;
+        let rowThumbUrl: string | null = null;
         const embeddedImageData = rowImageMap.get(rowNum - 1);
 
         if (embeddedImageData) {
           try {
             const tempBarcode = rowBarcodeStr || String(nextSeqNumber);
             const imageBlob = new Blob([embeddedImageData.buffer], { type: `image/${embeddedImageData.extension}` });
-            const storageRef = ref(storage, `companies/${currentUser.companyId}/items/${tempBarcode}_${Date.now()}.${embeddedImageData.extension}`);
-            await uploadBytes(storageRef, imageBlob);
+            const photoPath = `companies/${currentUser.companyId}/items/${tempBarcode}_${Date.now()}.${embeddedImageData.extension}`;
+            const storageRef = ref(storage, photoPath);
+            const [, thumbUrl] = await Promise.all([
+              uploadBytes(storageRef, imageBlob, photoUploadMetadata(imageBlob)),
+              uploadItemThumb(storage, photoPath, imageBlob),
+            ]);
             finalUploadedImageUrl = await getDownloadURL(storageRef);
+            rowThumbUrl = thumbUrl;
           } catch (uploadErr) {
             console.error("Firebase Image Upload Failed:", uploadErr);
           }
         } else if (rowImageUrlStr) {
           finalUploadedImageUrl = formatImageUrl(rowImageUrlStr);
         }
+        // Only the cover changes on import; keep thumbnails of the item's other photos.
+        const rowThumbsPatch = finalUploadedImageUrl && rowThumbUrl
+          ? {
+            thumbs: mergeItemThumbs(
+              existingItem?.thumbs,
+              [{ src: finalUploadedImageUrl, thumb: rowThumbUrl }],
+              [finalUploadedImageUrl, ...(existingItem?.imageUrls || [])],
+            ),
+          }
+          : {};
 
         if (importMode === 'update_only') {
           if (!existingItem) {
@@ -1778,7 +1809,10 @@ const ItemAdd: React.FC<ItemAddProps> = ({
             updates.itemGroupIds = [targetGroupId];
           }
           if (updateFields.discount) { updates.discount = rowSaleDiscount; updates.purchasediscount = rowPurchaseDiscount; }
-          if (finalUploadedImageUrl) updates.imageUrl = finalUploadedImageUrl;
+          if (finalUploadedImageUrl) {
+            updates.imageUrl = finalUploadedImageUrl;
+            Object.assign(updates, rowThumbsPatch);
+          }
           if (updateFields.tax) updates.tax = rowTax;
           if (updateFields.hsnCode) updates.hsnSac = rowHsn;
           if (updateFields.restockQuantity) updates.restockQuantity = rowRestock;
@@ -1850,6 +1884,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
             moq: rowMoq,
             description: rowDescription || (existingItem ? existingItem.description : ''),
             imageUrl: finalUploadedImageUrl || (existingItem ? existingItem.imageUrl : null),
+            ...rowThumbsPatch,
             isDeleted: false,
             ...(rowCustom.length
               ? { customFields: mergeCustomFields(existingItem?.customFields, rowCustom) }

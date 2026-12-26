@@ -10,9 +10,9 @@ import BackButton from '../../Components/BackButton';
 import { Modal } from '../../constants/Modal';
 import { Spinner } from '../../constants/Spinner';
 import { State } from '../../enums';
-import type { CustomerPricingRule, CustomerTier, Item, ItemGroup } from '../../constants/models';
+import type { CustomerPricingRule, CustomerTier } from '../../constants/models';
 import { CUSTOMER_PRICING_COLLECTION, SUPPLIER_PRICING_COLLECTION, getPartyDocId } from '../../constants/customerSource';
-import { getItemGroupsByCompany, getItemsByCompany } from '../../lib/ItemsFirebase';
+import { useListedItems } from '../../context/CatalogueDataContext';
 import { searchParties, type PartyHit } from '../../lib/partySearch';
 import DiscountRulesFields from '../../Components/DiscountRulesFields';
 import TierOverlapNote from '../../Components/TierOverlapNote';
@@ -126,8 +126,8 @@ const CustomerPricing: React.FC = () => {
     const [rules, setRules] = useState<CustomerPricingRule[]>([]);
     const [parties, setParties] = useState<Party[]>([]);
     const partyCache = useRef<Partial<Record<'sale' | 'purchase', Party[]>>>({});
-    const [items, setItems] = useState<Item[]>([]);
-    const [groups, setGroups] = useState<ItemGroup[]>([]);
+    // Shared delta-synced lists instead of re-reading every listed item per visit.
+    const { items, groups } = useListedItems();
     const [loadingRules, setLoadingRules] = useState(true);
     const [loadingParties, setLoadingParties] = useState(true);
     const { tiers, tierById, loading: loadingTiers } = useCustomerTiers(companyId, side === 'sale');
@@ -171,19 +171,6 @@ const CustomerPricing: React.FC = () => {
     }, []);
 
     // ───────────────────────── Data ─────────────────────────
-    useEffect(() => {
-        if (!companyId) return;
-        let cancelled = false;
-        Promise.all([getItemsByCompany(companyId), getItemGroupsByCompany(companyId)])
-            .then(([its, grps]) => {
-                if (cancelled) return;
-                setItems(its.filter(i => !i.isDeleted));
-                setGroups(grps);
-            })
-            .catch(err => console.error(err));
-        return () => { cancelled = true; };
-    }, [companyId]);
-
     useEffect(() => {
         if (!companyId) return;
         let cancelled = false;

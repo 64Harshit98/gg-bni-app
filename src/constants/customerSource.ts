@@ -34,9 +34,11 @@ export const CUSTOMER_TIERS_COLLECTION = 'customerTiers';     // shared tier dis
 /**
  * Doc id of a party (customers/suppliers): the trimmed phone, else the trimmed name.
  * Must stay identical to PaymentDrawer's `safePartyNumber || safePartyName`.
+ * "/" is Firestore's path separator, so names like "M/S Sharma" would make doc() throw;
+ * it is written as %2F. No existing id can contain "/", so this changes no existing id.
  */
 export const getPartyDocId = (name?: string | null, number?: string | null): string =>
-  (number ?? '').trim() || (name ?? '').trim();
+  ((number ?? '').trim() || (name ?? '').trim()).replace(/\//g, '%2F');
 
 /** Whether a customer record belongs in the given mode's reports. Customers who used both appear in both. */
 export const customerBelongsTo = (mode: CustomerSource, c: CustomerSourceFields) =>

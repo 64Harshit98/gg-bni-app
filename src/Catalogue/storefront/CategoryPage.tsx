@@ -18,7 +18,7 @@ import { askAction, isFreeStore } from './storefrontPlan';
 import { groupCategories, storeAddress } from './StoreSections';
 import { ProductView } from './ProductView';
 import { AskSheet, CartBar, EmptyState, Note, Photo, ProductCard, ProductCardSkeleton, StoreFooter, StoreHeader, StoreLoading, StoreMessage, WhatsAppFab, btnClass } from './StoreUI';
-import { type CartLineItem, categorySlug, findItemBySlug, findItemGroup, formatPhone, getItemGroupIds, getItemImages, itemInGroup, itemSlug, slugify, variantGroup, whatsappUrl } from './storefront.utils';
+import { type CartLineItem, categorySlug, findItemBySlug, findItemGroup, formatPhone, getItemGroupIds, getItemImages, getItemThumbs, itemInGroup, itemSlug, slugify, variantGroup, whatsappUrl } from './storefront.utils';
 
 const BATCH = 24;
 type Sort = 'popular' | 'az' | 'za' | 'low' | 'high';
@@ -208,7 +208,7 @@ const CategoryPage: React.FC = () => {
         const s = productState(item, settings, qty);
         return (
             <ProductCard key={item.id} id={opts.rail ? undefined : String(item.id)} rail={opts.rail} compact={!opts.rail && isPhone} tone={i} name={item.name} unit={s.unit}
-                images={getItemImages(item)} price={s.price} mrp={s.mrp} slabPrice={s.slabPrice} priceHidden={!pricesVisible}
+                images={getItemThumbs(item)} fullImages={getItemImages(item)} price={s.price} mrp={s.mrp} slabPrice={s.slabPrice} priceHidden={!pricesVisible}
                 discountPercent={s.discountPercent} showDiscount={s.showDiscount} lowStock={s.lowStock} bulkFrom={s.bulkFrom}
                 outOfStock={s.outOfStock} canNotify={s.canNotify} notified={!!actions.notified[item.id!]} hasOptions={options.hasVariants(item)}
                 inCart={qty} highlight={highlight === String(item.id)}

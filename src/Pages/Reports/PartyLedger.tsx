@@ -655,6 +655,8 @@ const PartyLedger: React.FC = () => {
                 rowsToImport.push({
                     rowNumber: r,
                     partyName,
+                    // Digits only (cleanPhone), like the single-add form: "98765 43210" would become
+                    // the doc id and the stored number, and billing search for 9876543210 would miss it.
                     partyNumber: phone!,
                     partyType: partyType!,
                     amount,

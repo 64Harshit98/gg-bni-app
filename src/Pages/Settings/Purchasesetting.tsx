@@ -366,7 +366,7 @@ const PurchaseSettingsPage: React.FC = () => {
     const showCardPos =
         settings.purchaseViewType === 'card' &&
         (secDisplay || m('selected cards position card view move to top stay in place cart'));
-    const rowDupPrompt = secDisplay || m('duplicate item already in cart popup ask quantity');
+    const rowDupPrompt = secDisplay || m('duplicate item already in cart popup ask quantity increase add as new line');
     const showDisplay = showView || showSort || showCardPos || rowDupPrompt;
 
     const secBehaviour = m('defaults behaviour extra options while recording a purchase');

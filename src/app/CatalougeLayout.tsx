@@ -8,7 +8,8 @@ import { useAuth } from '../context/auth-context';
 import { useCatalogueSettings } from '../context/SettingsContext';
 import { isLitePlan } from '../constants/freePlan';
 import sellarLogo from '../assets/sellar-logo-heading.png';
-import { Share2, Store, Package, Inbox, Wallet, UserPlus, Search, PackagePlus, LayoutTemplate, ArrowLeftRight } from "lucide-react";
+import { Share2, Store, Package, Inbox, Wallet, UserPlus, Search, PackagePlus, LayoutTemplate, ArrowLeftRight, Contact } from "lucide-react";
+import { AddPartyModal } from '../Components/AddPartyModal';
 import { useOrderSound } from '../Catalogue/hooks/useOrderSound';
 import { useConfirmedOrdersCount } from '../Catalogue/hooks/useConfirmedOrdersCount';
 import GlobalCatalogueModal from '../Components/CatalogueShareCard';
@@ -122,6 +123,7 @@ const CatalogueLayout = () => {
     const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
     const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
     const [isTransferOpen, setIsTransferOpen] = useState(false);
+    const [isAddPartyOpen, setIsAddPartyOpen] = useState(false);
     const { addExpense } = useExpenses(currentUser?.companyId, 'catalogue');
 
     // CommandPalette ke 'Add User' / 'Add Expense' layout-level modals yahin khulte hain
@@ -130,6 +132,7 @@ const CatalogueLayout = () => {
             const action = (e as CustomEvent<LayoutAction>).detail;
             if (action === 'add-user') setIsAddUserModalOpen(true);
             if (action === 'add-expense') setIsExpenseModalOpen(true);
+            if (action === 'add-party') setIsAddPartyOpen(true);
         };
         window.addEventListener(LAYOUT_ACTION_EVENT, onAction);
         return () => window.removeEventListener(LAYOUT_ACTION_EVENT, onAction);
@@ -308,6 +311,7 @@ const CatalogueLayout = () => {
         { key: 'expense', shortcut: 'alt e', icon: <Wallet className="size-4" />, label: 'Add Expense', permission: Cata_Permissions.ViewExpenseReport, onClick: () => setIsExpenseModalOpen(true) },
         { key: 'user', shortcut: 'alt u', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Cata_Permissions.ManageUserSettings, onClick: () => setIsAddUserModalOpen(true) },
         { key: 'transfer', shortcut: 'alt x', icon: <ArrowLeftRight className="size-4" />, label: 'Stock Transfer', permission: transferPermission, onClick: () => setIsTransferOpen(true) },
+        { key: 'party', shortcut: 'alt y', icon: <Contact className="size-4" />, label: 'Add Party', permission: Cata_Permissions.ViewExpenseReport, onClick: () => setIsAddPartyOpen(true) },
         { key: 'share', icon: <Share2 className="size-4" />, label: 'Share', onClick: handleShare },
     ].filter((a) => !(isSimple && a.key === 'storepage'));
 
@@ -334,8 +338,8 @@ const CatalogueLayout = () => {
     ].filter((d) => !(isSimple && d.label === 'Store page'));
 
     const fabActionClass = 'w-full mb-2 rounded-md bg-white shadow-sm';
-    const fabIconBadgeClass = 'w-10 h-10 min-[400px]:w-12 min-[400px]:h-12 shrink-0 rounded-md bg-[#ffedd5] text-[#c2410c] flex items-center justify-center';
-    const fabLabelClass = 'text-xs min-[400px]:text-sm font-medium text-gray-700 whitespace-nowrap leading-tight';
+    const fabIconBadgeClass = 'w-9 h-9 min-[400px]:w-12 min-[400px]:h-12 [&>svg]:size-5 min-[400px]:[&>svg]:size-6 shrink-0 rounded-md bg-[#ffedd5] text-[#c2410c] flex items-center justify-center';
+    const fabLabelClass = 'text-[11px] min-[400px]:text-sm font-medium text-gray-700 whitespace-nowrap leading-tight';
 
     const MobileActions = () => (
         <>
@@ -395,6 +399,14 @@ const CatalogueLayout = () => {
                     <span className={fabLabelClass}>User</span>
                 </Button>
             </ShowWrapper>
+            <div data-wide="true" className="col-span-full">
+                <ShowWrapper requiredPermission={Cata_Permissions.ViewExpenseReport}>
+                    <Button variant="outline" className="!flex !h-11 !w-full !flex-row items-center justify-center gap-2 rounded-md bg-white shadow-sm" onClick={() => setIsAddPartyOpen(true)}>
+                        <Contact size={18} className="text-[#c2410c]" />
+                        <span className={fabLabelClass}>Add Party</span>
+                    </Button>
+                </ShowWrapper>
+            </div>
         </>
     );
 
@@ -555,6 +567,11 @@ const CatalogueLayout = () => {
             <OrderLimitsHost />
             <DueReminderHost />
             <TrialEndedNotice />
+            <AddPartyModal
+                isOpen={isAddPartyOpen}
+                onClose={() => setIsAddPartyOpen(false)}
+                theme="orange"
+            />
             {isTransferOpen && <StockTransferHost theme="orange" onClose={() => setIsTransferOpen(false)} />}
             <CommandPalette
                 open={isMobileSearchOpen}

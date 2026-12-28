@@ -931,8 +931,11 @@ const Sales: React.FC = () => {
     const postSaveOptionsRef = useRef<{
         printBill?: boolean;
         sendWhatsApp?: boolean;
-        bluetooth?: { route: PrinterRoute; connecting?: Promise<void> } | null;
+               bluetooth?: { route: PrinterRoute; connecting?: Promise<void> } | null;
     } | null>(null);
+
+    // How the just-saved bill was paid (decides whether the UPI QR is shown)
+    const [savedPayment, setSavedPayment] = useState<PaymentCompletionData['paymentDetails']>({});
 
     // Item tile long-press (touch) → opens edit drawer
     const tileHoldTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -947,6 +950,7 @@ const Sales: React.FC = () => {
             // Connect during this tap: after the save it is too late to open the printer picker
             bluetooth: data.printBill && printRoute ? { route: printRoute, connecting: connectAhead(printRoute) } : null,
         };
+                setSavedPayment(data.paymentDetails);
         try {
             await handleSavePayment(data);
         } catch (err) {
@@ -2026,8 +2030,16 @@ const Sales: React.FC = () => {
         ) : null;
 
     // Amount to collect on the just-saved bill (the bill total), shown big + baked into the UPI QR
-    const savedBillAmount = Math.round((Number(savedBillData?.invoiceData?.amount) || 0) * 100) / 100;
-    const savedBillAmountLabel = savedBillAmount.toLocaleString('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const savedBillAmount = Math.round((Number(savedBillData?.invoiceData?.amount) || 0) * 100) / 100;
+    const upiToCollect = Math.min(Number(savedPayment.upi) || 0, savedBillAmount);
+    const savedDue = Number(savedPayment.due) || 0;
+    const paidBy = Object.entries(savedPayment)
+        .filter(([key, value]) => key !== 'due' && value > 0)
+        .map(([key]) => ({ cash: 'Cash', upi: 'UPI', card: 'Card' } as Record<string, string>)[key] ?? key)
+        .join(' + ');
+    const savedBillTitle = upiToCollect > 0 ? 'Amount to collect' : savedDue > 0 ? 'Due amount' : 'Bill paid';
+    const savedBillAmountLabel = (upiToCollect || savedDue || savedBillAmount)
+        .toLocaleString('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     const renderSavedBillModals = () => (
         <>
@@ -2050,14 +2062,23 @@ const Sales: React.FC = () => {
 
                         {/* Collect payment */}
                         <div className="mx-5 shrink-0 rounded-sm border border-[#dfe6fb] bg-[#f5f7ff] p-4 flex flex-col items-center">
-                            <p className="m-0 text-[11px] font-semibold uppercase tracking-wider text-[#5b6b86]">Amount to collect</p>
+                                                       <p className="m-0 text-[11px] font-semibold uppercase tracking-wider text-[#5b6b86]">{savedBillTitle}</p>
                             <p className="m-0 mt-0.5 text-3xl font-bold leading-tight text-[#0f172b] tabular-nums">{savedBillAmountLabel}</p>
 
-                            {upiPayee.upiId && savedBillAmount > 0 ? (
+                            {paidBy && upiToCollect === 0 && (
+                                <p className="m-0 mt-1 text-sm font-medium text-[#008236]">
+                                    {savedDue > 0 ? 'Part paid' : 'Paid'} by {paidBy}
+                                </p>
+                            )}
+                            {savedDue > 0 && upiToCollect > 0 && (
+                                <p className="m-0 mt-1 text-sm font-medium text-[#bb4d00]">Due: ₹{savedDue.toLocaleString('en-IN')}</p>
+                            )}
+
+                            {upiToCollect > 0 && (upiPayee.upiId ? (
                                 <>
                                     <div className="mt-3 bg-white p-2.5 rounded-sm border border-[#dfe6fb] shrink-0">
                                         <QRCode
-                                            value={buildUpiUri(upiPayee.upiId, upiPayee.payeeName, savedBillAmount, `Bill ${savedBillData.number}`)}
+                                            value={buildUpiUri(upiPayee.upiId, upiPayee.payeeName, upiToCollect, `Bill ${savedBillData.number}`)}
                                             size={168}
                                             viewBox={`0 0 256 256`}
                                         />
@@ -2067,11 +2088,11 @@ const Sales: React.FC = () => {
                                         {upiPayee.payeeName ? `${upiPayee.payeeName} · ` : ''}{upiPayee.upiId}
                                     </p>
                                 </>
-                            ) : !upiPayee.upiId ? (
+                            ) : (
                                 <p className="m-0 mt-3 text-xs text-[#5b6b86] text-center">
                                     Add your UPI ID in Bill Settings to show a payment QR here.
                                 </p>
-                            ) : null}
+                            ))}
                         </div>
 
                         {/* Actions */}

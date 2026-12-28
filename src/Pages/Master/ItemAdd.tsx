@@ -29,6 +29,7 @@ import SearchableSelect from '../../Components/SearchableSelect';
 import { useAddOnTemplates } from '../../lib/addOnTemplates';
 import { findBarcodeConflict } from '../../lib/barcodeConflicts';
 import BackButton from '../../Components/BackButton';
+import ItemListPanel from './ItemListPanel';
 import useTutorial from '../../Catalogue/hooks/useTutorial';
 import { completeTutorial } from '../../Catalogue/hooks/useCompleteTutorial';
 import { TutorialStep } from '../../Components/TutorialStep';
@@ -628,6 +629,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
   const selectAllAddOnOptions = (g: AddOnGroup) =>
     setAddOnPick(prev => ({ ...prev, [g.id]: g.options.map(o => o.id) }));
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [showItemList, setShowItemList] = useState(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [openCards, setOpenCards] = useState<Record<CardKey, boolean>>(DEFAULT_OPEN);
   const toggleCard = (k: CardKey) => setOpenCards(p => ({ ...p, [k]: !p[k] }));
@@ -2292,10 +2294,22 @@ const ItemAdd: React.FC<ItemAddProps> = ({
           </div>
           <h1>
             Add item
-            <span className="ai-bar__cap">{allItems.length.toLocaleString('en-IN')} items in catalogue</span>
+            <span className="ai-bar__cap">
+              {allItems.length.toLocaleString('en-IN')} {theme === 'orange' ? 'items in catalogue' : 'items'}
+            </span>
           </h1>
           {segToggle}
-          <div className="ai-bar__meta">Items in catalogue: {allItems.length.toLocaleString('en-IN')}</div>
+          <div className="ai-bar__meta">
+            {theme === 'orange' ? 'Items in catalogue' : 'Total items'}: {allItems.length.toLocaleString('en-IN')}
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowItemList(true)}
+            className="ai-btn ai-btn--secondary ai-btn--sm"
+            style={{ flex: 'none' }}
+          >
+            <AiIcon name="grid" sm />Item list
+          </button>
         </div>
         <div className="ai-tabs">{segToggle}</div>
       </>
@@ -2306,7 +2320,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     <div className={`ai-root ${isModal ? 'ai-root--modal' : 'ai-root--page'}${theme === 'orange' ? ' ai-orange' : ''}`}>
       <style>{ADD_ITEM_CSS}</style>
 
-     <BarcodeScanner isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} onScanSuccess={handleBarcodeScanned} zIndexClass={isModal ? 'z-[2200]' : undefined} />
+      <BarcodeScanner isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} onScanSuccess={handleBarcodeScanned} zIndexClass={isModal ? 'z-[2200]' : undefined} />
       {modal && <Modal message={modal.message} onClose={() => setModal(null)} type={modal.type} theme={theme === 'orange' ? 'catalogue' : 'pos'} />}
       {itemLimitNote && <UpgradePrompt feature="items" message={itemLimitNote} tone={theme === 'orange' ? 'catalogue' : 'pos'} onClose={() => setItemLimitNote(null)} />}
 
@@ -2475,6 +2489,15 @@ const ItemAdd: React.FC<ItemAddProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {showItemList && (
+        <ItemListPanel
+          items={allItems}
+          itemGroups={itemGroups}
+          theme={theme}
+          onClose={() => setShowItemList(false)}
+        />
       )}
 
       {renderHeader()}

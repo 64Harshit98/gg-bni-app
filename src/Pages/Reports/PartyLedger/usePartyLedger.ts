@@ -15,6 +15,7 @@ import {
 import { loadAliases, resolvePhone, groupPhones, type AliasMap } from '../CustomerReportComponents/customerAliases';
 import { formatDateForInput } from '../SalesReportComponents/salesReport.utils';
 import { loyaltyAccountRef, loyaltyLedgerCol } from '../../../lib/loyalty';
+import { PARTY_ADDED_EVENT } from '../../../Components/AddPartyModal';
 
 export const normalizePartyNumber = (num?: string): string => {
     if (!num) return '';
@@ -29,7 +30,9 @@ interface MasterRecord {
     number: string;
     createdAt?: number;
     address?: string;
-    gstNumber?: string;
+      gstNumber?: string;
+    email?: string;
+    alternateNumber?: string;
     /** Set once the name was typed in "Edit party" — it then beats names on old bills. */
     nameEdited?: boolean;
 }
@@ -115,7 +118,9 @@ export interface PartySummary {
     /** Primary + merged numbers. Merge nahi hai to sirf [partyNumber]. */
     phones?: string[];
     address?: string;    // NEW
-    gstNumber?: string;  // NEW
+      gstNumber?: string;
+    email?: string;
+    alternateNumber?: string;  // NEW
 }
 
 // NEW: given a balanceType + partyType, decide which field on the customers/suppliers
@@ -306,6 +311,13 @@ export default function usePartyLedger() {
 
         fetchLedgerData();
     }, [currentUser, authLoading, appliedFilters]);
+      const [reloadKey, setReloadKey] = useState(0);
+    useEffect(() => {
+        const reload = () => setReloadKey((k) => k + 1);
+        window.addEventListener(PARTY_ADDED_EVENT, reload);
+        return () => window.removeEventListener(PARTY_ADDED_EVENT, reload);
+    }, []);
+
     // ✅ NEW: Fetch opening balances independently — no date filter, always load all
     useEffect(() => {
         if (authLoading || !currentUser?.companyId) return;
@@ -340,7 +352,7 @@ export default function usePartyLedger() {
         };
 
         fetchOpeningBalances();
-    }, [currentUser?.companyId, authLoading]); // ✅ Only re-runs when company changes, NOT on date filter change
+        }, [currentUser?.companyId, authLoading, reloadKey]);
 
     // NEW: Fetch customers/suppliers master records — no date filter, same as opening
     // balances. This is what lets a party onboarded with a zero balance (name/number
@@ -369,7 +381,9 @@ export default function usePartyLedger() {
                         createdAt: createdAtMillis,
                         address: data.address || '',      // NEW
                         gstNumber: data.gstNumber || '',  // NEW
-                        nameEdited: !!data.nameEditedAt,
+                                             nameEdited: !!data.nameEditedAt,
+                        email: data.email || '',
+                        alternateNumber: data.alternateNumber || '',
                     };
                 }));
                 setSuppliersMaster(supSnap.docs.map(d => {
@@ -382,7 +396,9 @@ export default function usePartyLedger() {
                         createdAt: createdAtMillis,
                         address: data.address || '',      // NEW
                         gstNumber: data.gstNumber || '',  // NEW
-                        nameEdited: !!data.nameEditedAt,
+                                             nameEdited: !!data.nameEditedAt,
+                        email: data.email || '',
+                        alternateNumber: data.alternateNumber || '',
                     };
                 }));
             } catch (err) {
@@ -391,7 +407,7 @@ export default function usePartyLedger() {
         };
 
         fetchMasters();
-    }, [currentUser?.companyId, authLoading]);
+       }, [currentUser?.companyId, authLoading, reloadKey]);
 
     // Merged numbers (secondary -> primary). Session cache se aata hai, Customer report me merge karne pe wahi update hota hai.
     const [aliases, setAliases] = useState<AliasMap>({});
@@ -536,7 +552,9 @@ export default function usePartyLedger() {
                 ...m,
                 address: m.address || prev?.address,
                 gstNumber: m.gstNumber || prev?.gstNumber,
-                nameEdited: m.nameEdited || prev?.nameEdited,
+                               nameEdited: m.nameEdited || prev?.nameEdited,
+                email: m.email || prev?.email,
+                alternateNumber: m.alternateNumber || prev?.alternateNumber,
             });
         });
         const hasName = (name?: string) => !!name && name !== 'N/A' && name !== 'Unknown';
@@ -545,7 +563,9 @@ export default function usePartyLedger() {
             if (!m) return;
             if (hasName(m.name) && (m.nameEdited || !hasName(p.partyName))) p.partyName = m.name;
             p.address = p.address || m.address || undefined;
-            p.gstNumber = p.gstNumber || m.gstNumber || undefined;
+                      p.gstNumber = p.gstNumber || m.gstNumber || undefined;
+            p.email = m.email || undefined;
+            p.alternateNumber = m.alternateNumber || undefined;
         });
 
         Object.values(grouped).forEach(p => {

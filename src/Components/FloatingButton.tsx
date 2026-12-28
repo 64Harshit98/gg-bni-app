@@ -31,7 +31,7 @@ const FloatingButton: React.FC<IFloatingButtonProps> = ({
   const bgClass = isCatalogue ? 'bg-[#F97316] hover:bg-orange-600' : 'bg-sky-500 hover:bg-sky-600';
 
   const isSmallScreen = typeof window !== 'undefined' && window.innerWidth < 400;
-  const SQUARE_SIZE = isSmallScreen ? 80 : 96;
+  const SQUARE_SIZE = isSmallScreen ? 76 : 96;
   const COLUMNS = 3;
 
   // Pops the (already-permission-filtered) rendered buttons in with a small
@@ -58,10 +58,11 @@ const FloatingButton: React.FC<IFloatingButtonProps> = ({
     // Phase 1: start every button hidden/shrunk, no transition, so the
     // pop-in animation below has a consistent starting point.
     items.forEach((item) => {
-      item.style.width = `${SQUARE_SIZE}px`;
-      item.style.height = `${SQUARE_SIZE}px`;
+      const isWide = item.dataset.wide === 'true';
+      item.style.width = isWide ? '100%' : `${SQUARE_SIZE}px`;
+      item.style.height = isWide ? 'auto' : `${SQUARE_SIZE}px`;
       item.style.margin = '0';
-      item.style.padding = '8px';
+      item.style.padding = isWide ? '0' : isSmallScreen ? '4px' : '8px';
       item.style.flexDirection = 'column';
       item.style.gap = '6px';
       item.style.whiteSpace = 'normal';
@@ -126,15 +127,15 @@ const FloatingButton: React.FC<IFloatingButtonProps> = ({
           side="top"
           sideOffset={10}
           collisionPadding={8}
-          className="w-auto z-[160] bg-slate-50 rounded-lg border border-gray-100 shadow-xl p-3 min-[400px]:p-4 data-[state=open]:animate-none data-[state=closed]:animate-none"
+          className="w-auto z-[160] bg-slate-50 rounded-lg border border-gray-100 shadow-xl p-2.5 min-[400px]:p-4 data-[state=open]:animate-none data-[state=closed]:animate-none"
         >
-          <p className="text-center text-lg min-[400px]:text-xl font-semibold text-gray-800 mb-3 min-[400px]:mb-4">
+          <p className="text-center text-base min-[400px]:text-xl font-semibold text-gray-800 mb-2 min-[400px]:mb-4">
             Add
           </p>
           <div
             ref={(node) => { if (node) animateMenuItems(node); }}
             onClick={() => setIsOpen(false)}
-            className="fab-menu grid gap-3 justify-center"
+            className="grid gap-2 min-[400px]:gap-3 justify-center"
             style={{ gridTemplateColumns: `repeat(${COLUMNS}, ${SQUARE_SIZE}px)` }}
           >
             {children}

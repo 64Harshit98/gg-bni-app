@@ -84,6 +84,7 @@ const customersCreatedCache = createRangeCache<NewCustomerRecord>({
 });
 
 export const loadCustomersCreatedForRange = customersCreatedCache.load;
+export const clearCustomersCreatedCache = customersCreatedCache.clear;
 
 /* ---------- NAMES FOR "NO NAME" CUSTOMERS ---------- */
 

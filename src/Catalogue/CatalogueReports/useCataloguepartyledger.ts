@@ -26,6 +26,7 @@ import { clearCatalogueOrdersRangeCache } from './useCataloguepnlreport';
 import { clearOpeningBalanceCache } from '../../Pages/Reports/CustomerReportComponents/customerReportCache';
 import { loyaltyAccountRef, loyaltyLedgerCol } from '../../lib/loyalty';
 import { CUSTOMER_REMARKS_COLLECTION, CUSTOMER_PRICING_COLLECTION } from '../../constants/customerSource';
+import { PARTY_ADDED_EVENT } from '../../Components/AddPartyModal';
 
 export const normalizePartyNumber = (num?: string): string => {
   if (!num) return '';
@@ -66,7 +67,7 @@ export interface BulkOpeningBalanceRow {
   balanceType: 'due' | 'advance';
   note?: string;
   address?: string;
-   gstNumber?: string;
+  gstNumber?: string;
   date?: number;
   rowNumber?: number; // Excel row, used in error reports
 }
@@ -94,7 +95,7 @@ export interface LedgerTransaction {
   isOpeningBalance?: boolean;
   balanceType?: 'due' | 'advance';
   note?: string;
-    items?: any[];
+  items?: any[];
   paymentMethods?: Record<string, number>;
   /** Returns / exchanges / credit notes against this order. */
   returnHistory?: ReturnEntry[];
@@ -112,6 +113,8 @@ export interface PartySummary {
   phones?: string[];
   address?: string;
   gstNumber?: string;
+  email?: string;
+  alternateNumber?: string;
 }
 
 interface MasterRecord {
@@ -120,6 +123,8 @@ interface MasterRecord {
   createdAt?: number;
   address?: string;
   gstNumber?: string;
+  email?: string;
+  alternateNumber?: string;
   nameEdited?: boolean;
 }
 
@@ -162,7 +167,7 @@ const mapOrder = (snap: QueryDocumentSnapshot): LedgerTransaction | null => {
     dueAmount: Math.max(0, total - paid),
     paymentHistory: history,
     createdAt,
-        type: 'sale',
+    type: 'sale',
     items: data.items || [],
     paymentMethods: data.paymentMethods || {},
     returnHistory: mapReturnHistory(data.returnHistory),
@@ -191,9 +196,9 @@ const mapOpeningBalance = (snap: QueryDocumentSnapshot): OpeningBalance => {
 export default function useCataloguePartyLedger() {
   const { currentUser, loading: authLoading } = useAuth();
   const companyId = currentUser?.companyId;
-const navState = useLocation().state as
-  | { openParty?: string; range?: { start: number; end: number } }
-  | null;
+  const navState = useLocation().state as
+    | { openParty?: string; range?: { start: number; end: number } }
+    | null;
 
   const [orders, setOrders] = useState<LedgerTransaction[]>([]);
   const [openingBalances, setOpeningBalances] = useState<OpeningBalance[]>([]);
@@ -208,18 +213,18 @@ const navState = useLocation().state as
   const [selectedPartyName, setSelectedPartyName] = useState<string | null>(navState?.openParty ?? null);
 
   // Default period: last 30 days.
- useEffect(() => {
-  let start = new Date();
-  start.setDate(start.getDate() - 29);
-  start.setHours(0, 0, 0, 0);
-  let end = new Date();
-  end.setHours(23, 59, 59, 999);
-  if (navState?.range) {
-    start = new Date(navState.range.start);
-    end = new Date(navState.range.end);
-    setDatePreset('custom');
-  }
-  setCustomStartDate(formatDateForInput(start));
+  useEffect(() => {
+    let start = new Date();
+    start.setDate(start.getDate() - 29);
+    start.setHours(0, 0, 0, 0);
+    let end = new Date();
+    end.setHours(23, 59, 59, 999);
+    if (navState?.range) {
+      start = new Date(navState.range.start);
+      end = new Date(navState.range.end);
+      setDatePreset('custom');
+    }
+    setCustomStartDate(formatDateForInput(start));
     setCustomEndDate(formatDateForInput(end));
     setAppliedFilters({ start: start.getTime(), end: end.getTime() });
   }, []);
@@ -257,6 +262,12 @@ const navState = useLocation().state as
       cancelled = true;
     };
   }, [companyId, authLoading, appliedFilters]);
+  const [reloadKey, setReloadKey] = useState(0);
+  useEffect(() => {
+    const reload = () => setReloadKey((k) => k + 1);
+    window.addEventListener(PARTY_ADDED_EVENT, reload);
+    return () => window.removeEventListener(PARTY_ADDED_EVENT, reload);
+  }, []);
 
   // Opening balances (catalogue only) — not date-bound, loaded once per company.
   useEffect(() => {
@@ -298,7 +309,7 @@ const navState = useLocation().state as
       }
     };
     fetchOpeningBalances();
-  }, [companyId, authLoading]);
+  }, [companyId, authLoading, reloadKey]);
 
   // Customer master list (name / number / createdAt / address / gstNumber).
   useEffect(() => {
@@ -316,6 +327,8 @@ const navState = useLocation().state as
               address: data.address || '',
               gstNumber: data.gstNumber || '',
               nameEdited: !!data.nameEditedAt,
+              email: data.email || '',
+              alternateNumber: data.alternateNumber || '',
             };
           }),
         );
@@ -324,7 +337,7 @@ const navState = useLocation().state as
       }
     };
     fetchCustomers();
-  }, [companyId, authLoading]);
+  }, [companyId, authLoading, reloadKey]);
 
   // Merged numbers (secondary -> primary). Customer report me merge hota hai, yahan sirf read.
   const [aliases, setAliases] = useState<AliasMap>({});
@@ -430,6 +443,8 @@ const navState = useLocation().state as
         if (hasName(m.name) && (m.nameEdited || !hasName(p.partyName))) p.partyName = m.name;
         p.address = p.address || m.address || undefined;
         p.gstNumber = p.gstNumber || m.gstNumber || undefined;
+        p.email = p.email || m.email || undefined;
+        p.alternateNumber = p.alternateNumber || m.alternateNumber || undefined;
       });
     });
 
@@ -560,7 +575,7 @@ const navState = useLocation().state as
   const addBulkOpeningBalances = async (
     rows: BulkOpeningBalanceRow[],
     onProgress?: (current: number, total: number) => void,
-   ): Promise<{ success: number; failed: number; duplicates: number; failures: BulkImportFailure[] }> => {
+  ): Promise<{ success: number; failed: number; duplicates: number; failures: BulkImportFailure[] }> => {
     if (!companyId) throw new Error('Company ID not found.');
 
     let success = 0;
@@ -573,7 +588,7 @@ const navState = useLocation().state as
     const numberToName = new Map<string, string>();
     partySummaries.forEach((p) => {
       const n = normalizePartyNumber(p.partyNumber);
-           if (n) numberToName.set(n, p.partyName.trim());
+      if (n) numberToName.set(n, p.partyName.trim());
     });
     openingBalances.forEach((ob) => {
       const n = normalizePartyNumber(ob.partyNumber);
@@ -587,7 +602,7 @@ const navState = useLocation().state as
         const nameLower = row.partyName.trim().toLowerCase();
         if (phone) {
           const existing = numberToName.get(phone);
-                    if (existing && existing.toLowerCase() !== nameLower) {
+          if (existing && existing.toLowerCase() !== nameLower) {
             duplicates++;
             failures.push({
               row: row.rowNumber ?? i + 1,
@@ -641,7 +656,7 @@ const navState = useLocation().state as
         });
         success++;
       } catch (e) {
-                console.error('Failed to import row:', row, e);
+        console.error('Failed to import row:', row, e);
         failed++;
         failures.push({
           row: row.rowNumber ?? i + 1,
@@ -745,7 +760,7 @@ const navState = useLocation().state as
     });
   };
 
-    // Corrects a wrong phone number: orders + catalogue opening balances + loyalty + customer master.
+  // Corrects a wrong phone number: orders + catalogue opening balances + loyalty + customer master.
   // Reads are limited to orders and catalogue opening balances. Resumable: master doc is moved last.
   const changePartyNumber = async (
     party: Pick<PartySummary, 'partyNumber' | 'partyName'>,

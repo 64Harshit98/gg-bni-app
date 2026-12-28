@@ -4,7 +4,8 @@ import { db } from '../lib/Firebase'; // adjust path if your db export differs
 import { useAuth } from '../context/auth-context'; // adjust if your auth hook path/name differs
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from '../Components/ui/button';
-import { Receipt, ShoppingCart, Package, ScanLine, UserPlus, Wallet, PackagePlus, Plus, Scan, Search, ArrowLeftRight } from 'lucide-react';
+import { Receipt, ShoppingCart, Package, ScanLine, UserPlus, Wallet, PackagePlus, Plus, Scan, Search, ArrowLeftRight, Contact } from 'lucide-react';
+import { AddPartyModal } from '../Components/AddPartyModal';
 import { navItems, mobileNavItems } from '../routes/bottomRoutes';
 import { FloatingButton } from '../Components/FloatingButton';
 import { ROUTES } from '../constants/routes.constants';
@@ -63,11 +64,13 @@ const MainLayout = () => {
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
+  const [isAddPartyOpen, setIsAddPartyOpen] = useState(false);
   useEffect(() => {
     const onAction = (e: Event) => {
       const action = (e as CustomEvent<LayoutAction>).detail;
       if (action === 'add-user') setIsAddUserModalOpen(true);
-      if (action === 'add-expense') setIsExpenseModalOpen(true);
+    if (action === 'add-expense') setIsExpenseModalOpen(true);
+if (action === 'add-party') setIsAddPartyOpen(true);
     };
     window.addEventListener(LAYOUT_ACTION_EVENT, onAction);
     return () => window.removeEventListener(LAYOUT_ACTION_EVENT, onAction);
@@ -201,8 +204,8 @@ const MainLayout = () => {
   const isActive = (path: string) => location.pathname === path;
 
   const fabActionClass = 'w-full mb-2 rounded-md bg-white shadow-sm';
-  const fabIconBadgeClass = 'w-10 h-10 min-[400px]:w-12 min-[400px]:h-12 rounded-md bg-[#e6eeff] text-[#155dfc] flex items-center justify-center';
-  const fabLabelClass = 'text-xs min-[400px]:text-sm font-medium text-gray-700';
+  const fabIconBadgeClass = 'w-9 h-9 min-[400px]:w-12 min-[400px]:h-12 [&>svg]:size-5 min-[400px]:[&>svg]:size-6 rounded-md bg-[#e6eeff] text-[#155dfc] flex items-center justify-center';
+  const fabLabelClass = 'text-[11px] min-[400px]:text-sm font-medium text-gray-700';
 
   const MobileActionButtons = () => (
     <>
@@ -242,6 +245,14 @@ const MainLayout = () => {
           <span className={fabLabelClass}>Expense</span>
         </Button>
       </ShowWrapper>
+   <div data-wide="true" className="col-span-full">
+  <ShowWrapper requiredPermission={Permissions.ViewReports}>
+    <Button variant="outline" className="!flex !h-11 !w-full !flex-row items-center justify-center gap-2 rounded-md bg-white shadow-sm" onClick={() => setIsAddPartyOpen(true)}>
+      <Contact size={18} className="text-[#155dfc]" />
+      <span className={fabLabelClass}>Add Party</span>
+    </Button>
+  </ShowWrapper>
+</div>
     </>
   );
 
@@ -283,6 +294,7 @@ const MainLayout = () => {
     { key: 'user', shortcut: 'alt u', icon: <UserPlus className="size-4" />, label: 'Add User', permission: Permissions.CreateUsers, onClick: () => setIsAddUserModalOpen(true) },
     { key: 'expense', shortcut: 'alt e', icon: <Receipt className="size-4" />, label: 'Add Expense', permission: Permissions.ViewReports, onClick: () => setIsExpenseModalOpen(true) },
     { key: 'transfer', shortcut: 'alt x', icon: <ArrowLeftRight className="size-4" />, label: 'Stock Transfer', permission: transferPermission, onClick: () => setIsTransferOpen(true) },
+        { key: 'party', shortcut: 'alt y', icon: <Contact className="size-4" />, label: 'Add Party', permission: Permissions.ViewReports, onClick: () => setIsAddPartyOpen(true) },
   ];
 
   const shortcutKeys = [...sidebarNavItems, ...quickActions]
@@ -431,6 +443,7 @@ const MainLayout = () => {
       <TrialEndedNotice />
       {isTransferOpen && <StockTransferHost theme="blue" onClose={() => setIsTransferOpen(false)} />}
       <DueReminderHost />
+      <AddPartyModal isOpen={isAddPartyOpen} onClose={() => setIsAddPartyOpen(false)} />
       {/* Home only, so it can never cover a sale in progress. */}
       <InstallAppPrompt
         suppressed={

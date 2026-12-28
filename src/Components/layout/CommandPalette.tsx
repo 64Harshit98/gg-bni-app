@@ -20,7 +20,7 @@ import { useCatalogueSettings } from '../../context/SettingsContext';
  * layout, so instead of passing callbacks we broadcast a window event and the layout listens.
  */
 export const LAYOUT_ACTION_EVENT = 'sellar_layout_action';
-export type LayoutAction = 'add-user' | 'add-expense' | 'order-limits';
+export type LayoutAction = 'add-user' | 'add-expense' | 'add-party' | 'order-limits';
 
 export interface Destination {
   label: string;
@@ -62,6 +62,8 @@ export const DESTINATIONS: Destination[] = [
   { label: 'Manage Items', hint: 'Edit or delete items', to: ROUTES.MANAGE_ITEMS, keywords: 'products stock' },
   // Opens the same AddUserModal as the layout's quick action (not the USER_ADD page)
   { label: 'Add User', hint: 'Invite a team member', action: 'add-user', keywords: 'staff employee', permission: Permissions.CreateUsers },
+
+   { label: 'Add Party', hint: 'Add a customer or supplier', action: 'add-party', keywords: 'customer supplier khata udhaar', permission: Permissions.ViewReports },
 
   // --- Reports ---
   { label: 'Reports', hint: 'Sales, tax & inventory reports', to: ROUTES.REPORTS },
@@ -130,7 +132,7 @@ export const CATALOGUE_DESTINATIONS: Destination[] = [
   // Same permissions as the sidebar and FAB actions (CatalougeLayout)
   { label: 'Add Expense', hint: 'Record a new expense', action: 'add-expense', keywords: 'kharcha spend cost', permission: Cata_Permissions.ViewExpenseReport },
   { label: 'Add User', hint: 'Invite a team member', action: 'add-user', keywords: 'staff employee', permission: Cata_Permissions.ManageUserSettings },
-
+ { label: 'Add Party', hint: 'Add a customer', action: 'add-party', keywords: 'customer khata udhaar', permission: Cata_Permissions.ViewExpenseReport },
   { label: 'Reports', hint: 'All catalogue reports', to: `${C}/${ROUTES.CATALOGUE_REPORTS}` },
   { label: 'Items', hint: 'Items & stock', to: `${C}/${ROUTES.CATALOGUE_ITEMS}`, keywords: 'stock' },
   { label: 'Restock Report', hint: 'Low stock items', to: `${C}/${ROUTES.CATALOGUE_RESTOCK_REPORT}`, keywords: 'low stock' },

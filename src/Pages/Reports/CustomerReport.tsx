@@ -56,6 +56,7 @@ import { installUnicodeText } from '../../UseComponents/textToImage';
 import { useWhatsappProvider } from '../Additional/Whatsapp/useWhatsappProvider';
 import { sendDueReminder } from '../Additional/Whatsapp/sendDueReminder';
 import { loadCustomerNames, saveCustomerName } from './CustomerReportComponents/customerReportCache';
+import { useAlternateNumbers } from '../../Catalogue/hooks/useAlternateNumbers';
 import { collection, doc, getDoc, getDocs } from 'firebase/firestore';
 import { db } from '../../lib/Firebase';
 import { useLoyaltySettings } from '../../context/SettingsContext';
@@ -134,7 +135,8 @@ const CustomerReport: React.FC = () => {
   } = useCustomerReport();
 
   const navigate = useNavigate();
-  const companyId = currentUser?.companyId;
+    const companyId = currentUser?.companyId;
+  const alternates = useAlternateNumbers(companyId);
   const { provider: whatsappProvider } = useWhatsappProvider(companyId);
   const { loyaltySettings } = useLoyaltySettings();
   const showLoyalty = !!loyaltySettings?.enabled;
@@ -283,10 +285,10 @@ const CustomerReport: React.FC = () => {
     return all.filter(
       (r) =>
         displayCustomerName(r).toLowerCase().includes(q) ||
-        (!!qDigits && r.phones.some((p) => p.includes(qDigits))) ||
+             (!!qDigits && r.phones.some((p) => p.includes(qDigits) || !!alternates[p]?.includes(qDigits))) ||
         r.remark.toLowerCase().includes(q),
     );
-  }, [appliedFilters, sales, openingBalances, newCustomers, credits, remarks, aliases, searchQuery, knownNames]);
+  }, [appliedFilters, sales, openingBalances, newCustomers, credits, remarks, aliases, searchQuery, knownNames, alternates]);
 
   // Look up names for the unnamed phones on screen (each phone once per session).
   const unnamedPhones = useMemo(

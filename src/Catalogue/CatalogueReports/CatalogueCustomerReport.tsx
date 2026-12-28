@@ -31,6 +31,7 @@ import { customerBelongsTo, customerSourceFields, type CustomerSourceFields } fr
 import { State } from '../../enums';
 import { ROUTES } from '../../constants/routes.constants';
 import useCustomerReport from '../hooks/useCustomerReport';
+import { useAlternateNumbers } from '../hooks/useAlternateNumbers';
 import { phoneDigits } from '../../Pages/Reports/CustomerReportComponents/customerReport.utils';
 import {
   mergeCustomers,
@@ -169,7 +170,8 @@ const CatalogueCustomerReport: React.FC = () => {
     aliases,
     setAliases,
   } = useCustomerReport();
-  const companyId = currentUser?.companyId;
+   const companyId = currentUser?.companyId;
+  const alternates = useAlternateNumbers(companyId);
   const { loyaltySettings } = useLoyaltySettings();
   const showLoyalty = !!loyaltySettings?.enabled;
 
@@ -480,11 +482,13 @@ const CatalogueCustomerReport: React.FC = () => {
       result = result.filter(
         (r) =>
           displayName(r).toLowerCase().includes(q) ||
-          (!!qDigits && (r.phones.length ? r.phones : [r.phone]).some((p) => p.replace(/\D/g, '').includes(qDigits))),
+                 (!!qDigits && (r.phones.length ? r.phones : [r.phone]).some(
+            (p) => p.replace(/\D/g, '').includes(qDigits) || !!alternates[p]?.includes(qDigits),
+          )),
       );
     }
     return result;
-  }, [sales, customersMasterList, customerCreditMap, aliases, rangeStartMs, rangeEndMs, searchQuery]);
+   }, [sales, customersMasterList, customerCreditMap, aliases, rangeStartMs, rangeEndMs, searchQuery, alternates]);
 
   const summary = useMemo(() => {
     const totalSales = rows.reduce((s, r) => s + r.sales, 0);

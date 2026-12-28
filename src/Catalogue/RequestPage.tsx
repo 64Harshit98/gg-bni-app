@@ -483,8 +483,8 @@ function RequestsView() {
     // Bulk / query-only customers (no notify row) → one merged row per phone
     const mergedPreOrderCards = useMemo(() => {
         const knownPhones = new Set(
-            srcRequests.filter(r => r.type === 'notify').map(r => digits(r.customerNumber))
-        );
+    notifyRequests.map(r => digits(r.customerNumber))
+);
         const q = isTutorialActive ? '' : searchQuery.toLowerCase();
         const keep = (x: { customerNumber?: string; customerName?: string; createdAt?: any }) => {
             const phone = digits(x.customerNumber);
@@ -512,7 +512,7 @@ function RequestsView() {
         });
         return Array.from(map.values());
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [srcBulkQuotes, srcPersonalization, srcRequests, searchQuery, activeDateFilter, customStartDate, customEndDate, isTutorialActive]);
+    }, [srcBulkQuotes, srcPersonalization, notifyRequests, searchQuery, activeDateFilter, customStartDate, customEndDate, isTutorialActive]);
 
     // Unified Pre-orders list (notify rows + bulk/query-only customers), newest first
     const preOrderRows = useMemo<PreOrderRow[]>(() => {

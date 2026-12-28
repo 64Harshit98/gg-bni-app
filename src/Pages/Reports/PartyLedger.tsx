@@ -63,6 +63,7 @@ import { InvoiceActionSheet, PrintSubMenuModal, QrCodeModal } from '../Journal/c
 import type { Invoice } from '../Journal/journal.types';
 import { resolveCompanyLogoBase64 } from '../../Catalogue/hooks/useCompanyLogo';
 import sellarLogo from '../../assets/sellar-logo.png';
+import { AddPartyModal } from '../../Components/AddPartyModal';
 
 interface BulkOpeningBalanceRow {
     partyName: string;
@@ -262,6 +263,7 @@ const PartyLedger: React.FC = () => {
     const [statusFilter, setStatusFilter] = useState<'all' | 'due' | 'settled'>('all');
     const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
     const [isOBModalOpen, setIsOBModalOpen] = useState(false);
+    const [isAddPartyOpen, setIsAddPartyOpen] = useState(false);
     const [availableCredit, setAvailableCredit] = useState<number>(0);
     const [obForm, setObForm] = useState({
         partyName: '',
@@ -434,11 +436,7 @@ const PartyLedger: React.FC = () => {
 
     const emptyObForm = { partyName: '', partyNumber: '', partyType: 'Customer' as const, balanceType: 'due' as const, amount: '', note: '' };
 
-    const openAddParty = () => {
-        setObMode('newParty');
-        setObForm(emptyObForm);
-        setIsOBModalOpen(true);
-    };
+    const openAddParty = () => setIsAddPartyOpen(true);
 
     const openAddOpeningBalance = (party: PartySummary) => {
         setObMode('opening');
@@ -1147,7 +1145,7 @@ const PartyLedger: React.FC = () => {
         return parties
             .filter(({ party, receivable, payable }) => {
                 const matchesSearch = !q || party.partyName.toLowerCase().includes(q) || party.partyNumber.toLowerCase().includes(q) ||
-                    !!party.phones?.some((ph) => ph.includes(q));
+                                       !!party.phones?.some((ph) => ph.includes(q)) || !!party.alternateNumber?.includes(q);
                 const matchesType = partyTypeFilter === 'all' || party.partyType === partyTypeFilter;
                 const hasBalance = receivable > 0 || payable > 0;
                 const matchesStatus = statusFilter === 'all' || (statusFilter === 'due' ? hasBalance : !hasBalance);
@@ -2020,6 +2018,8 @@ const PartyLedger: React.FC = () => {
                 </div>
             )}
 
+            <AddPartyModal isOpen={isAddPartyOpen} onClose={() => setIsAddPartyOpen(false)} />
+
             {/* Edit party */}
             {partyToEdit && (
                 <div className="fixed inset-0 z-[9000] flex items-end justify-center bg-black/40 md:items-center md:px-4" onClick={() => !isSavingParty && setPartyToEdit(null)}>
@@ -2693,6 +2693,10 @@ const PartyLedger: React.FC = () => {
                                         </dd>
                                     </>
                                 )}
+                                <dt className="text-slate-500">Alternate</dt>
+                                <dd className="text-slate-900">{party.alternateNumber ? formatPhone(party.alternateNumber) : '—'}</dd>
+                                <dt className="text-slate-500">Email</dt>
+                                <dd className="break-all text-slate-900">{party.email || '—'}</dd>
                                 <dt className="text-slate-500">Type</dt>
                                 <dd className="text-slate-900">{party.partyType}</dd>
                                 <dt className="text-slate-500">GSTIN</dt>

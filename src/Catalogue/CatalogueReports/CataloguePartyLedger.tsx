@@ -63,6 +63,7 @@ import { loadGroupCredit, deductGroupCredit, groupPhones } from '../../Pages/Rep
 import BackButton from '../../Components/BackButton';
 import { resolveCompanyLogoBase64 } from '../../Catalogue/hooks/useCompanyLogo';
 import sellarLogo from '../../assets/sellar-logo.png';
+import { AddPartyModal } from '../../Components/AddPartyModal';
 
 /*
   Catalogue palette (SELLAR artifact `.cat`): primary #c2410c = orange-700, accent #f97316 = orange-500,
@@ -240,6 +241,7 @@ const CataloguePartyLedger: React.FC = () => {
     const [selectedInvoiceForPayment, setSelectedInvoiceForPayment] = useState<any | null>(null);
     const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
     const [isOBModalOpen, setIsOBModalOpen] = useState(false);
+    const [isAddPartyOpen, setIsAddPartyOpen] = useState(false);
     const [availableCredit, setAvailableCredit] = useState<number>(0);
     const emptyObForm = { partyName: '', partyNumber: '', balanceType: 'due' as 'due' | 'advance', amount: '', note: '' };
     const [obForm, setObForm] = useState(emptyObForm);
@@ -378,11 +380,7 @@ const CataloguePartyLedger: React.FC = () => {
     };
 
     /* ---------- OPENING BALANCE / ADD PARTY ---------- */
-    const openAddParty = () => {
-        setObMode('newParty');
-        setObForm(emptyObForm);
-        setIsOBModalOpen(true);
-    };
+    const openAddParty = () => setIsAddPartyOpen(true);
 
     const openAddOpeningBalance = (party: PartySummary) => {
         setObMode('opening');
@@ -942,7 +940,7 @@ const CataloguePartyLedger: React.FC = () => {
         return parties
             .filter(({ party, receivable }) => {
                 const matchesSearch = !q || party.partyName.toLowerCase().includes(q) || party.partyNumber.toLowerCase().includes(q) ||
-                    !!party.phones?.some((ph) => ph.includes(q));
+                    !!party.phones?.some((ph) => ph.includes(q)) || !!party.alternateNumber?.includes(q);
                 const matchesStatus = statusFilter === 'all' || (statusFilter === 'due' ? receivable > 0 : receivable === 0);
                 return matchesSearch && matchesStatus;
             })
@@ -1666,6 +1664,8 @@ const CataloguePartyLedger: React.FC = () => {
                 </div>
             )}
 
+            <AddPartyModal theme="orange" isOpen={isAddPartyOpen} onClose={() => setIsAddPartyOpen(false)} />
+
             {/* Edit party */}
             {partyToEdit && (
                 <div className="fixed inset-0 z-[9000] flex items-end justify-center bg-black/40 md:items-center md:px-4" onClick={() => !isSavingParty && setPartyToEdit(null)}>
@@ -2109,7 +2109,7 @@ const CataloguePartyLedger: React.FC = () => {
                     <button onClick={downloadStatementPdf} aria-label="Statement PDF" className="rounded-sm p-2 text-slate-700 hover:bg-orange-100 md:hidden">
                         <ArrowDownToLine size={20} />
                     </button>
-                                     {rowMenu(party, 'detail')}
+                    {rowMenu(party, 'detail')}
                 </header>
 
                 {bulkFailures.length > 0 && (
@@ -2316,6 +2316,10 @@ const CataloguePartyLedger: React.FC = () => {
                                         </dd>
                                     </>
                                 )}
+                                <dt className="text-slate-500">Alternate</dt>
+                                <dd className="text-slate-900">{party.alternateNumber ? formatPhone(party.alternateNumber) : '—'}</dd>
+                                <dt className="text-slate-500">Email</dt>
+                                <dd className="break-all text-slate-900">{party.email || '—'}</dd>
                                 <dt className="text-slate-500">GSTIN</dt>
                                 <dd className="text-slate-900">
                                     {party.gstNumber || (hasPhone(party)
@@ -2607,7 +2611,7 @@ const CataloguePartyLedger: React.FC = () => {
             </div>
 
             {/* Mobile: Add party pinned above the bottom navigation */}
-            <div className="sticky bottom-3 z-10 mt-4 md:hidden">
+            <div className="sticky bottom-0 z-10 mt-4 md:hidden">
                 <button onClick={openAddParty} className={`flex w-full items-center justify-center gap-2 py-3.5 text-sm shadow-float ${primaryBtn}`}>
                     <UserPlus size={17} /> Add party
                 </button>

@@ -116,7 +116,7 @@ export function Sidebar({ navItems, quickActions, userName, userRole, switcher, 
         {/* Brand */}
         <div
           className={cx(
-            'flex items-center gap-2 border-b border-slate-200/70 py-4',
+            'flex items-center gap-2 border-b border-slate-200/70 py-2.5',
             collapsed ? 'justify-center px-2' : 'px-4',
           )}
         >
@@ -136,13 +136,10 @@ export function Sidebar({ navItems, quickActions, userName, userRole, switcher, 
         </div>
 
         {/* POS / Catalogue switcher */}
-        {switcher && !collapsed && <div className="px-3 pt-3">{switcher}</div>}
+        {switcher && !collapsed && <div className="px-3 pt-2">{switcher}</div>}
 
         {/* Primary nav */}
-        {/* grid gap, not space-y: it also spaces rows that sit in a lock or tour wrapper.
-            minmax(0,1fr): the column keeps the sidebar's width, so a long label ("Add Stock Transfer")
-            truncates instead of widening the column and adding a sideways scrollbar. */}
-        <nav className={cx('grid grid-cols-[minmax(0,1fr)] flex-1 content-start gap-1 overflow-y-auto overflow-x-hidden py-4', collapsed ? 'px-2' : 'px-3')}>
+        <nav className={cx('flex-1 space-y-1 overflow-y-auto py-2', collapsed ? 'px-2' : 'px-3')}>
           {navItems.map(({ to, icon, label, badge, shortcut }) =>
             withTutorial(
               `nav:${to}`,
@@ -154,7 +151,7 @@ export function Sidebar({ navItems, quickActions, userName, userRole, switcher, 
                 title={collapsed ? withHint(label, shortcut) : undefined}
                 className={({ isActive }) =>
                   cx(
-                    'group relative flex items-center rounded-sm py-2.5 text-sm font-medium transition-all',
+                    'group relative flex items-center rounded-sm py-2 text-sm font-medium transition-all',
                     collapsed ? 'justify-center px-0' : 'gap-3 px-3',
                     isActive
                       ? t.navActive
@@ -189,15 +186,15 @@ export function Sidebar({ navItems, quickActions, userName, userRole, switcher, 
             ))}
 
           {!collapsed ? (
-            <p className="px-3 pb-1.5 pt-5 text-xs font-semibold text-slate-400">Quick actions</p>
+            <p className="px-3 pb-1 pt-4 text-xs font-semibold text-slate-400">Quick actions</p>
           ) : (
-            <div className="mx-1 my-4 border-t border-slate-200/70" />
+            <div className="mx-1 my-2 border-t border-slate-200/70" />
           )}
 
           {quickActions.map((action) => {
-            const rowBase = 'group flex items-center rounded-sm border py-2 text-sm transition-all';
+            const rowBase = 'group flex items-center rounded-sm border py-1 text-sm transition-all';
             const paddingCls = collapsed ? 'justify-center px-0' : 'gap-3 px-3';
-            const iconBase = 'flex size-6 shrink-0 items-center justify-center rounded-sm transition-colors';
+            const iconBase = 'flex size-6 shrink-0 items-center justify-center rounded-sm transition-colors [&>svg]:size-4';
             const idleIcon = t.qaIconIdle;
 
             const node = action.to ? (
@@ -259,7 +256,7 @@ export function Sidebar({ navItems, quickActions, userName, userRole, switcher, 
         </nav>
 
         {/* Footer: user */}
-        <div className="border-t border-slate-200/70 p-3">
+        <div className="border-t border-slate-200/70 p-2.5">
           <UserMenu
             userName={userName}
             theme={theme}

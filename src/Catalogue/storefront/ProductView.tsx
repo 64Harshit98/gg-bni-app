@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, Check, ChevronRight, FileText, MessageCircle, Share2, ShieldCheck, ShoppingCart, X } from 'lucide-react';
+import { Bell, Check, ChevronRight, FileText, MessageCircle, Package, Share2, ShieldCheck, ShoppingCart, X } from 'lucide-react';
 import type { Item, ItemGroup, PriceTier, AddOnGroup, AddOnOption } from '../../constants/models';
 import { getSlabForQty, extraChargeOf } from '../../constants/models';
 import type { CatalogueSalesSettings } from '../Settings/CatalogueSalesSetting';
@@ -344,10 +344,13 @@ export const ProductView: React.FC<Props> = (p) => {
                             </button>
                         )}
                         {p.shareUrl !== null && (
-                            <button type="button" onClick={share} className={cx(btnClass('secondary'), 'min-w-0 flex-1')}>
-                                <Share2 className="size-4 shrink-0" />Share
+                            <button type="button" onClick={share} className={cx(btnClass('secondary'), 'min-w-0 flex-1 max-lg:gap-1 max-lg:px-2 max-lg:text-xs')}>
+                                <Share2 className="size-4 shrink-0 md:max-lg:hidden" />Share
                             </button>
                         )}
+                        <button type="button" onClick={p.onBulkQuote} className={cx(btnClass('secondary'), 'min-w-0 flex-1 max-lg:gap-1 max-lg:px-2 max-lg:text-xs')}>
+                            <Package className="size-4 shrink-0 md:max-lg:hidden" />Bulk quote
+                        </button>
                     </div>
 
                     <div className="grid gap-2.5 rounded-sm bg-sf-sunken p-4 text-[13px] text-slate-600">

@@ -556,20 +556,25 @@ export const generateThermalReceipt = async (
         currentY = rowY + 3.5;
     });
 
-    currentY += 1;
-
-    // --- TOTAL DISCOUNT (memo: already inside the line amounts above) ---
-    if (showTotalDiscount) {
-        doc.text('Total Disc. (incl.) :', colPrice, currentY, { align: 'right' });
-        doc.text(totalDiscount.toFixed(2), colAmount, currentY, { align: 'right' });
-        currentY += 4;
-    }
+        currentY += 1;
 
     // --- TAX & TOTALS SECTION ---
     if (Object.keys(taxBreakdown).length > 0 || billDiscount > 0 || expensesTotal !== 0 || Math.abs(roundOffAmt) > 0) {
-        doc.text('Sub Total :', colPrice, currentY, { align: 'right' });
-        doc.text(subTotal.toFixed(2), colAmount, currentY, { align: 'right' });
-        currentY += 6.5;
+        // Total ke upar dashed line
+        drawDashedLine(currentY - 3);
+        currentY += 2;
+
+        const totalBeforeDiscount = subTotal + (discountInLines ? billDiscount : 0);
+        doc.text('Total :', colPrice, currentY, { align: 'right' });
+        doc.text(totalBeforeDiscount.toFixed(2), colAmount, currentY, { align: 'right' });
+        currentY += ROW;
+
+        if (billDiscount > 0) {
+            doc.text('Discount (-) :', colPrice, currentY, { align: 'right' });
+            doc.text(billDiscount.toFixed(2), colAmount, currentY, { align: 'right' });
+            currentY += ROW;
+        }
+        currentY += 1;
     }
 
     // Taxes
@@ -604,13 +609,6 @@ export const generateThermalReceipt = async (
         currentY += ROW;
     }
 
-    if (billDiscount > 0) {
-        // POS bills already have the discount inside the line amounts — show it, don't subtract it again
-        doc.text(discountInLines ? 'Disc. (incl.) :' : 'Discount (-) :', colPrice, currentY, { align: 'right' });
-        doc.text(billDiscount.toFixed(2), colAmount, currentY, { align: 'right' });
-        currentY += ROW;
-    }
-
     if (Math.abs(roundOffAmt) > 0.009) {
         doc.text('Round Off :', colPrice, currentY, { align: 'right' });
         doc.text(roundOffAmt.toFixed(2), colAmount, currentY, { align: 'right' });
@@ -624,12 +622,19 @@ export const generateThermalReceipt = async (
     // GRAND TOTAL
     doc.setFontSize(9);
     doc.setFont('helvetica', 'bold');
-    doc.text('Total :', colTotalLabel, currentY, { align: 'right' });
+    doc.text('Grand Total :', colTotalLabel, currentY, { align: 'right' });
     doc.text(finalRoundTotal.toFixed(2), colAmount, currentY, { align: 'right' });
     currentY += 2;
 
     drawDashedLine(currentY);
     currentY += 4;
+
+    // Shown only when savings are more than the bill discount printed above
+    if (showTotalDiscount && totalDiscount - billDiscount > 0.009) {
+        doc.setFontSize(7);
+        doc.text(`You Saved : ${totalDiscount.toFixed(2)}`, paperWidth / 2, currentY, { align: 'center' });
+        currentY += 4;
+    }
 
     // --- CUSTOMER DUE ---
     if (dueRows.length > 0) {

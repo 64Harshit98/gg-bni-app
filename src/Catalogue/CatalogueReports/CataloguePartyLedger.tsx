@@ -749,7 +749,7 @@ const CataloguePartyLedger: React.FC = () => {
                 amount,
                 method: method.toLowerCase(),
                 date: new Date(paymentDate).toISOString(),
-                timestamp: Date.now(),
+                timestamp: new Date(paymentDate).getTime(),
                 ...(method.toUpperCase() === 'PDC' && { chequeNumber: chequeNumber || '', chequeDate: chequeDate || '' }),
             };
 
@@ -778,10 +778,10 @@ const CataloguePartyLedger: React.FC = () => {
                     const currentDue = currentTotal - currentPaid;
                     if (amount > currentDue) throw new Error(`Payment amount (₹${amount}) exceeds due amount (₹${currentDue.toFixed(0)}).`);
                     const newPaid = currentPaid + amount;
+                    // Ledger se sirf payment settle hoti hai. Order ki stage sirf Orders page se badalti hai.
                     transaction.update(orderRef, {
                         paidAmount: newPaid,
                         paymentHistory: [...(data.paymentHistory || []), paymentRecord],
-                        status: newPaid >= currentTotal ? 'Paid' : data.status,
                         updatedAt: new Date(),
                     });
                 });
@@ -1019,7 +1019,7 @@ const CataloguePartyLedger: React.FC = () => {
                 });
             }
             (t.paymentHistory || []).forEach((p, i) => {
-                const when = p.timestamp || Date.parse(p.date) || t.createdAt;
+                const when = Date.parse(p.date) || p.timestamp || t.createdAt;
                 entries.push({
                     key: `p-${t.id}-${i}`,
                     date: when,
@@ -1492,7 +1492,14 @@ const CataloguePartyLedger: React.FC = () => {
             // Full order document, so the PDF gets the same fields as on the Orders page
             const snap = await getDoc(doc(db, 'companies', companyId, 'Orders', t.id));
             if (!snap.exists()) throw new Error('Order not found.');
-            setSelectedOrderForAction({ ...snap.data(), id: t.id } as unknown as Order);
+            setSelectedOrderForAction({
+                ...snap.data(),
+                id: t.id,
+                // The bill prints `time`, which the raw Firestore doc doesn't have
+                time: new Date(t.createdAt).toLocaleString('en-IN', {
+                    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+                }),
+            } as unknown as Order);
         } catch (err) {
             console.error('Open bill failed:', err);
             showToast('Could not load the bill. Please try again.', 'error');
@@ -2480,12 +2487,15 @@ const CataloguePartyLedger: React.FC = () => {
                                 <CalendarDays size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
                                 <select
                                     value={datePreset}
-                                    onChange={(e) => (e.target.value === 'custom' ? setIsRangeOpen(true) : handleDatePresetChange(e.target.value))}
+                                    onChange={(e) => (e.target.value === 'custom_edit' ? setIsRangeOpen(true) : handleDatePresetChange(e.target.value))}
                                     className="appearance-none rounded-sm border border-slate-300 bg-white py-2 pl-8 pr-8 text-sm text-slate-700 outline-none hover:border-orange-300 focus:border-orange-500"
                                     aria-label="Period"
                                 >
                                     {DATE_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-                                    <option value="custom">{datePreset === 'custom' ? rangeLabel : 'Custom…'}</option>
+                                    {/* Sirf selected range ka label dikhane ke liye */}
+                                    {datePreset === 'custom' && <option value="custom" hidden>{rangeLabel}</option>}
+                                    {/* Ye kabhi selected nahi rehta, isliye har baar onChange fire hoga */}
+                                    <option value="custom_edit">Custom…</option>
                                 </select>
                                 <ChevronDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
                             </div>

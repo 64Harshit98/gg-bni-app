@@ -25,7 +25,7 @@ const assignOrderNumber = async (companyId: string, orderDocId: string): Promise
         const [settingsSnap, orderSnap] = await Promise.all([tx.get(settingsRef), tx.get(orderRef)]);
         if (!orderSnap.exists()) return null;
 
-                const existing = orderSnap.data();
+        const existing = orderSnap.data();
         if (existing.orderNumberAssigned) return (existing.orderId as string) || null;
 
         // Next FREE number: checkout jaisa hi, registry me jo number hai wo skip hoga
@@ -120,10 +120,15 @@ export const useOrderStatus = ({ currentUser }: UseOrderStatusParams) => {
                     const ctx = deriveTaxContext(settingsSnap.exists() ? (settingsSnap.data() as any) : null);
                     const ids = Array.from(new Set((draft.items || []).map((l: any) => String(l.itemId || l.docId || l.id)).filter(Boolean))) as string[];
                     const itemSnaps = await Promise.all(ids.map((id) => getDoc(doc(db, 'companies', companyId, 'items', id))));
-                                        const rateById = new Map(itemSnaps.filter((s) => s.exists()).map((s) => [s.id, Number(s.data()!.tax ?? 0) || 0]));
+                    const rateById = new Map(itemSnaps.filter((s) => s.exists()).map((s) => [s.id, Number(s.data()!.tax ?? 0) || 0]));
                     const pointsById = new Map(itemSnaps.filter((s) => s.exists()).map((s) => [s.id, Math.max(0, Number(s.data()!.salePoints) || 0)]));
+                    const taxTypeById = new Map(itemSnaps.filter((s) => s.exists()).map((s) => [s.id, s.data()!.itemTaxType ?? null]));
+                    const draftLines = (draft.items || []).map((l: any) => {
+                        const id = String(l.itemId || l.docId || l.id);
+                        return taxTypeById.has(id) ? { ...l, itemTaxType: taxTypeById.get(id) } : l;
+                    });
                     const retaxed = retaxDraftOrder(
-                        draft,
+                        { ...draft, items: draftLines },
                         ctx,
                         (l) => rateById.get(String(l.itemId || l.docId || l.id)),
                         (l) => pointsById.get(String(l.itemId || l.docId || l.id)) ?? 0,

@@ -1,5 +1,5 @@
 import type { CartItem, CatalogueSalesSettings } from './checkOut.types';
-import { addOnStockOf } from '../../constants/models';
+import { addOnStockOf, resolveLineTaxType } from '../../constants/models';
 import type { OfferLine } from '../../Catalogue/Orders/hooks/offers';
 import { linePoints } from '../../lib/itemPoints';
 
@@ -117,7 +117,7 @@ export const computeCartTotals = (
         let itemTotalAmount = 0;
 
         if (scheme === 'regular') {
-            if (taxType === 'exclusive') {
+            if (resolveLineTaxType(item, taxType) === 'exclusive') {
                 // EXCLUSIVE: Tax is calculated on top of the base price
                 itemBaseAmount = price * qty;
                 itemTaxAmount = itemBaseAmount * (taxRate / 100);
@@ -150,7 +150,7 @@ export const computeCartTotals = (
 export const cartLineTotals = (cartItems: CartItem[], scheme: string, taxType: string): OfferLine[] =>
     cartItems.map((item) => {
         const base = item.salesPrice * item.quantity;
-        const total = scheme === 'regular' && taxType === 'exclusive' ? base + base * ((item.tax || 0) / 100) : base;
+        const total = scheme === 'regular' && resolveLineTaxType(item, taxType) === 'exclusive' ? base + base * ((item.tax || 0) / 100) : base;
         return { itemId: String(item.id), qty: item.quantity, total };
     });
 
@@ -168,7 +168,7 @@ export const applyOfferToCart = <T extends CartItem>(
     isEligible: (itemId: string) => boolean
 ): { items: T[]; saved: number } => {
     if (!(discount > 0)) return { items: cartItems, saved: 0 };
-    const exclusive = scheme === 'regular' && taxType === 'exclusive';
+    //const exclusive = scheme === 'regular' && taxType === 'exclusive';
     const lines = cartLineTotals(cartItems, scheme, taxType);
     const poolTotal = lines.reduce((s, l) => s + (isEligible(l.itemId) ? l.total : 0), 0);
     if (poolTotal <= 0) return { items: cartItems, saved: 0 };
@@ -179,7 +179,8 @@ export const applyOfferToCart = <T extends CartItem>(
         if (qty <= 0 || !isEligible(lines[i].itemId)) return c;
 
         const unit = Number(c.salesPrice) || 0;
-        const rate = exclusive ? 1 + (Number(c.tax) || 0) / 100 : 1;   // exclusive: price is before GST
+        const rate = scheme === 'regular' && resolveLineTaxType(c, taxType) === 'exclusive'
+            ? 1 + (Number(c.tax) || 0) / 100 : 1;
         const share = (discount * lines[i].total) / poolTotal;         // this line's part, GST included
         const addOnSum = (((c as { addOns?: { price?: number }[] }).addOns) ?? [])
             .reduce((s, a) => s + (Number(a.price) || 0), 0);
@@ -228,6 +229,7 @@ export interface OrderLineItem {
     unit: string;
     unitMultiplier: number;
     addOnStock?: { itemId: string; qty: number }[]; // linked inventory items per 1 unit (used when the order is returned)
+    itemTaxType?: 'inclusive' | 'exclusive';
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -242,13 +244,14 @@ export const buildOrderLineItems = (
     cartItems: CartItem[],
     scheme: string,
     taxType: string,
-    applyExclusiveTax: boolean
+    _applyExclusiveTax: boolean
 ): OrderLineItem[] => {
     return cartItems.map(i => {
         const originalUnitPrice = Number(i.salesPrice);
         const qty = Number(i.quantity);
         const taxRate = Number(i.tax || 0);
         const tierLabel = (i as any).tierLabel;
+        const lineMode = resolveLineTaxType(i, taxType);
         const displayName = `${tierLabel ? `${i.name} - ${tierLabel}` : i.name}${addOnSuffix(i)}`;
 
         let lineBaseAmount = originalUnitPrice * qty;
@@ -264,7 +267,7 @@ export const buildOrderLineItems = (
         // the checkout screen showed ₹0 tax (computeCartTotals gates
         // correctly), but the saved order ended up with a nonzero taxAmount.
         if (scheme === 'regular') {
-            if (applyExclusiveTax) {
+            if (lineMode === 'exclusive') {
                 lineTaxAmount = lineBaseAmount * (taxRate / 100);
                 lineFinalAmount = lineBaseAmount + lineTaxAmount;
                 lineTaxableAmount = lineBaseAmount;
@@ -279,7 +282,7 @@ export const buildOrderLineItems = (
         let itemTaxTypeToSave = 'Inclusive';
         if (scheme === 'exempt' || scheme === 'composition') {
             itemTaxTypeToSave = scheme.charAt(0).toUpperCase() + scheme.slice(1);
-        } else if (taxType === 'exclusive') {
+        } else if (lineMode === 'exclusive') {
             itemTaxTypeToSave = 'Exclusive';
         }
 
@@ -295,6 +298,7 @@ export const buildOrderLineItems = (
             tax: taxRate,
             taxRate: taxRate,
             taxType: itemTaxTypeToSave,
+            ...(i.itemTaxType ? { itemTaxType: i.itemTaxType } : {}),
             // 👇 FIX: Wrap these 3 in toFixed(2) to clean up decimals in DB
             taxableAmount: Number(lineTaxableAmount.toFixed(2)),
             taxAmount: Number(lineTaxAmount.toFixed(2)),
@@ -374,6 +378,7 @@ export const retaxDraftOrder = (
         unit: l.unit,
         unitMultiplier: l.unitMultiplier,
         tax: rateOf(l) ?? Number(l.tax ?? l.taxRate ?? 0),
+        itemTaxType: l.itemTaxType,
     })), ctx.scheme, ctx.taxType, ctx.applyExclusiveTax);
 
     const items = lines.map((l, i) => {
@@ -430,6 +435,7 @@ export interface UpcomingSyncItem {
     taxType: string;
     taxableAmount: number;
     taxAmount: number;
+    itemTaxType?: 'inclusive' | 'exclusive';
 }
 
 export interface UpcomingSyncPayload {
@@ -479,6 +485,7 @@ export const buildUpcomingSyncPayload = (
         tax: lines[idx].tax,
         taxRate: lines[idx].taxRate,
         taxType: lines[idx].taxType,
+        ...(item.itemTaxType ? { itemTaxType: item.itemTaxType } : {}),
         taxableAmount: lines[idx].taxableAmount,
         taxAmount: lines[idx].taxAmount,
     }));

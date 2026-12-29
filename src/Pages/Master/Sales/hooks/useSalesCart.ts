@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import type { Item, PriceTier, AddOnOption } from '../../../../constants/models';
-import { getSlabForQty, isLooseUnit, roundQty } from '../../../../constants/models';
+import { getSlabForQty, isLooseUnit, roundQty, qtyAltOf } from '../../../../constants/models';
 import { State } from '../../../../enums';
 import { findTierByBarcode, hasQuantitySlabs } from '../../../utils/pricingUtils';
 import { applyLineRounding } from '../sales.calculations';
@@ -625,8 +625,17 @@ export const useSalesCart = ({
         ));
     };
     // Alternate unit: sirf dikhane ka unit badalta hai, quantity (base) wahi rehti hai
-    const handleQtyUnitChange = (id: string, unit: string) => {
-        setItems(prev => prev.map(i => i.id === id ? { ...i, qtyUnit: unit === 'base' ? undefined : unit } : i));
+        const handleQtyUnitChange = (id: string, unit: string) => {
+        setItems(prev => prev.map(i => {
+            if (i.id !== id) return i;
+            if (unit === 'base') return { ...i, qtyUnit: undefined };
+            const alt = qtyAltOf(i);
+            // bade pack (box) par jao aur qty ek pack se kam ho to 1 pack se shuru karo
+            const snapToOnePack = !!alt && alt.rate > 1 && Number(i.quantity) < alt.rate;
+            return snapToOnePack
+                ? applyQuantity({ ...i, qtyUnit: unit }, alt!.rate)
+                : { ...i, qtyUnit: unit };
+        }));
     };
     const handleDeleteItem = (id: string) => { setItems(prev => prev.filter(item => item.id !== id)); };
     const handleDiscountPressStart = () => { if (longPressTimer.current) clearTimeout(longPressTimer.current); longPressTimer.current = setTimeout(() => { setIsDiscountLocked(false); setDiscountInfo(null); }, 500); };

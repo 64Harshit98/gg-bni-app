@@ -40,6 +40,7 @@ export const useCart = (
                     imageUrl: entry.item.imageUrl || '',
                     moq: entry.item.moq || 1,
                     tax: entry.item.tax || 0,
+                    itemTaxType: entry.item.itemTaxType ?? null,
                     note: '',
                     unit: entry.item.unit ?? "pcs",
                     unitMultiplier: entry.item.unitMultiplier ?? entry.item.multiplier ?? 1,

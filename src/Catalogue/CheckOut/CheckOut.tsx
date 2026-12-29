@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Check, ChevronUp, MessageCircle, ShieldCheck, X } from 'lucide-react';
 import type { AddOnGroup, AddOnOption } from '../../constants/models';
-import { extraChargeOf } from '../../constants/models';
+import { extraChargeOf, resolveLineTaxType } from '../../constants/models';
 import { toStorefrontPageData } from '../storefront/useStorefront';
 import { useNavigate, useParams } from 'react-router-dom';
 import LeadPopUp from '../PopUp';
@@ -147,7 +147,11 @@ const CartPage: React.FC = () => {
         () => new Map((storeData?.items ?? []).map((i) => [String(i.id), Number(i.tax ?? 0) || 0])),
         [storeData]
     );
-        // Item points are also read from the live catalogue (item.salePoints), not from the cart copy
+       const liveTaxTypeById = useMemo(
+        () => new Map((storeData?.items ?? []).map((i) => [String(i.id), i.itemTaxType ?? null])),
+        [storeData]
+    );
+    // Item points are also read from the live catalogue (item.salePoints), not from the cart copy
     const livePointsById = useMemo(
         () => new Map((storeData?.items ?? []).map((i) => [String(i.id), Math.max(0, Number(i.salePoints) || 0)])),
         [storeData]
@@ -166,10 +170,11 @@ const CartPage: React.FC = () => {
             ...c,
             salesPrice,
             ...(baseSalesPrice !== undefined ? { baseSalesPrice } : {}),
-            ...(liveTax !== undefined ? { tax: liveTax } : {}),
+                       ...(liveTax !== undefined ? { tax: liveTax } : {}),
+            ...(liveTaxTypeById.has(String(c.id)) ? { itemTaxType: liveTaxTypeById.get(String(c.id)) } : {}),
             pointsPerUnit: livePoints ?? 0,
         };
-    }) as typeof rawCartItems, [rawCartItems, rounding, liveTaxById, livePointsById]);
+       }) as typeof rawCartItems, [rawCartItems, rounding, liveTaxById, liveTaxTypeById, livePointsById]);
 
     // ── Edit add-ons of a cart line ──
     const [editLineKey, setEditLineKey] = useState<string | null>(null);
@@ -332,7 +337,9 @@ const CartPage: React.FC = () => {
         : null;
 
     const { baseSubtotal, totalTaxAmount, totalPay } = computeCartTotals(shownCartItems, scheme, taxType);
-    const isMovValid = () => isMinimumOrderValueMet(salesSettings, payBeforeOffer);
+        const isMovValid = () => isMinimumOrderValueMet(salesSettings, payBeforeOffer);
+    const lineModes = new Set(shownCartItems.map((i) => resolveLineTaxType(i, taxType)));
+    const gstLabel = lineModes.size > 1 ? 'GST (mixed)' : lineModes.has('exclusive') ? 'GST' : 'GST included';
 
     const isUserApproved = leadStatus === "approved";
     const hidePriceEnabled = salesSettings?.hidePrice === true;
@@ -426,7 +433,7 @@ const CartPage: React.FC = () => {
         <>
         <dl className="grid grid-cols-[1fr_auto] gap-y-2 text-sm">
             <dt className="text-slate-600">Items ({itemCount})</dt><dd className="text-right tabular-nums">{shouldShowPrice ? formatINR(baseSubtotal, true) : '—'}</dd>
-            {totalTaxAmount > 0 && <><dt className="text-slate-600">{applyExclusiveTax ? 'GST' : 'GST included'}</dt><dd className="text-right tabular-nums">{shouldShowPrice ? formatINR(totalTaxAmount, true) : '—'}</dd></>}
+            {totalTaxAmount > 0 && <><dt className="text-slate-600">{gstLabel}</dt><dd className="text-right tabular-nums">{shouldShowPrice ? formatINR(totalTaxAmount, true) : '—'}</dd></>}
             <dt className="text-slate-600">Delivery</dt><dd className="text-right text-slate-500">Shop confirms</dd>
             <dt className="border-t border-sf-line pt-2.5 text-base font-semibold text-slate-900">Total</dt>
             <dd className="border-t border-sf-line pt-2.5 text-right text-base font-semibold tabular-nums text-slate-900">{shouldShowPrice ? formatINR(totalPay) : '—'}</dd>

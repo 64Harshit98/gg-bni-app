@@ -20,7 +20,7 @@ import ShowWrapper from '../context/ShowWrapper';
 import { Permissions, State } from '../enums';
 import { Modal } from '../constants/Modal';
 import { VariantPicker } from './VariantPicker';
-import type { QuantitySlab, AddOnGroup, CustomField } from '../constants/models';
+import type { QuantitySlab, AddOnGroup, CustomField, ItemTaxType } from '../constants/models';
 import { type PriceTierForm, toPriceTierForm, fromPriceTierForm, emptyPriceTierForm } from '../lib/priceTiers';
 import { validateQuantitySlabs, buildAddOnPicks, validateCustomFields, cleanCustomFields, PRESET_CUSTOM_LABELS, canonicalCustomLabel, collectCustomLabels, fieldTypeOf } from '../constants/models';
 import { useAddOnTemplates } from '../lib/addOnTemplates';
@@ -500,6 +500,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                         barcode: liveData.barcode || '',
                         hsnSac: liveData.hsnSac || '',
                         tax: liveData.tax ?? undefined,
+                        itemTaxType: liveData.itemTaxType ?? null,
                         purchasePrice: liveData.purchasePrice ?? undefined,
                         discount: liveData.discount ?? undefined,
                         purchasediscount: liveData.purchasediscount ?? undefined,
@@ -1126,6 +1127,7 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                     : Number(formData.stock ?? (formData as any).Stock ?? 0),
                 tax: Number(formData.tax || 0),
                 taxRate: Number(formData.tax || 0),
+                itemTaxType: formData.itemTaxType ?? null,
                 hsnSac: String(formData.hsnSac || ''),
                 discount: finalSaleDiscount,
                 itemGroupId: selectedCategories[0] || '',
@@ -2290,6 +2292,20 @@ export const ItemEditDrawer: React.FC<ItemEditDrawerProps> = ({ item, isOpen, on
                                                     disabled={isSaving}
                                                     placeholder="e.g. 123456"
                                                 />
+                                            </FieldWrap>
+
+                                            <FieldWrap label="GST type" htmlFor="edit-itemTaxType" hint="Regular GST bills only">
+                                                <select
+                                                    id="edit-itemTaxType"
+                                                    value={formData.itemTaxType ?? ''}
+                                                    onChange={(e) => setFormData(prev => ({ ...prev, itemTaxType: (e.target.value || null) as ItemTaxType | null }))}
+                                                    className={INPUT_CLS}
+                                                    disabled={isSaving}
+                                                >
+                                                    <option value="">Company default</option>
+                                                    <option value="inclusive">Inclusive</option>
+                                                    <option value="exclusive">Exclusive</option>
+                                                </select>
                                             </FieldWrap>
 
                                             {enableItemPoints && (

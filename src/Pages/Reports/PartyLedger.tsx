@@ -841,6 +841,7 @@ const PartyLedger: React.FC = () => {
         chequeDate?: string
     ) => {
         try {
+            const paidAt = new Date(paymentDate).getTime(); // selected payment date
             // ✅ Validation: Check companyId exists
             if (!companyId) {
                 throw new Error('Company ID not found. Please log in again.');
@@ -869,7 +870,7 @@ const PartyLedger: React.FC = () => {
                     if (obGroupCredit) await deductGroupCredit(transaction, companyId, aliases, obPhone, amount);
 
                     const paymentRecord = {
-                        amount, method: method.toLowerCase(), date: new Date(paymentDate).toISOString(), timestamp: Date.now(),
+                        amount, method: method.toLowerCase(), date: new Date(paymentDate).toISOString(), timestamp: paidAt,
                         ...(method.toUpperCase() === 'PDC' && { chequeNumber: chequeNumber || '', chequeDate: chequeDate || '' }),
                     };
                     transaction.update(obRef, {
@@ -917,7 +918,7 @@ const PartyLedger: React.FC = () => {
                 });
                 clearOpeningBalanceCache(companyId);
                 const paymentRecord: PaymentRecord = {
-                    amount, method: method.toLowerCase(), date: new Date(paymentDate).toISOString(), timestamp: Date.now(),
+                    amount, method: method.toLowerCase(), date: new Date(paymentDate).toISOString(), timestamp: paidAt,
                     ...(method.toUpperCase() === 'PDC' && { chequeNumber: chequeNumber || '', chequeDate: chequeDate || '' }),
                 };
                 updateOpeningBalanceLocally(invoice.id, amount, paymentRecord);
@@ -1011,7 +1012,7 @@ const PartyLedger: React.FC = () => {
                     amount,
                     method: method.toLowerCase(), // Normalize method name
                     date: new Date(paymentDate).toISOString(),
-                    timestamp: Date.now(),
+                    timestamp: paidAt,
                     ...(method.toUpperCase() === 'PDC' && {
                         chequeNumber: chequeNumber || '',
                         chequeDate: chequeDate || '',
@@ -1033,7 +1034,7 @@ const PartyLedger: React.FC = () => {
                 amount,
                 method: method.toLowerCase(),
                 date: new Date(paymentDate).toISOString(),
-                timestamp: Date.now(),
+                timestamp: paidAt,
                 ...(method.toUpperCase() === 'PDC' && {
                     chequeNumber: chequeNumber || '',
                     chequeDate: chequeDate || '',
@@ -1145,7 +1146,7 @@ const PartyLedger: React.FC = () => {
         return parties
             .filter(({ party, receivable, payable }) => {
                 const matchesSearch = !q || party.partyName.toLowerCase().includes(q) || party.partyNumber.toLowerCase().includes(q) ||
-                                       !!party.phones?.some((ph) => ph.includes(q)) || !!party.alternateNumber?.includes(q);
+                    !!party.phones?.some((ph) => ph.includes(q)) || !!party.alternateNumber?.includes(q);
                 const matchesType = partyTypeFilter === 'all' || party.partyType === partyTypeFilter;
                 const hasBalance = receivable > 0 || payable > 0;
                 const matchesStatus = statusFilter === 'all' || (statusFilter === 'due' ? hasBalance : !hasBalance);
@@ -1293,7 +1294,7 @@ const PartyLedger: React.FC = () => {
                 });
             }
             (t.paymentHistory || []).forEach((p, i) => {
-                const when = p.timestamp || Date.parse(p.date) || t.createdAt;
+                const when = Date.parse(p.date) || p.timestamp || t.createdAt;
                 entries.push({
                     key: `p-${t.id}-${i}`,
                     date: when,
@@ -1815,6 +1816,7 @@ const PartyLedger: React.FC = () => {
             setInvoiceToPrint({
                 ...data,
                 id: t.id,
+                createdAt: t.createdAt, // millis; the raw doc has a Firestore Timestamp, which the bill can't parse
                 type: 'Credit', // Journal uses 'Credit' for sale bills
                 invoiceNumber: data.invoiceNumber ?? t.invoiceNumber,
                 partyName: data.partyName || party.partyName,
@@ -2872,12 +2874,15 @@ const PartyLedger: React.FC = () => {
                                 <CalendarDays size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
                                 <select
                                     value={datePreset}
-                                    onChange={(e) => (e.target.value === 'custom' ? setIsRangeOpen(true) : handleDatePresetChange(e.target.value))}
+                                    onChange={(e) => (e.target.value === 'custom_edit' ? setIsRangeOpen(true) : handleDatePresetChange(e.target.value))}
                                     className="appearance-none rounded-sm border border-slate-300 bg-white py-2 pl-8 pr-8 text-sm text-slate-700 outline-none hover:border-slate-400 focus:border-blue-500"
                                     aria-label="Period"
                                 >
                                     {DATE_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-                                    <option value="custom">{datePreset === 'custom' ? rangeLabel : 'Custom…'}</option>
+                                    {/* Sirf selected range ka label dikhane ke liye */}
+                                    {datePreset === 'custom' && <option value="custom" hidden>{rangeLabel}</option>}
+                                    {/* Ye kabhi selected nahi rehta, isliye har baar onChange fire hoga */}
+                                    <option value="custom_edit">Custom…</option>
                                 </select>
                                 <ChevronDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
                             </div>

@@ -1,4 +1,5 @@
 import type { SalesData, TransactionItem, ExchangeItem } from './salesReturn.types';
+import { resolveLineTaxType } from '../../../constants/models';
 
 // ─────────────────────────────────────────────────────────────────────────
 // This file holds SIX separate, independently-called calculation functions
@@ -147,10 +148,12 @@ export const calculateReturnTotals = (
     const itemMaster = availableItems.find(i => i.id === exchangeItem.originalItemId);
     const itemTaxRate = (itemMaster?.tax !== undefined) ? Number(itemMaster.tax) : (salesSettings?.defaultTaxRate ?? 0);
 
-    if (effectiveTaxMode === 'inclusive' && itemTaxRate > 0) {
-      const base = exchangeItem.amount / (1 + (itemTaxRate / 100));
-      exchangeTaxAmount += (exchangeItem.amount - base);
-    } else if (effectiveTaxMode === 'exclusive' && itemTaxRate > 0) {
+   const lineTaxMode = resolveLineTaxType(itemMaster ?? {}, effectiveTaxMode);
+
+if (lineTaxMode === 'inclusive' && itemTaxRate > 0) {
+  const base = exchangeItem.amount / (1 + (itemTaxRate / 100));
+  exchangeTaxAmount += (exchangeItem.amount - base);
+} else if (lineTaxMode === 'exclusive' && itemTaxRate > 0) {
       const tax = exchangeItem.amount * (itemTaxRate / 100);
       exchangeTaxAmount += tax;
       exchangeExclusiveTax += tax;

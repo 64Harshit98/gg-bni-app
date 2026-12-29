@@ -58,6 +58,23 @@ describe('catalogue GST is on the selling price, not MRP', () => {
         expect(deriveTaxContext(null).applyExclusiveTax).toBe(false);
     });
 
+    it('mixed cart: item GST type wins over the company type', () => {
+        const a = { ...cartLine, id: 'a', salesPrice: 118, quantity: 1 };
+        const b = { ...cartLine, id: 'b', salesPrice: 100, quantity: 1, itemTaxType: 'exclusive' as const };
+
+        expect(computeCartTotals([a, b], 'regular', 'inclusive').totalPay).toBe(236);
+
+        const lines = buildOrderLineItems([a, b], 'regular', 'inclusive', false);
+        expect(lines[1]).toMatchObject({ taxType: 'Exclusive', taxableAmount: 100, taxAmount: 18, finalPrice: 118 });
+        expect(computeOrderTotals(lines as any, [], 0, true).total).toBe(236);
+
+        const draft = buildUpcomingSyncPayload([a, b], 'regular', 'inclusive');
+        expect(draft.totalAmount).toBe(236);
+
+        const ctx = deriveTaxContext({ minimumOrderValue: 0, gstScheme: 'regular', taxType: 'inclusive' });
+        expect(retaxDraftOrder({ items: draft.itemsForFirebase }, ctx, () => 18).totalAmount).toBe(236);
+    });
+
     it('no GST when the order was billed without it', () => {
         expect(isOrderTaxEnabled({ gstScheme: 'composition', items: [] })).toBe(false);
         expect(orderLineTax({ effectiveUnitPrice: 800, mrp: 1000, quantity: 2, tax: 18, taxType: 'Exclusive' } as any, false).taxAmount).toBe(0);

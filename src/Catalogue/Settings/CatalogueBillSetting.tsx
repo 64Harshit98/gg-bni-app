@@ -975,7 +975,7 @@ const CatalogueBillSettings: React.FC = () => {
                                 )}
                             </div>
                             {freeBill ? (
-                                <span inert className="opacity-60"><Toggle checked onChange={() => {}} /></span>
+                                <span inert className="opacity-60"><Toggle checked onChange={() => { }} /></span>
                             ) : (
                                 <Toggle
                                     checked={settings.enableWatermark ?? true}
@@ -1147,7 +1147,8 @@ const CatalogueBillSettings: React.FC = () => {
                                             if (NON_RENAMABLE.includes(c.key)) return false;
                                             // Catalogue A4 has a fixed layout without an HSN column
                                             if (settings.printFormat !== 'A5') return c.key !== 'hsn';
-                                            if (c.key === 'image' || !A5_COLUMNS.includes(c.key)) return false;
+                                            if (c.key === 'image') return !!settings.enableItemImages;
+                                            if (!A5_COLUMNS.includes(c.key)) return false;
                                             return normalizeColumns(settings.pdfColumns)[c.key] || c.key === 'salePrice';
                                         }).map((c: ColDef) => (
                                             <label key={c.key} className="grid gap-1 min-w-0 text-xs font-medium text-slate-600">

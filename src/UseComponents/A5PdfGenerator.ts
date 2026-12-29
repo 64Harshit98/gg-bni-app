@@ -82,7 +82,7 @@ export const generateA5Invoice = async (
     // Tax maths / GST columns: no-GST bills drop tax like an estimate does.
     const resolvedIsEstimate = isExplicitEstimate ||
         (safeScheme !== 'COMPOSITION' && (safeTaxType === 'NONE' || safeTaxType === 'EXEMPT' || safeScheme === 'NONE' || safeScheme === 'EXEMPT'));
-    // The document itself (ESTIMATE heading, no QR / bank / terms / signature / copies).
+      // The document itself (ESTIMATE heading, no QR / bank / terms / signature).
     // An exempt tax mode under a GST scheme is still a real bill, as on A4 (SCRUM-1266) —
     // Sales saves those bills with taxType 'none', and they used to print as ESTIMATE here.
     const printAsEstimate = isExplicitEstimate || safeScheme === 'NONE' || safeScheme === 'EXEMPT';
@@ -208,7 +208,10 @@ export const generateA5Invoice = async (
             let gstText = safeScheme;
 
             if (safeScheme === "REGULAR" && data.taxType) {
-                gstText += ` (${data.taxType.toLowerCase() === "inclusive" ? "Inclusive" : "Exclusive"})`;
+                const types = new Set(
+                    data.items.map((i: any) => String(i.taxType || data.taxType).toLowerCase())
+                );
+                gstText += ` (${types.size > 1 ? "Mixed" : types.has("inclusive") ? "Inclusive" : "Exclusive"})`;
             }
 
             doc.setFont("helvetica", "bold");
@@ -490,14 +493,10 @@ export const generateA5Invoice = async (
             // Sale rate BEFORE bill discount. Catalogue rows are skipped: their taxableAmount
             // has no bill discount in it, and their `amount` includes tax.
             const grossLine = Number(item.finalPrice || item.amount || item.total || 0);
-            const isInclusive = String(item.taxType || safeTaxType).toUpperCase() === 'INCLUSIVE';
-            const savedSum = savedTaxable + savedTax;
-            const preTaxRatio = isInclusive && savedSum > 0 ? savedTaxable / savedSum : 1;
             const netUnitRate = qty > 0 ? taxableValue / qty : 0;
-            const saleUnitRate = !resolvedIsEstimate && hasSavedValues && qty > 0
-                && (data as any).isCatalogue !== true && (Number(data.billDiscount) || 0) > 0
-                ? Math.max(netUnitRate, (grossLine * preTaxRatio) / qty)
-                : netUnitRate;
+            // Catalogue rows me `amount` tax samet hota hai, isliye wahan listPrice
+            const enteredLine = (data as any).isCatalogue === true ? Number(item.listPrice || 0) * qty : grossLine;
+            const saleUnitRate = qty > 0 && enteredLine > 0 ? enteredLine / qty : netUnitRate;
 
             totalQty += qty;
             totalTaxable += taxableValue;
@@ -576,7 +575,7 @@ export const generateA5Invoice = async (
         const billPointsTotal = (isExplicitEstimate || !normalizeExtras(data.pdfExtras).pointsTotal)
             ? 0
             : processedItems.reduce((s, p) => s + (Math.round(Number(p.itemPoints)) || 0), 0);
-      const footSpan = cols.length - 1;
+        const footSpan = cols.length - 1;
         // Loyalty line (same text as before) now sits in the table as a thin row too
         const loyaltyFootText = (isExplicitEstimate || !normalizeExtras(data.pdfExtras).loyalty)
             ? ''
@@ -607,75 +606,75 @@ export const generateA5Invoice = async (
                 : []),
         ];
         const bodyRows: string[][] = processedItems.map((item, i) => {
-    const cells: Record<string, any> = {
-        sno: item.sno,
-        image: "",
-        name: nameImgs[i] ? "" : `${item.name} (${item.totalPcs} ${item.unit})`,
-        qty: item.qty,
-        price: item.rawPrice.toFixed(2),
-        salePrice: item.saleUnitRate.toFixed(2),
-        discount: isPctDiscount ? `${Number(item.discountPct.toFixed(2))}%` : fmt2(item.discountAmt),
-        taxRate: `${item.effectiveTaxRate}%`,
-        taxAmt: fmt2(item.taxAmt),
-        amount: fmt2(item.finalRowTotal),
-    };
-    return cols.map(k => String(cells[k] ?? ""));
-});
+            const cells: Record<string, any> = {
+                sno: item.sno,
+                image: "",
+                name: nameImgs[i] ? "" : `${item.name} (${item.totalPcs} ${item.unit})`,
+                qty: item.qty,
+                price: item.rawPrice.toFixed(2),
+                salePrice: item.saleUnitRate.toFixed(2),
+                discount: isPctDiscount ? `${Number(item.discountPct.toFixed(2))}%` : fmt2(item.discountAmt / (item.qty || 1)),
+                taxRate: `${item.effectiveTaxRate}%`,
+                taxAmt: fmt2(item.taxAmt),
+                amount: fmt2(item.finalRowTotal),
+            };
+            return cols.map(k => String(cells[k] ?? ""));
+        });
 
-const textW = (text: string, size: number, style: 'normal' | 'bold' = 'normal') => {
-    doc.setFont('helvetica', style);
-    doc.setFontSize(size);
-    return doc.getTextWidth(text);
-};
-const hasAnyAddOn = processedItems.some(p => p.addOnText);
-const availableW = pageWidth - 10;
+        const textW = (text: string, size: number, style: 'normal' | 'bold' = 'normal') => {
+            doc.setFont('helvetica', style);
+            doc.setFontSize(size);
+            return doc.getTextWidth(text);
+        };
+        const hasAnyAddOn = processedItems.some(p => p.addOnText);
+        const availableW = pageWidth - 10;
 
-const needW = cols.map((k, i) => {
-    if (k === 'image') return 14;
+        const needW = cols.map((k, i) => {
+            if (k === 'image') return 14;
 
-    // header words wrap ho sakte hain, par ek word beech se na toote
-    const headW = Math.max(...String(headLabel[k]).split(/\s+/).map(w => textW(w, 8)));
-    const bodyW = Math.max(0, ...bodyRows.map(r => textW(r[i], 8)));
-    let w = Math.max(headW, bodyW) + 3.5;
+            // header words wrap ho sakte hain, par ek word beech se na toote
+            const headW = Math.max(...String(headLabel[k]).split(/\s+/).map(w => textW(w, 8)));
+            const bodyW = Math.max(0, ...bodyRows.map(r => textW(r[i], 8)));
+            let w = Math.max(headW, bodyW) + 3.5;
 
-    if (k === 'name') {
-        const imgW = Math.max(0, ...nameImgs.map(img => (img ? img.widthMm + 2 : 0)));
-        w = Math.max(w, imgW, hasAnyAddOn ? 30 : 24);
-    }
-    // last column mein Grand Total (10pt bold) bhi fit hona chahiye
-    if (i === cols.length - 1) {
-        w = Math.max(w, textW(fmt2(finalTotalAmountToPrint), 10, 'bold') + 4);
-    }
-    return w;
-});
+            if (k === 'name') {
+                const imgW = Math.max(0, ...nameImgs.map(img => (img ? img.widthMm + 2 : 0)));
+                w = Math.max(w, imgW, hasAnyAddOn ? 30 : 24);
+            }
+            // last column mein Grand Total (10pt bold) bhi fit hona chahiye
+            if (i === cols.length - 1) {
+                w = Math.max(w, textW(fmt2(finalTotalAmountToPrint), 10, 'bold') + 4);
+            }
+            return w;
+        });
 
-const totalNeed = needW.reduce((s, w) => s + w, 0);
-let colWidths: number[];
+        const totalNeed = needW.reduce((s, w) => s + w, 0);
+        let colWidths: number[];
 
-if (totalNeed <= availableW) {
-    // bachi hui jagah sab flexible columns mein barabar baanto
-    const isFlex = (k: ColKey) => k !== 'sno' && k !== 'image';
-    const extra = (availableW - totalNeed) / (cols.filter(isFlex).length || 1);
-    colWidths = needW.map((w, i) => (isFlex(cols[i]) ? w + extra : w));
-} else {
-    // jagah kam hai: pehle item name wrap hoga
-    const othersW = totalNeed - needW[nameCol];
-    const nameW = Math.max(24, availableW - othersW);
-    const scale = Math.min(1, (availableW - nameW) / othersW);
-    colWidths = needW.map((w, i) => (i === nameCol ? nameW : w * scale));
-}
+        if (totalNeed <= availableW) {
+            // bachi hui jagah sab flexible columns mein barabar baanto
+            const isFlex = (k: ColKey) => k !== 'sno' && k !== 'image';
+            const extra = (availableW - totalNeed) / (cols.filter(isFlex).length || 1);
+            colWidths = needW.map((w, i) => (isFlex(cols[i]) ? w + extra : w));
+        } else {
+            // jagah kam hai: pehle item name wrap hoga
+            const othersW = totalNeed - needW[nameCol];
+            const nameW = Math.max(24, availableW - othersW);
+            const scale = Math.min(1, (availableW - nameW) / othersW);
+            colWidths = needW.map((w, i) => (i === nameCol ? nameW : w * scale));
+        }
 
-const columnStyles: Record<number, any> = {};
-cols.forEach((k, i) => {
-    columnStyles[i] = {
-        cellWidth: colWidths[i],
-        ...(k === 'name' ? { halign: 'left' } : {}),
-        ...(k === 'image' ? { halign: 'center' } : {}),
-    };
-});
+        const columnStyles: Record<number, any> = {};
+        cols.forEach((k, i) => {
+            columnStyles[i] = {
+                cellWidth: colWidths[i],
+                ...(k === 'name' ? { halign: 'left' } : {}),
+                ...(k === 'image' ? { halign: 'center' } : {}),
+            };
+        });
 
-// ================= ITEMS TABLE =================
-autoTable(doc, {
+        // ================= ITEMS TABLE =================
+        autoTable(doc, {
             startY: tableStartY,
             margin: { left: 5, right: 5, top: tableStartY },
             tableWidth: 'auto',
@@ -711,7 +710,7 @@ autoTable(doc, {
             },
             columnStyles,
             head: [cols.map(k => headLabel[k])],
-           body: bodyRows,
+            body: bodyRows,
 
             foot: [[
                 {
@@ -1072,8 +1071,8 @@ autoTable(doc, {
     }; // end drawPage
 
     // ================= RENDER PAGES =================
-    drawPage(false);
-    if (withDuplicate && !printAsEstimate) {
+       drawPage(false);
+    if (withDuplicate) {
         drawPage(true);
         if ((data as any).enableTriplicate) {
             drawPage(true);

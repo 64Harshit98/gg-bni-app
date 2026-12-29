@@ -1,4 +1,4 @@
-import type { SalesItem as OriginalSalesItem, QuantitySlab, AddOnOption } from '../../../constants/models';
+import type { SalesItem as OriginalSalesItem, QuantitySlab, AddOnOption, UnitConversion } from '../../../constants/models';
 
 // Moved verbatim from Sales.tsx (was defined inline around L36-60). Extends
 // the base SalesItem from constants/models with all the extra fields the
@@ -11,6 +11,7 @@ export interface SalesItem extends OriginalSalesItem {
     taxAmount?: number;
     taxRate?: number;
     taxType?: 'inclusive' | 'exclusive' | 'none';
+    itemTaxType?: 'inclusive' | 'exclusive' | null;
     purchasePrice: number;
     tax: number;
     itemGroupId: string;
@@ -20,7 +21,10 @@ export interface SalesItem extends OriginalSalesItem {
     barcode: string;
     restockQuantity: number;
     productId: string;
-    unit?: string;
+       unit?: string;
+    /** Alternate unit: the unit the cart shows quantity in ('box', 'gm'...). Missing = base unit. Quantity itself is always base. */
+    qtyUnit?: string;
+    unitConversion?: UnitConversion | null;
     unitMultiplier?: number;
     moq?: number;
     packetSize?: number | undefined;

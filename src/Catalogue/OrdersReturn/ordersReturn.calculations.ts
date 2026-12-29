@@ -265,7 +265,7 @@ export const computeOrderReturn = (
   });
 
   // 2. Exchange lines, taxed the way the order's own lines are
-  const exchangeTaxType = orderLineTaxType(order);
+  const fallbackTaxType = orderLineTaxType(order);
   const added: AnyLine[] = [];
   let totalExchangeValue = 0;
   let exchangeTax = 0;
@@ -276,7 +276,12 @@ export const computeOrderReturn = (
       const unit = Number(x.unitPrice) || (qty > 0 ? Number(x.amount) / qty : 0) || 0;
       const master = availableItems.find((i) => String(i.id) === String(x.originalItemId));
       const rate = Number(master?.tax ?? master?.taxRate ?? 0) || 0;
-      const split = calculateLineTax(unit * qty, exchangeTaxType, rate, taxEnabled);
+     const mode = String(master?.itemTaxType || order?.taxType || '').toLowerCase();
+const exchangeTaxType = !taxEnabled ? fallbackTaxType
+  : mode === 'exclusive' ? 'Exclusive'
+  : mode === 'inclusive' ? 'Inclusive'
+  : fallbackTaxType;
+const split = calculateLineTax(unit * qty, exchangeTaxType, rate, taxEnabled);
       totalExchangeValue += split.finalPrice;
       exchangeTax += split.taxAmount;
 
@@ -285,7 +290,8 @@ export const computeOrderReturn = (
         String(l.itemId || l.id) === String(x.originalItemId) && !l.tierId &&
         (Number(l.unitMultiplier) || 1) === 1 &&
         Math.abs(unitOf(l) - unit) < 0.005 &&
-        Math.abs(taxRateOf(l) - rate) < 0.001
+       Math.abs(taxRateOf(l) - rate) < 0.001 &&
+(!taxEnabled || String(l.taxType).toLowerCase() === exchangeTaxType.toLowerCase())
       );
       if (existing) {
         existing.quantity = Number(existing.quantity) + qty;

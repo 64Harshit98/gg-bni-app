@@ -180,7 +180,8 @@ const drawKot = (doc: jsPDF, data: InvoiceData, paperWidth: number, startY: numb
 export const generateThermalReceipt = async (
     data: InvoiceData,
     action: ACTION.DOWNLOAD | ACTION.PRINT | ACTION.BLOB,
-    paperWidthMm: 58 | 80 = 58
+    paperWidthMm: 58 | 80 = 58,
+    withDuplicate: boolean = false
 ): Promise<Blob | void> => {
     // 58mm (2-inch) or 80mm (3-inch) thermal paper — all column positions
     // below are derived from contentWidth so both sizes share one layout.
@@ -231,7 +232,6 @@ export const generateThermalReceipt = async (
     const safePos = (data.placeOfSupply || '').trim().toLowerCase();
     const isIgst = Boolean(safeCompanyState && safePos && safeCompanyState !== safePos);
 
-    let subTotal = 0;
     let totalTaxAmt = 0;
     let grossTotal = 0;
     let taxedGrossTotal = 0; // row amounts with tax kept, only to compare with the saved total
@@ -291,7 +291,6 @@ export const generateThermalReceipt = async (
             taxAmt = 0;
         }
 
-        subTotal += showTaxDetails ? taxableAmt : finalAmount;
         totalTaxAmt += taxAmt;
         grossTotal += finalAmount;
 
@@ -327,17 +326,10 @@ export const generateThermalReceipt = async (
 
         return {
             name: baseName, nameImg, addOnText: addOnPdfText, qty, rate: displayPrice, hasMrp, amount: finalAmount,
-            // Tax is listed below the items (Sub Total + CGST/SGST), so each line shows its amount before tax
-            printAmount: showTaxDetails ? taxableAmt : finalAmount,
             // Sale rate BEFORE bill discount
             saleRate: (() => {
-                const netRate = qty > 0 ? taxableAmt / qty : 0;
-                if (!hasSavedValues || qty <= 0 || !(Number(data.billDiscount) > 0)) return netRate;
                 const grossLine = Number((item as any).finalPrice || item.amount || (item as any).total || 0);
-                const isInclusive = String((item as any).taxType || safeTaxType).toUpperCase() === 'INCLUSIVE';
-                const savedTax = Number((item as any).taxAmount || 0);
-                const preTaxRatio = isInclusive ? taxableAmt / (taxableAmt + savedTax) : 1;
-                return Math.max(netRate, (grossLine * preTaxRatio) / qty);
+                return qty > 0 ? (grossLine || taxableAmt) / qty : 0;
             })(),
             discount: discountAmt,
             discountPct: (mrp * qty) > 0 ? (discountAmt / (mrp * qty)) * 100 : 0,
@@ -362,6 +354,10 @@ export const generateThermalReceipt = async (
         recompute: isEstimate,
         discountInLinesByDefault: allRowsSaved,
     });
+
+    const lineFactor = discountInLines && billDiscount > 0 && grossTotal > 0
+        ? (grossTotal + billDiscount) / grossTotal
+        : 1;
 
     // --- Customer due (same maths as the A4 bill) ---
     const advance = Number(data.advance) || 0;
@@ -431,280 +427,304 @@ export const generateThermalReceipt = async (
         (doc as any).setLineDash([]); // reset
     };
 
-    let currentY = 5;
+    // Draws one full receipt on the current page and returns where it ends
+    const drawReceipt = (isDuplicate: boolean): number => {
+        let currentY = 5;
 
-    // --- HEADER ---
-    doc.setFontSize(10);
-    doc.setFont('helvetica', 'bold');
-    doc.text(data.companyName.toUpperCase(), paperWidth / 2, currentY, { align: 'center' });
-    currentY += 6.5;
+        if (isDuplicate) {
+            doc.setFontSize(8);
+            doc.setFont('helvetica', 'bold');
+            doc.text('DUPLICATE', paperWidth / 2, currentY, { align: 'center' });
+            currentY += 4.5;
+        }
 
-    doc.setFontSize(7);
-    doc.setFont('helvetica', 'normal');
-    if (data.companyAddress) {
-        const addressLines = doc.splitTextToSize(data.companyAddress, contentWidth);
-        doc.text(addressLines, paperWidth / 2, currentY, { align: 'center' });
-        currentY += addressLines.length * LH;
-    }
-    if (data.companyContact) {
-        doc.text(`Ph: ${data.companyContact}`, paperWidth / 2, currentY, { align: 'center' });
-        currentY += LH;
-    }
+        // --- HEADER ---
 
-    if (showGstinDetails && data.companyGstin) {
+        // --- HEADER ---
+        doc.setFontSize(10);
         doc.setFont('helvetica', 'bold');
-        doc.text(`GSTIN: ${data.companyGstin}`, paperWidth / 2, currentY, { align: 'center' });
-        doc.setFont('helvetica', 'normal');
-        currentY += 3;
-    }
+        doc.text(data.companyName.toUpperCase(), paperWidth / 2, currentY, { align: 'center' });
+        currentY += 6.5;
 
-    currentY += 1;
-    drawDashedLine(currentY);
-    currentY += 3.5;
-
-    // TITLE
-    const title = isEstimate ? 'ESTIMATE' : ((safeScheme === 'COMPOSITION' || safeScheme === 'NONE') ? 'BILL OF SUPPLY' : 'TAX INVOICE');
-    doc.setFont('helvetica', 'bold');
-    doc.text(title, paperWidth / 2, currentY, { align: 'center' });
-    currentY += 1.5;
-
-    drawDashedLine(currentY);
-    currentY += 4;
-
-    // --- META INFO ---
-    doc.setFontSize(7);
-    doc.setFont('helvetica', 'normal');
-    const dateText = `Date: ${data.invoice.date}`; // e.g. "Date: 21 Dec 2026, 3:58 pm"
-    const billText = `Bill No: ${data.invoice.number}`;
-    doc.text(dateText, margin, currentY);
-    // Bill number lamba ho to next line par, taaki date se chipke nahi
-    if (doc.getTextWidth(dateText) + doc.getTextWidth(billText) + 2 > contentWidth) {
-        currentY += 3.5;
-    }
-    doc.text(billText, paperWidth - margin, currentY, { align: 'right' });
-    currentY += 3.5;
-
-    if (data.billTo?.name && data.billTo.name !== 'Cash Customer') {
-        doc.text(`Customer: ${data.billTo.name.substring(0, 20)}`, margin, currentY);
-        currentY += 3.5;
-    }
-
-    if (showGstinDetails && data.billTo?.gstin) {
-        doc.text(`GST No: ${data.billTo.gstin}`, margin, currentY);
-        currentY += 3.5;
-    }
-
-    drawDashedLine(currentY);
-    currentY += 4;
-
-    // --- ITEMS TABLE HEADER ---
-    doc.setFont('helvetica', 'bold');
-    const custom = normalizeLabels(data.pdfColumnLabels);
-    // Narrow paper: keep headings short so columns do not overlap
-    const heading = (key: ColKey, fallback: string) =>
-        custom[key]?.slice(0, key === 'qty' ? 5 : 8) || fallback;
-    doc.text(custom.name || 'Particulars', margin, currentY);
-    // Heading is "MRP" only when every row is showing its MRP; otherwise "Price"
-    const priceHeading = processedItems.length > 0 && processedItems.every((p) => p.hasMrp) ? 'MRP' : 'Price';
-    const headLabel: Record<string, string> = {
-        qty: heading('qty', 'Qty'), price: heading('price', priceHeading), salePrice: heading('salePrice', 'Rate'),
-        discount: heading('discount', 'Disc'), amount: heading('amount', 'Amount'),
-    };
-    numCols.forEach(k => doc.text(headLabel[k], colX[k], currentY, { align: 'right' }));
-    currentY += 3;
-
-    drawDashedLine(currentY);
-    currentY += 5;
-
-    // --- ITEMS ---
-    doc.setFont('helvetica', 'normal');
-
-    processedItems.forEach((item) => {
-        const nameLines = doc.splitTextToSize(item.name, nameWrapWidth);
-        const addOnLines = item.addOnText
-            ? item.addOnText.split('\n').flatMap((l: string) => doc.splitTextToSize(`+ ${l}`, nameWrapWidth))
-            : [];
-
-        const rowCells: Record<string, string> = {
-            qty: item.qty.toString(),
-            price: item.rate.toFixed(2),
-            salePrice: item.saleRate.toFixed(2),
-            discount: showPct ? `${Number(item.discountPct.toFixed(1))}%` : item.discount.toFixed(2),
-            amount: item.printAmount.toFixed(2),
-        };
-        numCols.forEach(k => doc.text(rowCells[k], colX[k], currentY, { align: 'right' }));
-
-        let rowY: number;
-        if (item.nameImg) {
-            const imgTop = currentY - 2.5;
-            doc.addImage(item.nameImg.dataUrl, 'PNG', margin, imgTop, nameWrapWidth, item.nameImg.heightMm);
-            // keep at least one text line of height, plus a small breathing gap
-            rowY = Math.max(currentY + 1, imgTop + item.nameImg.heightMm) + 1;
-        } else {
-            doc.text(nameLines, margin, currentY);
-            rowY = currentY + (nameLines.length * LH);
-        }
-
-        if (addOnLines.length > 0) {
-            doc.setFontSize(6);
-            doc.text(addOnLines, margin + 1, rowY);
-            doc.setFontSize(7);
-            rowY += addOnLines.length * 4 + 0.5;
-        }
-
-        // uniform gap between item rows so two rows never clip together
-        currentY = rowY + 3.5;
-    });
-
-        currentY += 1;
-
-    // --- TAX & TOTALS SECTION ---
-    if (Object.keys(taxBreakdown).length > 0 || billDiscount > 0 || expensesTotal !== 0 || Math.abs(roundOffAmt) > 0) {
-        // Total ke upar dashed line
-        drawDashedLine(currentY - 3);
-        currentY += 2;
-
-        const totalBeforeDiscount = subTotal + (discountInLines ? billDiscount : 0);
-        doc.text('Total :', colPrice, currentY, { align: 'right' });
-        doc.text(totalBeforeDiscount.toFixed(2), colAmount, currentY, { align: 'right' });
-        currentY += ROW;
-
-        if (billDiscount > 0) {
-            doc.text('Discount (-) :', colPrice, currentY, { align: 'right' });
-            doc.text(billDiscount.toFixed(2), colAmount, currentY, { align: 'right' });
-            currentY += ROW;
-        }
-        currentY += 1;
-    }
-
-    // Taxes
-    if (showTaxDetails) {
-        Object.keys(taxBreakdown).forEach((rate) => {
-            const tax = taxBreakdown[rate];
-            if (isIgst) {
-                doc.text(`IGST @${rate}% :`, colPrice, currentY, { align: 'right' });
-                doc.text(tax.igst.toFixed(2), colAmount, currentY, { align: 'right' });
-                currentY += ROW;
-            } else {
-                doc.text(`CGST @${(Number(rate) / 2)}% :`, colPrice, currentY, { align: 'right' });
-                doc.text(tax.cgst.toFixed(2), colAmount, currentY, { align: 'right' });
-                currentY += ROW;
-
-                doc.text(`SGST @${(Number(rate) / 2)}% :`, colPrice, currentY, { align: 'right' });
-                doc.text(tax.sgst.toFixed(2), colAmount, currentY, { align: 'right' });
-                currentY += ROW;
-            }
-        });
-    }
-
-    if (expenseRows.length > 0) {
-        expenseRows.forEach((exp) => {
-            doc.text(`${(exp.name || 'Extra').substring(0, 10)} (+) :`, colPrice, currentY, { align: 'right' });
-            doc.text(exp.amount.toFixed(2), colAmount, currentY, { align: 'right' });
-            currentY += ROW;
-        });
-    } else if (expensesTotal !== 0) {
-        doc.text(`${data.extraExpenseName?.substring(0, 10) || 'Extra'} (+) :`, colPrice, currentY, { align: 'right' });
-        doc.text(expensesTotal.toFixed(2), colAmount, currentY, { align: 'right' });
-        currentY += ROW;
-    }
-
-    if (Math.abs(roundOffAmt) > 0.009) {
-        doc.text('Round Off :', colPrice, currentY, { align: 'right' });
-        doc.text(roundOffAmt.toFixed(2), colAmount, currentY, { align: 'right' });
-        currentY += ROW;
-    }
-
-    currentY += 0.5;
-    drawDashedLine(currentY);
-    currentY += 4.5;
-
-    // GRAND TOTAL
-    doc.setFontSize(9);
-    doc.setFont('helvetica', 'bold');
-    doc.text('Grand Total :', colTotalLabel, currentY, { align: 'right' });
-    doc.text(finalRoundTotal.toFixed(2), colAmount, currentY, { align: 'right' });
-    currentY += 2;
-
-    drawDashedLine(currentY);
-    currentY += 4;
-
-    // Shown only when savings are more than the bill discount printed above
-    if (showTotalDiscount && totalDiscount - billDiscount > 0.009) {
         doc.setFontSize(7);
-        doc.text(`You Saved : ${totalDiscount.toFixed(2)}`, paperWidth / 2, currentY, { align: 'center' });
-        currentY += 4;
-    }
+        doc.setFont('helvetica', 'normal');
+        if (data.companyAddress) {
+            const addressLines = doc.splitTextToSize(data.companyAddress, contentWidth);
+            doc.text(addressLines, paperWidth / 2, currentY, { align: 'center' });
+            currentY += addressLines.length * LH;
+        }
+        if (data.companyContact) {
+            doc.text(`Ph: ${data.companyContact}`, paperWidth / 2, currentY, { align: 'center' });
+            currentY += LH;
+        }
 
-    // --- CUSTOMER DUE ---
-    if (dueRows.length > 0) {
-        doc.setFontSize(8);
-        dueRows.forEach((r) => {
-            doc.setFont('helvetica', r.bold ? 'bold' : 'normal');
-            doc.text(r.label, colTotalLabel, currentY, { align: 'right' });
-            doc.text(r.value.toFixed(2), colAmount, currentY, { align: 'right' });
-            currentY += 4;
-        });
-        currentY += 0.5;
+        if (showGstinDetails && data.companyGstin) {
+            doc.setFont('helvetica', 'bold');
+            doc.text(`GSTIN: ${data.companyGstin}`, paperWidth / 2, currentY, { align: 'center' });
+            doc.setFont('helvetica', 'normal');
+            currentY += 3;
+        }
+
+        currentY += 1;
+        drawDashedLine(currentY);
+        currentY += 3.5;
+
+        // TITLE
+        const title = isEstimate ? 'ESTIMATE' : ((safeScheme === 'COMPOSITION' || safeScheme === 'NONE') ? 'BILL OF SUPPLY' : 'TAX INVOICE');
+        doc.setFont('helvetica', 'bold');
+        doc.text(title, paperWidth / 2, currentY, { align: 'center' });
+        currentY += 1.5;
+
         drawDashedLine(currentY);
         currentY += 4;
-    }
 
-    // --- LOYALTY POINTS ---
-    if (loyaltyLine) {
+        // --- META INFO ---
         doc.setFontSize(7);
         doc.setFont('helvetica', 'normal');
-        const lines = doc.splitTextToSize(loyaltyLine, contentWidth);
-        doc.text(lines, margin, currentY);
-        currentY += (lines.length * 3) + 2;
-    }
-
-    // --- PAYMENT QR ---
-    if (billQr) {
-        doc.addImage(billQr.image, 'PNG', (paperWidth - qrSize) / 2, currentY, qrSize, qrSize, undefined, 'FAST');
-        currentY += qrSize + 4.5;
-        doc.setFontSize(7);
-        doc.setFont('helvetica', 'bold');
-        doc.text(scanToPayLabel(billQr.amount), paperWidth / 2, currentY, { align: 'center' });
-        doc.setFont('helvetica', 'normal');
-        currentY += 6;
-    }
-
-    // --- NARRATION ---
-    if (data.narration) {
-        doc.setFontSize(7);
-        doc.setFont('helvetica', 'normal');
-        doc.text('Remarks:', margin, currentY);
+        const dateText = `Date: ${data.invoice.date}`; // e.g. "Date: 21 Dec 2026, 3:58 pm"
+        const billText = `Bill No: ${data.invoice.number}`;
+        doc.text(dateText, margin, currentY);
+        // Bill number lamba ho to next line par, taaki date se chipke nahi
+        if (doc.getTextWidth(dateText) + doc.getTextWidth(billText) + 2 > contentWidth) {
+            currentY += 3.5;
+        }
+        doc.text(billText, paperWidth - margin, currentY, { align: 'right' });
         currentY += 3.5;
-        const narrationLines = doc.splitTextToSize(data.narration, contentWidth);
-        doc.text(narrationLines, margin, currentY);
-        currentY += (narrationLines.length * 3) + 2;
+
+        if (data.billTo?.name && data.billTo.name !== 'Cash Customer') {
+            doc.text(`Customer: ${data.billTo.name.substring(0, 20)}`, margin, currentY);
+            currentY += 3.5;
+        }
+
+        if (showGstinDetails && data.billTo?.gstin) {
+            doc.text(`GST No: ${data.billTo.gstin}`, margin, currentY);
+            currentY += 3.5;
+        }
+
+        drawDashedLine(currentY);
+        currentY += 4;
+
+        // --- ITEMS TABLE HEADER ---
+        doc.setFont('helvetica', 'bold');
+        const custom = normalizeLabels(data.pdfColumnLabels);
+        // Narrow paper: keep headings short so columns do not overlap
+        const heading = (key: ColKey, fallback: string) =>
+            custom[key]?.slice(0, key === 'qty' ? 5 : 8) || fallback;
+        doc.text(custom.name || 'Particulars', margin, currentY);
+        // Heading is "MRP" only when every row is showing its MRP; otherwise "Price"
+        const priceHeading = processedItems.length > 0 && processedItems.every((p) => p.hasMrp) ? 'MRP' : 'Price';
+        const headLabel: Record<string, string> = {
+            qty: heading('qty', 'Qty'), price: heading('price', priceHeading), salePrice: heading('salePrice', 'Rate'),
+            discount: heading('discount', 'Disc'), amount: heading('amount', 'Amount'),
+        };
+        numCols.forEach(k => doc.text(headLabel[k], colX[k], currentY, { align: 'right' }));
+        currentY += 3;
+
+        drawDashedLine(currentY);
+        currentY += 5;
+
+        // --- ITEMS ---
+        doc.setFont('helvetica', 'normal');
+
+        processedItems.forEach((item) => {
+            const nameLines = doc.splitTextToSize(item.name, nameWrapWidth);
+            const addOnLines = item.addOnText
+                ? item.addOnText.split('\n').flatMap((l: string) => doc.splitTextToSize(`+ ${l}`, nameWrapWidth))
+                : [];
+
+            const rowCells: Record<string, string> = {
+                qty: item.qty.toString(),
+                price: item.rate.toFixed(2),
+                salePrice: item.saleRate.toFixed(2),
+                discount: showPct ? `${Number(item.discountPct.toFixed(1))}%` : (item.discount / (item.qty || 1)).toFixed(2),
+                amount: (item.amount * lineFactor).toFixed(2),
+            };
+            numCols.forEach(k => doc.text(rowCells[k], colX[k], currentY, { align: 'right' }));
+
+            let rowY: number;
+            if (item.nameImg) {
+                const imgTop = currentY - 2.5;
+                doc.addImage(item.nameImg.dataUrl, 'PNG', margin, imgTop, nameWrapWidth, item.nameImg.heightMm);
+                // keep at least one text line of height, plus a small breathing gap
+                rowY = Math.max(currentY + 1, imgTop + item.nameImg.heightMm) + 1;
+            } else {
+                doc.text(nameLines, margin, currentY);
+                rowY = currentY + (nameLines.length * LH);
+            }
+
+            if (addOnLines.length > 0) {
+                doc.setFontSize(6);
+                doc.text(addOnLines, margin + 1, rowY);
+                doc.setFontSize(7);
+                rowY += addOnLines.length * 4 + 0.5;
+            }
+
+            // uniform gap between item rows so two rows never clip together
+            currentY = rowY + 3.5;
+        });
+
+        currentY += 1;
+
+        // --- TAX & TOTALS SECTION ---
+        if (Object.keys(taxBreakdown).length > 0 || billDiscount > 0 || expensesTotal !== 0 || Math.abs(roundOffAmt) > 0) {
+            // Total ke upar dashed line
+            drawDashedLine(currentY - 3);
+            currentY += 2;
+
+            const totalBeforeDiscount = grossTotal + (discountInLines ? billDiscount : 0);
+            doc.text('Total :', colPrice, currentY, { align: 'right' });
+            doc.text(totalBeforeDiscount.toFixed(2), colAmount, currentY, { align: 'right' });
+            currentY += ROW;
+
+            if (billDiscount > 0) {
+                doc.text('Discount (-) :', colPrice, currentY, { align: 'right' });
+                doc.text(billDiscount.toFixed(2), colAmount, currentY, { align: 'right' });
+                currentY += ROW;
+            }
+            currentY += 1;
+        }
+
+        // Taxes
+        if (showTaxDetails) {
+            Object.keys(taxBreakdown).forEach((rate) => {
+                const tax = taxBreakdown[rate];
+                if (isIgst) {
+                    doc.text(`IGST @${rate}% :`, colPrice, currentY, { align: 'right' });
+                    doc.text(tax.igst.toFixed(2), colAmount, currentY, { align: 'right' });
+                    currentY += ROW;
+                } else {
+                    doc.text(`CGST @${(Number(rate) / 2)}% :`, colPrice, currentY, { align: 'right' });
+                    doc.text(tax.cgst.toFixed(2), colAmount, currentY, { align: 'right' });
+                    currentY += ROW;
+
+                    doc.text(`SGST @${(Number(rate) / 2)}% :`, colPrice, currentY, { align: 'right' });
+                    doc.text(tax.sgst.toFixed(2), colAmount, currentY, { align: 'right' });
+                    currentY += ROW;
+                }
+            });
+        }
+
+        if (expenseRows.length > 0) {
+            expenseRows.forEach((exp) => {
+                doc.text(`${(exp.name || 'Extra').substring(0, 10)} (+) :`, colPrice, currentY, { align: 'right' });
+                doc.text(exp.amount.toFixed(2), colAmount, currentY, { align: 'right' });
+                currentY += ROW;
+            });
+        } else if (expensesTotal !== 0) {
+            doc.text(`${data.extraExpenseName?.substring(0, 10) || 'Extra'} (+) :`, colPrice, currentY, { align: 'right' });
+            doc.text(expensesTotal.toFixed(2), colAmount, currentY, { align: 'right' });
+            currentY += ROW;
+        }
+
+        if (Math.abs(roundOffAmt) > 0.009) {
+            doc.text('Round Off :', colPrice, currentY, { align: 'right' });
+            doc.text(roundOffAmt.toFixed(2), colAmount, currentY, { align: 'right' });
+            currentY += ROW;
+        }
+
+        currentY += 0.5;
+        drawDashedLine(currentY);
+        currentY += 4.5;
+
+        // GRAND TOTAL
+        doc.setFontSize(9);
+        doc.setFont('helvetica', 'bold');
+        doc.text('Grand Total :', colTotalLabel, currentY, { align: 'right' });
+        doc.text(finalRoundTotal.toFixed(2), colAmount, currentY, { align: 'right' });
+        currentY += 2;
+
+        drawDashedLine(currentY);
+        currentY += 4;
+
+
+        // --- CUSTOMER DUE ---
+        if (dueRows.length > 0) {
+            doc.setFontSize(8);
+            dueRows.forEach((r) => {
+                doc.setFont('helvetica', r.bold ? 'bold' : 'normal');
+                doc.text(r.label, colTotalLabel, currentY, { align: 'right' });
+                doc.text(r.value.toFixed(2), colAmount, currentY, { align: 'right' });
+                currentY += 4;
+            });
+            currentY += 0.5;
+            drawDashedLine(currentY);
+            currentY += 4;
+        }
+
+        // --- LOYALTY POINTS ---
+        if (loyaltyLine) {
+            doc.setFontSize(7);
+            doc.setFont('helvetica', 'normal');
+            const lines = doc.splitTextToSize(loyaltyLine, contentWidth);
+            doc.text(lines, margin, currentY);
+            currentY += (lines.length * 3) + 2;
+        }
+        // --- YOU SAVED: always the last line above the QR ---
+        if (showTotalDiscount && totalDiscount - billDiscount > 0.009) {
+            doc.setFontSize(7);
+            doc.setFont('helvetica', 'bold'); // loyalty sets normal, so set bold again
+            doc.text(`You Saved : ${totalDiscount.toFixed(2)}`, paperWidth / 2, currentY, { align: 'center' });
+            currentY += 3;
+        }
+        // --- PAYMENT QR ---
+        if (billQr) {
+            doc.addImage(billQr.image, 'PNG', (paperWidth - qrSize) / 2, currentY, qrSize, qrSize, undefined, 'FAST');
+            currentY += qrSize + 4.5;
+            doc.setFontSize(7);
+            doc.setFont('helvetica', 'bold');
+            doc.text(scanToPayLabel(billQr.amount), paperWidth / 2, currentY, { align: 'center' });
+            doc.setFont('helvetica', 'normal');
+            currentY += 6;
+        }
+
+        // --- NARRATION ---
+        if (data.narration) {
+            doc.setFontSize(7);
+            doc.setFont('helvetica', 'normal');
+            doc.text('Remarks:', margin, currentY);
+            currentY += 3.5;
+            const narrationLines = doc.splitTextToSize(data.narration, contentWidth);
+            doc.text(narrationLines, margin, currentY);
+            currentY += (narrationLines.length * 3) + 2;
+        }
+
+        // --- LEFT-ALIGNED FOOTER TERMS ---
+        doc.setFontSize(6);
+        doc.setFont('helvetica', 'normal');
+        if (!isEstimate) {
+            const termsLines = doc.splitTextToSize(data.terms || 'E.&O.E.', contentWidth);
+            doc.text(termsLines, margin, currentY);
+            currentY += (termsLines.length * LH) + 5;
+        }
+
+        // Final Greetings
+        doc.setFont('helvetica', 'bold');
+        doc.text('THANK YOU   Visit Again', paperWidth / 2, currentY, { align: 'center' });
+        currentY += 4;
+
+        // Branding
+        doc.setFontSize(5);
+        doc.setFont('helvetica', 'normal');
+        doc.text('Powered by SELLAR.IN', paperWidth / 2, currentY, { align: 'center' });
+
+        return currentY;
+    }; // end drawReceipt
+
+    const receiptEndY = drawReceipt(false);
+
+    if (withDuplicate) {
+        const duplicateCopies = data.enableTriplicate ? 2 : 1;
+        for (let i = 0; i < duplicateCopies; i++) {
+            doc.addPage([paperWidth, calculatedHeight], 'portrait');
+            drawReceipt(true);
+        }
     }
-
-    // --- LEFT-ALIGNED FOOTER TERMS ---
-    doc.setFontSize(6);
-    doc.setFont('helvetica', 'normal');
-    if (!isEstimate) {
-        const termsLines = doc.splitTextToSize(data.terms || 'E.&O.E.', contentWidth);
-        doc.text(termsLines, margin, currentY);
-        currentY += (termsLines.length * LH) + 5;
-    }
-
-    // Final Greetings
-    doc.setFont('helvetica', 'bold');
-    doc.text('THANK YOU   Visit Again', paperWidth / 2, currentY, { align: 'center' });
-    currentY += 4;
-
-    // Branding
-    doc.setFontSize(5);
-    doc.setFont('helvetica', 'normal');
-    doc.text('Powered by SELLAR.IN', paperWidth / 2, currentY, { align: 'center' });
 
     // --- STAMP WATERMARK ON EVERY PAGE ---
     // Thermal receipt is one continuous page, so center the watermark on the
     // content actually printed (currentY) instead of the estimated page height.
     if (shouldDrawWatermark((data as any).enableWatermark)) {
-        const actualHeight = Math.min(calculatedHeight, currentY + 6);
+        const actualHeight = Math.min(calculatedHeight, receiptEndY + 6);
         const totalPages = (doc as any).getNumberOfPages();
         for (let i = 1; i <= totalPages; i++) {
             doc.setPage(i);

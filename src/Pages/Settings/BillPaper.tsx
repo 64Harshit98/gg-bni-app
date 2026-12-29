@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { resolveVisibleColumns, resolveThermalColumns, normalizeExtras, normalizeLabels, applyColumnLabels, A5_COLUMNS, type ColKey, type PdfColumns, type PdfExtras, type PdfColumnLabels } from '../../Pages/utils/invcoiceColumns';
+import { normalizeColumns, resolveVisibleColumns, resolveThermalColumns, normalizeExtras, normalizeLabels, applyColumnLabels, A5_COLUMNS, type ColKey, type PdfColumns, type PdfExtras, type PdfColumnLabels } from '../../Pages/utils/invcoiceColumns';
 import { shouldDrawWatermark } from '../../Components/pdfWatermark';
 
 // Sample bill drawn with the same layouts as the real printed bills. Used by the
@@ -100,7 +100,7 @@ export const ScaledPaper: React.FC<{ width: number; children: React.ReactNode }>
 // ───── Bill paper (same layouts as the real printed bills) ─────
 const PAPER = 'relative bg-white text-black font-[Arial,Helvetica,sans-serif] text-[11px] leading-[1.35] p-3.5 overflow-hidden [&_table]:w-full [&_table]:border-collapse';
 const WM = 'absolute inset-0 z-0 grid place-items-center text-[100px] font-bold text-black/[0.06] -rotate-[40deg] pointer-events-none select-none';
-const WM_THERMAL = 'absolute inset-x-0 top-[22%] z-0 grid place-items-center text-[34px] font-bold text-black/[0.08] -rotate-[40deg] pointer-events-none select-none';
+const WM_THERMAL = 'absolute inset-0 z-0 grid place-items-center text-[34px] font-bold text-black/[0.08] -rotate-[40deg] pointer-events-none select-none';
 const GRID_C = 'border border-black px-1 py-1.5 text-center';
 const GRID_L = 'border border-black px-1 py-1.5 text-left';
 const GRID_R = 'border border-black px-1 py-1.5 text-right';
@@ -154,73 +154,106 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
 
     // ── THERMAL 58 / 80 ──
     if (f === 'THERMAL58' || f === 'THERMAL80') {
+        const tcols = resolveThermalColumns(settings.thermalColumns, { paperWidth: f === 'THERMAL80' ? 80 : 58, hasZeroMrp: false });
+        const custom = normalizeLabels(settings.columnLabels);
+        const HEAD: Record<string, string> = {
+            name: custom.name || 'Particulars',
+            qty: custom.qty?.slice(0, 5) || 'Qty',
+            price: custom.price?.slice(0, 8) || 'MRP',
+            salePrice: custom.salePrice?.slice(0, 8) || 'Rate',
+            discount: custom.discount?.slice(0, 8) || 'Disc',
+            amount: custom.amount?.slice(0, 8) || 'Amount',
+        };
+        const cell = (k: ColKey, i: (typeof SAMPLE_ITEMS)[0]): React.ReactNode => {
+            switch (k) {
+                case 'name': return i.name;
+                case 'qty': return i.qty;
+                case 'price': return i.rate.toFixed(2);
+                case 'salePrice': return i.sale.toFixed(2);
+                case 'discount': return pct
+                    ? `${Number(((i.disc / (i.rate * i.qty)) * 100).toFixed(1))}%`
+                    : (i.disc / i.qty).toFixed(2);
+                case 'amount': return i.amount.toFixed(2);
+                default: return '';
+            }
+        };
+        const saved = SAMPLE_ITEMS.reduce((s, i) => s + i.disc, 0);
+        const totalQty = SAMPLE_ITEMS.reduce((s, i) => s + i.qty, 0);
+        const row = 'flex justify-between gap-2';
+
         return (
-            <div className={`${PAPER} !p-2`} style={{ width: PAPER_W[f] }}>
-                {showWatermark && <div className={WM_THERMAL}>SELLAR.IN</div>}
-                <div className="text-center font-bold text-[15px]">{name}</div>
-                {business.address && <div className="text-center">{business.address}</div>}
-                {phone && <div className="text-center">Ph: {phone}</div>}
-                {business.gstin && <div className="text-center">GSTIN: {business.gstin}</div>}
-                <div className="text-center font-bold mt-1">{title}</div>
-                <div className="flex justify-between gap-1">
-                    <span>Date: {today.split(',')[0]}</span><span>Bill No: INV-128</span>
+            <div className={`${PAPER} !p-2 !text-[9.3px]`} style={{ width: PAPER_W[f] }}>
+                <div className="relative">
+                    {showWatermark && <div className={WM_THERMAL}>SELLAR.IN</div>}
+                    <div className="text-center font-bold text-[13.3px]">{name.toUpperCase()}</div>
+                    {business.address && <div className="text-center">{business.address}</div>}
+                    {phone && <div className="text-center">Ph: {phone}</div>}
+                    {business.gstin && <div className="text-center font-bold">GSTIN: {business.gstin}</div>}
+                    <hr className={TH_HR} />
+                    <div className="text-center font-bold">{title}</div>
+                    <hr className={TH_HR} />
+                    <div className="flex flex-wrap justify-between gap-x-2">
+                        <span>Date: {today}</span><span className="ml-auto">Bill No: INV-128</span>
+                    </div>
+                    <div>Customer: Priya Sharma</div>
+                    <hr className={TH_HR} />
+                    <table>
+                        <thead>
+                            <tr>{tcols.map(k => <th key={k} className={k === 'name' ? 'text-left' : 'text-right'}>{HEAD[k]}</th>)}</tr>
+                        </thead>
+                        <tbody>
+                            <tr><td colSpan={tcols.length}><hr className={TH_HR} /></td></tr>
+                            {SAMPLE_ITEMS.map(i => (
+                                <tr key={i.name}>
+                                    {tcols.map(k => <td key={k} className={`py-1 align-top ${k === 'name' ? 'text-left' : 'text-right'}`}>{cell(k, i)}</td>)}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                    <hr className={TH_HR} />
+                    <div className={`${row} font-bold text-[12px]`}><span className="ml-auto">Grand Total :</span><span>{SAMPLE_TOTAL.toFixed(2)}</span></div>
+                    <hr className={TH_HR} />
+                    {extras.balance && (
+                        <div className="text-[10.7px]">
+                            <div className={row}><span className="ml-auto">Previous Bal. :</span><span>250.00</span></div>
+                            <div className={`${row} font-bold`}><span className="ml-auto">Total Due :</span><span>250.00</span></div>
+                            <hr className={TH_HR} />
+                        </div>
+                    )}
+                    {extras.loyalty && <div>Loyalty points earned on this bill : 13 · Total points : 140</div>}
+                    {extras.totalDiscount && <div className="text-center font-bold">You Saved : {saved.toFixed(2)}</div>}
+                    {thermalQr}
+                    <div className="whitespace-pre-line text-[8px]">{terms || 'E.&O.E.'}</div>
+                    <div className="text-center font-bold text-[8px] mt-3">THANK YOU &nbsp; Visit Again</div>
+                    <div className="text-center text-[6.7px]">Powered by SELLAR.IN</div>
                 </div>
-                <div>Customer: Priya Sharma</div>
-                <hr className={TH_HR} />
-                {(() => {
-                    const tcols = resolveThermalColumns(settings.thermalColumns, { paperWidth: f === 'THERMAL80' ? 80 : 58, hasZeroMrp: false });
-                    const custom = normalizeLabels(settings.columnLabels);
-                    const HEAD: Record<string, string> = {
-                        name: custom.name || 'Particulars',
-                        qty: custom.qty?.slice(0, 5) || 'Qty',
-                        price: custom.price?.slice(0, 8) || 'MRP',
-                        salePrice: custom.salePrice?.slice(0, 8) || 'Rate',
-                        discount: custom.discount?.slice(0, 8) || 'Disc',
-                        amount: custom.amount?.slice(0, 8) || 'Amount',
-                    };
-                    const cell = (k: ColKey, i: (typeof SAMPLE_ITEMS)[0]): React.ReactNode => {
-                        switch (k) {
-                            case 'name': return i.name;
-                            case 'qty': return i.qty;
-                            case 'price': return money(i.rate);
-                            case 'salePrice': return money(i.sale);
-                            case 'discount': return disc(i);
-                            case 'amount': return money(i.amount);
-                            default: return '';
-                        }
-                    };
-                    return (
-                        <table className="[&_td]:py-0.5 [&_th]:py-0.5 [&_th]:text-left [&_td]:text-left">
-                            <thead>
-                                <tr>{tcols.map(k => <th key={k} className={k === 'name' ? '' : '!text-right'}>{HEAD[k]}</th>)}</tr>
-                            </thead>
-                            <tbody>
-                                {SAMPLE_ITEMS.map(i => (
-                                    <tr key={i.name}>
-                                        {tcols.map(k => <td key={k} className={k === 'name' ? '' : '!text-right'}>{cell(k, i)}</td>)}
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    );
-                })()}
-                <hr className={TH_HR} />
-                {extras.totalDiscount && (
-                    <div className="flex justify-between"><span>Total Disc. (incl.) :</span><span>{money(141)}</span></div>
-                )}
-                <div className="text-right font-bold">Total : {money(SAMPLE_TOTAL)}</div>
-                <hr className={TH_HR} />
-                {thermalQr}
-                {extras.balance && (
-                    <>
-                        <div className="flex justify-between"><span>Previous Bal. :</span><span>250.00</span></div>
-                        <div className="flex justify-between font-bold"><span>Total Due :</span><span>250.00</span></div>
+
+                {settings.enableKot && (
+                    <div className="mt-6">
+                        {!settings.printerAutoCut && (
+                            <div className="flex items-center gap-1 text-[8px] mb-10">
+                                <span className="flex-1 border-t border-dashed border-black" />
+                                cut here
+                                <span className="flex-1 border-t border-dashed border-black" />
+                            </div>
+                        )}
+                        <div className="text-center font-bold text-[18.7px]">KOT</div>
+                        <div className="text-center">Kitchen Order Ticket</div>
                         <hr className={TH_HR} />
-                    </>
+                        <div className="flex flex-wrap justify-between gap-x-2 text-[10.7px]">
+                            <b>Bill No: INV-128</b><span className="ml-auto">{today}</span>
+                        </div>
+                        <div className="text-[10.7px]">Customer: Priya Sharma</div>
+                        <hr className={TH_HR} />
+                        <div className={`${row} font-bold text-[10.7px]`}><span>Item</span><span>Qty</span></div>
+                        <hr className={TH_HR} />
+                        {SAMPLE_ITEMS.map(i => (
+                            <div key={i.name} className={`${row} font-bold text-[13.3px] py-2`}><span>{i.name}</span><span>{i.qty}</span></div>
+                        ))}
+                        <hr className={TH_HR} />
+                        <div className={`${row} font-bold text-[10.7px]`}><span>Items: {SAMPLE_ITEMS.length}</span><span>Total Qty: {totalQty}</span></div>
+                    </div>
                 )}
-                {terms && <div className="whitespace-pre-line">{terms}</div>}
-                <div className="text-center font-bold mt-1.5">THANK YOU Visit Again</div>
-                <div className="text-center">Powered by SELLAR.IN</div>
             </div>
         );
     }
@@ -248,19 +281,23 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
                     </div>
                 </div>
                 <div className="grid grid-cols-3 border border-black mt-3 [&>div]:p-2 [&>div]:border-r [&>div]:border-black [&>div]:min-h-[90px] [&>div:last-child]:border-r-0">
-                    <div><b>INVOICE DETAILS</b><br /><b>Invoice No : INV-128<br />Date : {today}</b></div>
+                    <div><b>INVOICE DETAILS</b><br /><b>Invoice No : INV-128<br />Date : {today}<br />Place : New Delhi</b></div>
                     <div><b>BILLED TO<br /><br />Priya Sharma<br />Phone : 9811024567</b></div>
                     <div><b>SHIPPED TO<br /><br />Priya Sharma<br />Phone : 9811024567</b></div>
                 </div>
                 {(() => {
-                    const cols = resolveVisibleColumns(settings.pdfColumns, { showTaxColumns: true, showImages: false, hasZeroMrp: false, allowed: A5_COLUMNS });
+                    const cols = resolveVisibleColumns(
+                        { ...normalizeColumns(settings.pdfColumns), image: showPhotos },
+                        { showTaxColumns: true, showImages: showPhotos, hasZeroMrp: false, allowed: A5_COLUMNS },
+                    );
                     const HEAD = applyColumnLabels({
-                        sno: 'S. No.', name: 'Product', qty: 'Qty.', price: 'Price', salePrice: 'Sale Price',
+                        sno: 'S. No.', image: 'Image', name: 'Product', qty: 'Qty.', price: 'Price', salePrice: 'Sale Price',
                         discount: 'Discount', taxRate: 'GST (%)', taxAmt: 'GST Amt', amount: 'Amount',
                     }, settings.columnLabels);
                     const cell = (k: ColKey, i: (typeof SAMPLE_ITEMS)[0], n: number): React.ReactNode => {
                         switch (k) {
                             case 'sno': return n + 1;
+                            case 'image': return <span className="inline-block w-10 h-10 bg-gray-200 rounded-sm align-middle" />;
                             case 'name': return i.name;
                             case 'qty': return i.qty;
                             case 'price': return money(i.rate);
@@ -289,6 +326,12 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
                                     <td colSpan={cols.length - 1} className={`${GRID_R} font-bold text-sm`}>GRAND TOTAL</td>
                                     <td className={`${GRID_C} font-bold text-sm`}>{money(SAMPLE_TOTAL)}</td>
                                 </tr>
+                                {extras.pointsTotal && (
+                                    <tr><td colSpan={cols.length} className={`${GRID_L} font-bold`}>Total Points Earned : 15</td></tr>
+                                )}
+                                {extras.loyalty && (
+                                    <tr><td colSpan={cols.length} className={GRID_L}>Loyalty points earned on this bill : 13 · Total points : 140</td></tr>
+                                )}
                             </tbody>
                         </table>
                     );
@@ -310,7 +353,7 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
                     <div className="text-center">{sig}<div className="font-bold">Authorised Sign</div></div>
                 </div>
                 <div className="flex justify-end mt-4 pt-2.5 border-t border-neutral-300">
-                    <div className="text-right">Powered by <b className="text-blue-700 underline">SELLAR.IN</b><br />Made with pride in India</div>
+                    <div className="text-right">Powered by <b className="text-blue-700 underline">SELLAR.IN</b><br />Made with love for a dukandar, by a dukandar</div>
                 </div>
             </div>
         );
@@ -330,7 +373,7 @@ export const BillPaper: React.FC<{ business: BusinessInfoData; settings: BillSet
                     {phone && <div>Phone : {phone}</div>}
                     {business.gstin && (
                         <div className={`font-bold mt-1 ${gstinBad ? 'outline outline-2 outline-blue-600 text-amber-700' : ''}`}>
-                            GSTIN : {business.gstin}
+                            GSTIN : {business.gstin} &nbsp; GST Type : REGULAR (Exclusive)
                         </div>
                     )}
                 </div>

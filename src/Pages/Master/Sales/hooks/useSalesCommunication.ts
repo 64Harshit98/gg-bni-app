@@ -168,6 +168,7 @@ export const useSalesCommunication = ({
                 discount1Percent: d1Pct,   // NEW
                 discount2Percent: d2Pct,   // NEW
                 amount: itemAmount,
+                taxType: resolvedTaxType,
                 taxAmount: item.taxAmount || 0,
                 taxableAmount: item.taxableAmount || 0,
                 imageBase64,

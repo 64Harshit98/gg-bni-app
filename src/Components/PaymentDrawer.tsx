@@ -168,6 +168,7 @@ interface PaymentDrawerProps {
     partyOffer?: { tone: 'info' | 'applied' | 'warn'; text: string; actionLabel: string; onAction: () => void } | null;
     // Tax se pehle ka asli amount (round off ke bina) — Sub total row isi se banta hai
     taxableSubtotal?: number;
+    isMixedTax?: boolean;
     /** Show loyalty points (earn + redeem). Only POS sale bills pass this; also needs Loyalty settings on. */
     enableLoyalty?: boolean;
     /** Edit mode: what the bill being edited already did to points, so its redeemed points count as available. */
@@ -494,7 +495,8 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
     onPartyInput,
     partyOffer,
     taxableSubtotal,
-    enableLoyalty = false,
+isMixedTax = false,
+enableLoyalty = false,
     initialLoyalty = null,
     loyaltyNoEarn = false,
     excludeBillId,
@@ -1625,7 +1627,7 @@ const PaymentDrawer: React.FC<PaymentDrawerProps> = ({
         </div>
     ) : null;
 
-    const taxModeLabel = taxMode.charAt(0).toUpperCase() + taxMode.slice(1);
+   const taxModeLabel = isMixedTax ? 'Mixed' : taxMode.charAt(0).toUpperCase() + taxMode.slice(1);
     // Asli taxable amount se banao (round off nahi judta). Bill discount lage to usi ratio me ghatao.
     const subTotalValue = taxableSubtotal !== undefined
         ? Math.max(0, taxableSubtotal * (billTotal > 0 ? Math.max(0, (billTotal - discount) / billTotal) : 1))

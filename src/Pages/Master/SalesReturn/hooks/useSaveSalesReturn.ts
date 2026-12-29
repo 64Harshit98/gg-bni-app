@@ -23,7 +23,7 @@ import {
 import { isBillUnpaid, splitReturnBalance } from '../../../../shared/calculations/returnBalance';
 import type { SalesData, TransactionItem, ExchangeItem } from '../salesReturn.types';
 import type { Item } from '../../../../constants/models';
-import { addOnStockToRestore, roundQty } from '../../../../constants/models';
+import { addOnStockToRestore, roundQty, resolveLineTaxType } from '../../../../constants/models';
 import { calcReturnReversal, readSaleLoyalty, writeLoyaltyInBatch } from '../../../../lib/loyalty';
 import { linePoints } from '../../../../lib/itemPoints';
 import { notify, inr } from '../../../../lib/notify';
@@ -212,8 +212,13 @@ export const useSaveSalesReturn = ({
                 // must NOT be folded into the remaining units' line, or the new price is
                 // silently discarded and the whole quantity ends up billed at the old
                 // rate. When the price differs, keep it as its own distinct line instead.
-                const priceMatchesExisting = existingItem &&
-                    Math.abs(Number(existingItem._effectiveUnitPrice ?? existingItem.unitPrice ?? 0) - Number(exchangeItem.unitPrice)) < 0.01;
+                const exchangeTaxMode = resolveLineTaxType(
+    availableItems.find(i => i.id === exchangeItem.originalItemId) ?? {},
+    effectiveTaxMode
+);
+const priceMatchesExisting = existingItem &&
+    (effectiveTaxMode === 'none' || (existingItem.taxType || effectiveTaxMode) === exchangeTaxMode) &&
+    Math.abs(Number(existingItem._effectiveUnitPrice ?? existingItem.unitPrice ?? 0) - Number(exchangeItem.unitPrice)) < 0.01;
 
                 if (existingItem && priceMatchesExisting) {
                     existingItem.quantity = roundQty(Number(existingItem.quantity) + Number(exchangeItem.quantity));
@@ -223,7 +228,8 @@ export const useSaveSalesReturn = ({
                     const lineTotal = unitPrice * exchangeItem.quantity;
 
                     const itemTaxRate = (itemMaster?.tax !== undefined) ? Number(itemMaster.tax) : currentTaxRate;
-                    const { lineBase, lineTax } = calculateExchangeLineTax(lineTotal, itemTaxRate, effectiveTaxMode);
+                    const lineTaxMode = resolveLineTaxType(itemMaster ?? {}, effectiveTaxMode);
+const { lineBase, lineTax } = calculateExchangeLineTax(lineTotal, itemTaxRate, lineTaxMode);
 
                     // Distinct map key when an existing (different-priced) line for this
                     // same product is already present, so this new-priced batch gets its
@@ -239,7 +245,7 @@ export const useSaveSalesReturn = ({
                         quantity: exchangeItem.quantity,
                         discount: exchangeItem.discount || 0,
                         discountPercentage: exchangeItem.discount || 0,
-                        finalPrice: effectiveTaxMode === 'exclusive' ? lineBase + lineTax : lineTotal,
+                      finalPrice: lineTaxMode === 'exclusive' ? lineBase + lineTax : lineTotal,
                         amount: lineTotal,
                         unitPrice: unitPrice,
                         purchasePrice: itemMaster?.purchasePrice || 0,
@@ -247,7 +253,7 @@ export const useSaveSalesReturn = ({
                         taxRate: itemTaxRate,
                         taxAmount: lineTax,
                         taxableAmount: lineBase,
-                        taxType: effectiveTaxMode,
+                       taxType: lineTaxMode,
                         itemGroupId: itemMaster?.itemGroupId || '',
                         stock: 0,
                         barcode: itemMaster?.barcode || '',

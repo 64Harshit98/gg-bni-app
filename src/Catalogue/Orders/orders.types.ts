@@ -24,8 +24,9 @@ export interface OrderItem {
     unitPrice?: number;
     moq?: number;
     itemId?: string;
-    taxType?: string;
-    effectiveUnitPrice?: number;
+   taxType?: string;
+itemTaxType?: 'inclusive' | 'exclusive' | null;
+effectiveUnitPrice?: number;
     customPrice?: number;
     taxRate?: number;
     taxableAmount?: number; // <-- Add this

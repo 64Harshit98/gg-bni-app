@@ -40,7 +40,7 @@ import { useCustomerPricing, type CustomerPriceOffer } from './hooks/useCustomer
 import { TierPickerModal } from '../../../Components/TierPickerModal';
 import { hasMultiplePricing } from '../../utils/pricingUtils';
 import type { Item, AddOnGroup } from '../../../constants/models';
-import { resolveAddOnGroups, addOnStockOf, extraChargeOf } from '../../../constants/models';
+import { resolveAddOnGroups, addOnStockOf, extraChargeOf, resolveLineTaxType } from '../../../constants/models';
 import { useAddOnTemplates } from '../../../lib/addOnTemplates';
 import { applyRounding, applyLineRounding, calculateSaleTotals } from './sales.calculations';
 import { needsMove, godownTotalOf, shopStockOf } from '../../Reports/RestockReportComponents/stockLocations';
@@ -680,6 +680,10 @@ const Sales: React.FC = () => {
         isCardImageView !== (salesSettings?.cardViewWithPhoto !== false) ||
         sortOrder !== SORT_OPTIONS[0].value;
     const showTaxRow = (activeTaxMode !== 'exempt');
+    const lineTaxModes = Array.from(new Set(items.map((i: any) => resolveLineTaxType(i, activeTaxMode))));
+    const taxModeLabel = lineTaxModes.length > 1
+        ? 'Mixed'
+        : (lineTaxModes[0] ?? activeTaxMode) === 'inclusive' ? 'Inc' : 'Exc';
 
     const [isMoreOpen, setIsMoreOpen] = useState(false);
     const [isFilterOpen, setIsFilterOpen] = useState(false);
@@ -931,7 +935,7 @@ const Sales: React.FC = () => {
     const postSaveOptionsRef = useRef<{
         printBill?: boolean;
         sendWhatsApp?: boolean;
-               bluetooth?: { route: PrinterRoute; connecting?: Promise<void> } | null;
+        bluetooth?: { route: PrinterRoute; connecting?: Promise<void> } | null;
     } | null>(null);
 
     // How the just-saved bill was paid (decides whether the UPI QR is shown)
@@ -950,7 +954,7 @@ const Sales: React.FC = () => {
             // Connect during this tap: after the save it is too late to open the printer picker
             bluetooth: data.printBill && printRoute ? { route: printRoute, connecting: connectAhead(printRoute) } : null,
         };
-                setSavedPayment(data.paymentDetails);
+        setSavedPayment(data.paymentDetails);
         try {
             await handleSavePayment(data);
         } catch (err) {
@@ -1681,7 +1685,7 @@ const Sales: React.FC = () => {
                         )}
                         <div className="flex justify-between gap-4 border-t border-[#dfe6fb] pt-1.5"><span className="font-medium text-[#0f172b]">Net sale price</span><span className="font-semibold tabular-nums text-[#0f172b]">₹{fmtINR(netAmount)}</span></div>
                         {showTaxRow && (
-                            <div className="flex justify-between gap-4"><span className="text-[#45556c]">Tax ({activeTaxMode === 'inclusive' ? 'Inc' : 'Exc'})</span><span className="font-medium tabular-nums text-[#155dfc]">+ ₹{fmtINR(taxAmount)}</span></div>
+                            <div className="flex justify-between gap-4"><span className="text-[#45556c]">Tax ({taxModeLabel})</span><span className="font-medium tabular-nums text-[#155dfc]">+ ₹{fmtINR(taxAmount)}</span></div>
                         )}
                     </div>
                 )}
@@ -2030,7 +2034,7 @@ const Sales: React.FC = () => {
         ) : null;
 
     // Amount to collect on the just-saved bill (the bill total), shown big + baked into the UPI QR
-        const savedBillAmount = Math.round((Number(savedBillData?.invoiceData?.amount) || 0) * 100) / 100;
+    const savedBillAmount = Math.round((Number(savedBillData?.invoiceData?.amount) || 0) * 100) / 100;
     const upiToCollect = Math.min(Number(savedPayment.upi) || 0, savedBillAmount);
     const savedDue = Number(savedPayment.due) || 0;
     const paidBy = Object.entries(savedPayment)
@@ -2062,7 +2066,7 @@ const Sales: React.FC = () => {
 
                         {/* Collect payment */}
                         <div className="mx-5 shrink-0 rounded-sm border border-[#dfe6fb] bg-[#f5f7ff] p-4 flex flex-col items-center">
-                                                       <p className="m-0 text-[11px] font-semibold uppercase tracking-wider text-[#5b6b86]">{savedBillTitle}</p>
+                            <p className="m-0 text-[11px] font-semibold uppercase tracking-wider text-[#5b6b86]">{savedBillTitle}</p>
                             <p className="m-0 mt-0.5 text-3xl font-bold leading-tight text-[#0f172b] tabular-nums">{savedBillAmountLabel}</p>
 
                             {paidBy && upiToCollect === 0 && (
@@ -2257,7 +2261,7 @@ const Sales: React.FC = () => {
                 <div className="space-y-1.5 text-sm">
                     <div className="flex justify-between"><span className="text-[#45556c]">MRP total</span><span className="tabular-nums">₹{fmtINR(subtotal)}</span></div>
                     {totalDiscount > 0 && <div className="flex justify-between text-[#008236]"><span>Discount</span><span className="tabular-nums">− ₹{fmtINR(totalDiscount)}</span></div>}
-                    {showTaxRow && <div className="flex justify-between"><span className="text-[#45556c]">Tax ({activeTaxMode === 'inclusive' ? 'Inc' : 'Exc'})</span><span className="tabular-nums">₹{fmtINR(taxAmount)}</span></div>}
+                    {showTaxRow && <div className="flex justify-between"><span className="text-[#45556c]">Tax ({taxModeLabel})</span><span className="tabular-nums">₹{fmtINR(taxAmount)}</span></div>}
                     {billPoints > 0 && <div className="flex justify-between text-[#155dfc]"><span>Points earned</span><span className="tabular-nums">{billPoints} pts</span></div>}
                 </div>
                 {totalDiscount > 0 && (
@@ -2714,7 +2718,7 @@ const Sales: React.FC = () => {
                                     totalQuantity={totalQuantity} subtotal={subtotal}
                                     totalDiscount={totalDiscount} taxAmount={taxAmount}
                                     finalAmount={finalAmount} showTaxRow={showTaxRow}
-                                    taxLabel={`Tax (${activeTaxMode === 'inclusive' ? 'Inc' : 'Exc'})`}
+                                    taxLabel={`Tax (${taxModeLabel})`}
                                     actionLabel={isEditMode ? 'Update invoice' : 'View bill'}
                                     onActionClick={() => setIsBillOpen(true)}
                                     secondaryAction={showQuickPrint ? { label: 'Print', icon: <IconPrint />, onClick: startQuickPrint } : undefined}
@@ -2782,7 +2786,7 @@ const Sales: React.FC = () => {
                     maxBillDiscountValue={salesSettings?.maxBillDiscountValue}
                     maxBillDiscountType={salesSettings?.maxBillDiscountType}
                     lockBillDiscountByDefault={salesSettings?.lockBillDiscountByDefault ?? true}
-                    taxableSubtotal={activeTaxMode === 'inclusive' ? netAmount - taxAmount : netAmount}
+                    taxableSubtotal={netAmount}
                 />
                 <ItemEditDrawer item={selectedItemForEdit} isOpen={isItemDrawerOpen} onClose={handleCloseEditDrawer} onSaveSuccess={handleSaveSuccess} />
                 <TierPickerModal
@@ -3130,7 +3134,7 @@ ${colClass || ''}`}
                                     taxAmount={taxAmount}
                                     finalAmount={finalAmount}
                                     showTaxRow={showTaxRow}
-                                    taxLabel={`Tax (${activeTaxMode === 'inclusive' ? 'Inc' : 'Exc'})`}
+                                    taxLabel={`Tax (${taxModeLabel})`}
                                     actionLabel={checkoutLabel}
                                     onActionClick={handleCheckout}
                                     secondaryAction={showQuickPrint ? { label: 'Print', icon: <IconPrint />, onClick: startQuickPrint } : undefined}
@@ -3195,7 +3199,7 @@ ${colClass || ''}`}
                 taxMode={activeTaxMode}
                 isTaxToggleLocked={true}
                 totalMrp={totalMrp}
-                taxableSubtotal={activeTaxMode === 'inclusive' ? netAmount - taxAmount : netAmount}
+                taxableSubtotal={netAmount}
                 maxBillDiscountValue={salesSettings?.maxBillDiscountValue}
                 maxBillDiscountType={salesSettings?.maxBillDiscountType}
                 lockBillDiscountByDefault={salesSettings?.lockBillDiscountByDefault ?? true}

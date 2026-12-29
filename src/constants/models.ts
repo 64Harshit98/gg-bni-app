@@ -17,8 +17,22 @@ export interface Invoice {
   // Add other fields you use, like taxAmount, subtotal, etc.
 }
 
+export type ItemTaxType = 'inclusive' | 'exclusive';
+
+/** Item ka apna GST type ho to wahi, warna bill/company wala. 'none'/'exempt' kabhi override nahi hote. */
+export const resolveLineTaxType = <T extends string>(
+  line: { itemTaxType?: ItemTaxType | null; taxType?: string | null },
+  billTaxType: T
+): T | ItemTaxType => {
+  if (billTaxType !== 'inclusive' && billTaxType !== 'exclusive') return billTaxType;
+  if (line.itemTaxType) return line.itemTaxType;
+  if (line.taxType === 'inclusive' || line.taxType === 'exclusive') return line.taxType;
+  return billTaxType;
+};
+
 export interface Item {
   id?: string;
+  itemTaxType?: ItemTaxType | null; // null/missing = company default
   name: string;
   mrp: number;
   purchasePrice: number;

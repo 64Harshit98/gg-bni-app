@@ -1,5 +1,6 @@
 import type { SalesItem } from './sales.types';
 import { discountBaseOf, savedDiscountFields } from './sales.discountBase';
+import { resolveLineTaxType } from '../../../constants/models';
 
 // ─────────────────────────────────────────────────────────────────────────
 // This file holds THREE separate, independently-called calculation
@@ -110,13 +111,15 @@ export const calculateSaleTotals = (
         let baseForSubtotal = (cartItem.mrp > 0) ? cartItem.mrp : (cartItem.salesPrice || 0);
         const itemSpecificTaxRate = cartItem.tax !== undefined ? Number(cartItem.tax) : taxRate;
 
-        if (effectiveTaxMode === 'inclusive' && itemSpecificTaxRate > 0) {
+        const lineTaxMode = resolveLineTaxType(cartItem, effectiveTaxMode);
+
+        if (lineTaxMode === 'inclusive' && itemSpecificTaxRate > 0) {
             baseForSubtotal = baseForSubtotal / (1 + (itemSpecificTaxRate / 100));
         }
 
         // Add-ons carry no MRP/discount: they go into the undiscounted subtotal as they are
         const addOnUnit = Number((cartItem as any).addOnAmount) || 0;
-        const addOnBase = effectiveTaxMode === 'inclusive' && itemSpecificTaxRate > 0
+        const addOnBase = lineTaxMode === 'inclusive' && itemSpecificTaxRate > 0
             ? addOnUnit / (1 + (itemSpecificTaxRate / 100))
             : addOnUnit;
         accumulatorSubtotal += (baseForSubtotal + addOnBase) * currentQuantity;
@@ -132,15 +135,15 @@ export const calculateSaleTotals = (
             effectiveUnitPrice = priceAfterDiscount1 * (1 - (cartItem.discount2 || 0) / 100);
         }
 
-                effectiveUnitPrice = applyLineRounding(effectiveUnitPrice, isRoundingEnabled, roundingInterval, Number(cartItem.mrp) || 0);
+        effectiveUnitPrice = applyLineRounding(effectiveUnitPrice, isRoundingEnabled, roundingInterval, Number(cartItem.mrp) || 0);
         const lineTotal = toCurrency((effectiveUnitPrice + addOnUnit) * currentQuantity);
 
         // 3. Tax Calculation
         let lineBaseAmount = 0;
         let lineTaxAmount = 0;
 
-        if (effectiveTaxMode !== 'none' && itemSpecificTaxRate > 0) {
-            if (effectiveTaxMode === 'inclusive') {
+        if (lineTaxMode !== 'none' && itemSpecificTaxRate > 0) {
+            if (lineTaxMode === 'inclusive') {
                 lineBaseAmount = toCurrency(lineTotal / (1 + (itemSpecificTaxRate / 100)));
                 lineTaxAmount = toCurrency(lineTotal - lineBaseAmount);
             } else {
@@ -230,7 +233,7 @@ export const calculateFinalizedSaleItems = (
             effectiveUnitPrice = priceAfterDiscount1 * (1 - currentDiscount2 / 100);
         }
 
-                effectiveUnitPrice = applyLineRounding(effectiveUnitPrice, isRoundingEnabled, roundingInterval, Number(item.mrp) || 0);
+        effectiveUnitPrice = applyLineRounding(effectiveUnitPrice, isRoundingEnabled, roundingInterval, Number(item.mrp) || 0);
         // Add-ons are added after rounding and carry no discount. Saved unit price includes them (returns refund correctly)
         const addOnUnit = Number((item as any).addOnAmount) || 0;
         effectiveUnitPrice = toCurrency(effectiveUnitPrice + addOnUnit);
@@ -238,9 +241,13 @@ export const calculateFinalizedSaleItems = (
         const lineTotal = toCurrency(effectiveUnitPrice * currentQuantity);
 
         // MATCH UI EXACTLY: Rely purely on finalGstScheme and finalTaxType
+        const lineTaxType = finalGstScheme === 'regular'
+            ? resolveLineTaxType(item, finalTaxType)
+            : finalTaxType;
+
         let effectiveTaxMode = 'none';
         if (finalGstScheme === 'regular') {
-            effectiveTaxMode = finalTaxType === 'exempt' ? 'none' : finalTaxType;
+            effectiveTaxMode = lineTaxType === 'exempt' ? 'none' : lineTaxType;
         }
 
         // Extract tax safely
@@ -281,7 +288,7 @@ export const calculateFinalizedSaleItems = (
             taxableAmount: scaledTaxableBase,
             taxAmount: scaledTaxAmount,
             taxRate: itemSpecificTaxRate,     // FIX: Forces the DB to save the actual percentage!
-            taxType: finalTaxType,
+            taxType: lineTaxType,
             // `discount` / `discountPercentage` stay "off MRP" so bills, Journal and returns read them as before
             ...savedDiscountFields(item, currentDiscount, discountOnSalePrice),
         };

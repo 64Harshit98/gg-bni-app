@@ -145,7 +145,13 @@ const UNIT_OPTIONS = [
   { value: 'ltr', label: 'Litres (1 ltr)' },
   { value: 'ml', label: 'Millilitres (1 ml)' },
   { value: 'mtr', label: 'Metres (1 mtr)' },
-  { value: 'cm', label: 'Centimetres (1 cm)' },
+    { value: 'cm', label: 'Centimetres (1 cm)' },
+];
+
+const GST_TYPE_OPTIONS = [
+  { value: '', label: 'Company default' },
+  { value: 'inclusive', label: 'Inclusive' },
+  { value: 'exclusive', label: 'Exclusive' },
 ];
 
 const AI_ICONS = {
@@ -535,6 +541,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
   const [itemDiscountMode, setItemDiscountMode] = useState<DiscountMode>('percent');
   const [purchaseDiscountMode, setPurchaseDiscountMode] = useState<DiscountMode>('percent');
   const [itemTax, setItemTax] = useState<string>('');
+  const [itemTaxType, setItemTaxType] = useState<'' | 'inclusive' | 'exclusive'>('');
   const [itemAmount, setItemAmount] = useState<string>('');
   const [itemPoints, setItemPoints] = useState<string>('');
   const [restockQuantity, setRestockQuantity] = useState<string>('');
@@ -743,6 +750,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
         if (parsed.itemDiscountMode) setItemDiscountMode(parsed.itemDiscountMode);
         if (parsed.purchaseDiscountMode) setPurchaseDiscountMode(parsed.purchaseDiscountMode);
         if (parsed.itemTax) setItemTax(parsed.itemTax);
+        if (parsed.itemTaxType) setItemTaxType(parsed.itemTaxType);
         if (parsed.itemAmount) setItemAmount(parsed.itemAmount);
         if (parsed.restockQuantity) setRestockQuantity(parsed.restockQuantity);
         if (parsed.itemDescription) setItemDescription(parsed.itemDescription);
@@ -779,7 +787,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     const draft = {
       itemName, itemMRP, itemSalesPrice, itemPurchasePrice, itemDiscount,
       PurchaseDiscount, itemDiscountMode, purchaseDiscountMode, itemTax, itemAmount, restockQuantity, itemDescription, selectedCategories,
-      itemBarcode, hsnCode, itemUnit, packetSize, moq, imageUrl, priceTiers, quantitySlabs, customFields
+      itemBarcode, hsnCode, itemUnit, packetSize, moq, imageUrl, priceTiers, quantitySlabs, customFields, itemTaxType
     };
     sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
   }, [itemName, itemMRP, itemSalesPrice, itemPurchasePrice, itemDiscount, PurchaseDiscount, itemDiscountMode, purchaseDiscountMode, itemTax, itemAmount, restockQuantity, itemDescription, selectedCategories, itemBarcode, hsnCode, itemUnit, packetSize, moq, imageUrl, priceTiers, quantitySlabs, customFields]);
@@ -906,7 +914,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
     setItemDiscount('');
     setPurchaseDiscount('');
     if (!keep) { setItemDiscountMode('percent'); setPurchaseDiscountMode('percent'); }
-    if (!keep) setItemTax('');
+    if (!keep) { setItemTax(''); setItemTaxType(''); }
     setItemAmount('');
     setItemPoints('');
     setRestockQuantity('');
@@ -1432,6 +1440,7 @@ const ItemAdd: React.FC<ItemAddProps> = ({
         discount: finalSaleDiscount,
         purchasediscount: finalPurchaseDiscount,
         tax: parseFloat(itemTax) || 0,
+        itemTaxType: itemTaxType || null,
         hsnSac: hsnCode.trim(),
         description: itemDescription.trim(),
         itemGroupId: selectedCategories[0] || '',
@@ -3116,6 +3125,14 @@ const ItemAdd: React.FC<ItemAddProps> = ({
                         <i>%</i>
                       </div>,
                       { req: !!itemSettings?.requireTax })}
+                                       {fl('GST type',
+                      <SearchableSelect
+                        theme={theme}
+                        options={GST_TYPE_OPTIONS}
+                        value={itemTaxType}
+                        onChange={(v) => setItemTaxType(v as '' | 'inclusive' | 'exclusive')}
+                      />,
+                      { div: true, hint: 'Regular GST bills only' })}
                     {fl('HSN code',
                       <div className="ai-field">
                         <input type="text" value={dHsn} onChange={(e) => setHsnCode(e.target.value)} placeholder="e.g. 123456" />

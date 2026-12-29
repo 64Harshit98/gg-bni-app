@@ -154,9 +154,10 @@ export const usePlaceOrder = ({
                 const rateById = new Map(itemSnaps.filter((s) => s.exists()).map((s) => [s.id, Number(s.data()!.tax ?? 0) || 0]));
                 // Item points per unit from the fresh item read (not the buyer's cart copy)
                 const pointsById = new Map(itemSnaps.filter((s) => s.exists()).map((s) => [s.id, Math.max(0, Number(s.data()!.salePoints) || 0)]));
+                const taxTypeById = new Map(itemSnaps.filter((s) => s.exists()).map((s) => [s.id, s.data()!.itemTaxType ?? null]));
                 const taxedCart = cartItems.map((c) => {
                     const rate = rateById.get(String(c.id));
-                    return rate === undefined ? c : { ...c, tax: rate };
+                    return rate === undefined ? c : { ...c, tax: rate, itemTaxType: taxTypeById.get(String(c.id)) };
                 });
                 // Offer: fresh settings se dobara check (validity, total limit, per-customer limit, min order),
                 // phir discount seedha item prices mein (bill discount nahi)

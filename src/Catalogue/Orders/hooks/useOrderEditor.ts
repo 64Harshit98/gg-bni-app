@@ -517,9 +517,8 @@ export const useOrderEditor = ({
 
         // --- FIX: Inherit the Tax Type from the existing order ---
         // Look at the first item in the order to see if this bill is Inclusive or Exclusive
-        const savedTaxType = (editingOrder?.items && editingOrder.items.length > 0)
-            ? (editingOrder.items[0].taxType || 'Exclusive')
-            : 'Exclusive';
+        const mode = String((selectedItem as any).itemTaxType || editingOrder.taxType || salesSettings?.taxType || '').toLowerCase();
+const savedTaxType = mode === 'exclusive' ? 'Exclusive' : 'Inclusive';
 
         const activeTaxType = savedTaxType.toLowerCase();
         const editorTaxEnabled = computeIsTaxEnabled(salesSettings);
@@ -690,7 +689,12 @@ export const useOrderEditor = ({
 
         const updatedItems = (editingOrder.items || []).map((item) => {
             if (String(item.id) === String(selectedItemForEdit.id)) {
-                const mergedItem = { ...item, ...updatePayload };
+              const mergedItem = { ...item, ...updatePayload };
+
+if ('itemTaxType' in updatePayload && (updatePayload.itemTaxType ?? null) !== (item.itemTaxType ?? null)) {
+    const mode = String(updatePayload.itemTaxType || editingOrder.taxType || salesSettings?.taxType || '').toLowerCase();
+    mergedItem.taxType = mode === 'exclusive' ? 'Exclusive' : 'Inclusive';
+}
 
                 const mrp = Number(mergedItem.mrp || 0);
                 const salesPrice = Number(mergedItem.salesPrice || 0);

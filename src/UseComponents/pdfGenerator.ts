@@ -131,14 +131,15 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
   if (data.invoice && looksLikeUid(data.invoice.billedBy)) {
     data.invoice = { ...data.invoice, billedBy: '' };
   }
-  if (data.printFormat !== 'A4') {
+  const keepImages = data.printFormat === 'A4' || (data.printFormat === 'A5' && data.enableItemImages === true);
+  if (!keepImages) {
     data.items = data.items.map(item => {
       const { imageBase64, ...rest } = item as any;
       return rest;
     });
   }
   if (data.printFormat === 'THERMAL58' || data.printFormat === 'THERMAL80') {
-    return generateThermalReceipt(data, action, data.printFormat === 'THERMAL80' ? 80 : 58);
+    return generateThermalReceipt(data, action, data.printFormat === 'THERMAL80' ? 80 : 58, withDuplicate);
   }
 
   if (data.printFormat === 'A5') {
@@ -179,7 +180,10 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
   // Upper-case for the EXEMPT / NONE checks below (sales are saved as 'none' / 'exclusive' / 'inclusive');
   // displayTaxType keeps the text printed next to "GST Type" as it was.
   const safeTaxType = (data.taxType && data.taxType.trim() !== '') ? data.taxType.toUpperCase() : 'EXCLUSIVE';
-  const displayTaxType = (data.taxType && data.taxType.trim() !== '') ? data.taxType.toLowerCase() : 'EXCLUSIVE';
+  const lineTaxTypes = Array.from(new Set(
+    data.items.map(i => String((i as any).taxType || safeTaxType).toLowerCase())
+  ));
+  const displayTaxType = lineTaxTypes.length > 1 ? 'mixed' : (lineTaxTypes[0] || safeTaxType.toLowerCase());
 
   // NEW: exempt (NONE scheme / exempt taxType) bills lose GST columns just like an estimate,
   // but heading/bank/terms/signature stay normal (SCRUM-1266).
@@ -189,6 +193,7 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
   const showTaxColumns = !isEstimate && !isTaxExempt;
   // NEW: POS-Photos toggle
   const showImages = data.enableItemImages === true;
+  const hasAnyImage = data.items.some(i => i.imageBase64?.startsWith('data:image'));
   // Item points column: only when at least one line earns points (never on an estimate)
   const showPoints = !isEstimate && data.items.some(i => Number(i.itemPoints) > 0);
   // NEW: Determine IGST based on Place of Supply vs Company State
@@ -223,35 +228,40 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
   );
   const transportRowHeight = hasTransport ? 10 : 0;
 
-  const billName = data.billTo.name;
-  // Empty address => no lines at all (no blank row wasted)
-  const billAddr: string[] = (data.billTo.address || '').trim()
-    ? doc.splitTextToSize(data.billTo.address, contentWidth / 2 - 10)
-    : [];
-  const billPhone = `Phone.No.  : ${data.billTo.phone || ''}`;
+  const clean = (v?: string) => {
+    const s = (v || '').trim();
+    return s.toUpperCase() === 'N/A' ? '' : s;
+  };
+  const splitAddr = (a?: string): string[] =>
+    clean(a) ? doc.splitTextToSize(clean(a), contentWidth / 2 - 10) : [];
+  const phoneRow = (p?: string) => (clean(p) ? `Phone.No.  : ${clean(p)}` : '');
 
-  const shipName = data.shipTo?.name || '';
-  const shipAddr: string[] = (data.shipTo?.address || '').trim()
-    ? doc.splitTextToSize(data.shipTo!.address, contentWidth / 2 - 10)
-    : [];
-  const shipPhone = `Phone.No.  : ${data.shipTo?.phone || ''}`;
-
+  const billAddr = splitAddr(data.billTo.address);
+  const shipAddr = splitAddr(data.shipTo?.address);
+  const billPhone = phoneRow(data.billTo.phone);
+  const shipPhone = phoneRow(data.shipTo?.phone);
   const lineHeight = 5;
 
-  // Height = jitni lines actually draw hongi utni (name + address + phone + optional GSTIN)
-  const partyColBottom = (addrLines: string[], hasGstin: boolean) => {
-    let y = 11 + lineHeight;            // name baseline (11) -> next line
-    y += addrLines.length * lineHeight; // address lines (0 if empty)
-    if (hasGstin) y += lineHeight;      // GSTIN line sits below phone
-    return y + 4;                       // bottom padding under last line
+  const makeParty = (label: string, name: string | undefined, addr: string[], phone: string, gstin?: string) => {
+    doc.setFontSize(9); doc.setFont('helvetica', 'bold');
+    const labelW = doc.getTextWidth(label) + 2;
+    doc.setFont('helvetica', 'normal');
+    const nameLines: string[] = doc.splitTextToSize(clean(name) || 'N/A', contentWidth / 2 - labelW - 4);
+    const rows = [...addr, ...(phone ? [phone] : []), ...(gstin ? [`GST No. : ${gstin}`] : [])];
+    const height = 8 + (nameLines.length - 1) * lineHeight + (rows.length ? rows.length * lineHeight + 1 : 0);
+    return { label, labelW, nameLines, rows, height };
   };
-  const leftPartyAddr = isEstimate ? (billAddr.length ? billAddr : shipAddr) : billAddr;
-  const leftHasGstin = !isEstimate && showGstinDetails && !!data.billTo.gstin;
-  const rightHasGstin = !isEstimate && showGstinDetails && !!data.shipTo?.gstin;
-  const partyHeight = Math.max(
-    partyColBottom(leftPartyAddr, leftHasGstin),
-    isEstimate ? 0 : partyColBottom(shipAddr, rightHasGstin)
-  );
+
+  const leftParty = isEstimate
+    ? makeParty('Estimate For :', clean(data.billTo.name) || data.shipTo?.name,
+      billAddr.length ? billAddr : shipAddr, billPhone || shipPhone)
+    : makeParty('Billed to :', data.billTo.name, billAddr, billPhone,
+      showGstinDetails ? data.billTo.gstin : '');
+  const rightParty = isEstimate
+    ? null
+    : makeParty('Shipped to :', data.shipTo?.name, shipAddr, shipPhone,
+      showGstinDetails ? data.shipTo?.gstin : '');
+  const partyHeight = Math.max(leftParty.height, rightParty?.height || 0);
 
   let totalQty = 0, totalTaxable = 0, totalTaxAmt = 0, grossTotal = 0;
   const hasZeroMrp = data.items.some(item => !item.listPrice || item.listPrice === 0);
@@ -293,12 +303,8 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
 
     // Sale rate BEFORE bill discount (finalPrice / amount are pre-bill-discount)
     const grossLine = Number((item as any).finalPrice || item.amount || (item as any).total || 0);
-    const isInclusive = String((item as any).taxType || safeTaxType).toUpperCase() === 'INCLUSIVE';
-    const preTaxRatio = isInclusive && taxableAmt + taxAmt > 0 ? taxableAmt / (taxableAmt + taxAmt) : 1;
     const netUnitRate = qty > 0 ? taxableAmt / qty : 0;
-    const saleUnitRate = totalBillDiscount > 0 && qty > 0
-      ? Math.max(netUnitRate, (grossLine * preTaxRatio) / qty)
-      : netUnitRate;
+    const saleUnitRate = qty > 0 && grossLine > 0 ? grossLine / qty : netUnitRate;
 
     if (mrp === 0 && saleUnitRate > 0) {
       mrp = saleUnitRate;
@@ -322,13 +328,14 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
 
     const showDiscount2 = data.enableDiscount2 === true;
 
+    const units = qty > 0 ? qty : 1;
     const itemDiscDisplay = showDiscount2
       ? (data.discountDisplayFormat === 'percentage'
         ? `${fmtPct((item as any).discount1Percent)}% + ${fmtPct((item as any).discount2Percent)}%`
-        : `${disc1Amt.toFixed(2)} + ${disc2Amt.toFixed(2)}`)
+        : `${(disc1Amt / units).toFixed(2)} + ${(disc2Amt / units).toFixed(2)}`)
       : (data.discountDisplayFormat === 'percentage'
         ? `${fmtPct((item as any).discount1Percent)}%`
-        : `${(disc1Amt + disc2Amt).toFixed(2)}`);
+        : `${((disc1Amt + disc2Amt) / units).toFixed(2)}`);
 
     // 2. Pro-rate the global bill discount across rows
     let billDisc = sumPostDiscountAmounts > 0 ? (finalAmount / sumPostDiscountAmounts) * totalBillDiscount : 0;
@@ -601,37 +608,16 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
     // 3. Parties
     drawBox(cursorY, partyHeight); doc.line(pageWidth / 2, cursorY, pageWidth / 2, cursorY + partyHeight);
     const headerY = cursorY + 5;
-    doc.setFont('helvetica', 'bold');
-    doc.text(isEstimate ? 'Estimate For :' : 'Billed to :', startX + 2, headerY);
-    if (!isEstimate) doc.text('Shipped to :', (pageWidth / 2) + 2, headerY);
-    doc.setFont('helvetica', 'normal');
-
-    let leftY = headerY + 6;
-
-    // FIX: Prioritize primary billing details for Estimates so it doesn't print blank
-    const printName = isEstimate ? (billName || shipName) : billName;
-    const printAddr = isEstimate ? (data.billTo.address ? billAddr : shipAddr) : billAddr;
-    const printPhone = isEstimate ? (data.billTo.phone ? billPhone : shipPhone) : billPhone;
-
-    doc.text(printName, startX + 2, leftY); leftY += lineHeight;
-    if (printAddr.length > 0) {
-      doc.text(printAddr, startX + 2, leftY); leftY += (printAddr.length * lineHeight);
-    }
-    doc.text(printPhone, startX + 2, leftY); leftY += lineHeight;
-
-    if (!isEstimate && showGstinDetails && data.billTo.gstin) {
-      doc.text(`GST No. : ${data.billTo.gstin}`, startX + 2, leftY);
-    }
-
-    if (!isEstimate) {
-      let rightY = headerY + 6;
-      doc.text(shipName, (pageWidth / 2) + 2, rightY); rightY += lineHeight;
-      if (shipAddr.length > 0) {
-        doc.text(shipAddr, (pageWidth / 2) + 2, rightY); rightY += (shipAddr.length * lineHeight);
-      }
-      doc.text(shipPhone, (pageWidth / 2) + 2, rightY); rightY += lineHeight;
-      if (showGstinDetails && data.shipTo?.gstin) doc.text(`GST No. : ${data.shipTo.gstin}`, (pageWidth / 2) + 2, rightY);
-    }
+    const drawParty = (p: ReturnType<typeof makeParty>, x: number) => {
+      doc.setFont('helvetica', 'bold');
+      doc.text(p.label, x, headerY);
+      doc.setFont('helvetica', 'normal');
+      p.nameLines.forEach((t, i) => doc.text(t, x + p.labelW, headerY + i * lineHeight));
+      const startY = headerY + p.nameLines.length * lineHeight + 1;
+      p.rows.forEach((t, i) => doc.text(t, x, startY + i * lineHeight));
+    };
+    drawParty(leftParty, startX + 2);
+    if (rightParty) drawParty(rightParty, pageWidth / 2 + 2);
     cursorY += partyHeight;
 
     return cursorY;
@@ -667,7 +653,7 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
       theme: 'grid',
       styles: {
         fontSize: 8, cellPadding: 1, textColor, lineColor, lineWidth: 0.1, halign: 'center', valign: 'middle', fillColor: false,
-        ...(showImages ? { minCellHeight: 16 } : {}) // NEW: photo fit karne ke liye row height
+        ...(showImages && hasAnyImage ? { minCellHeight: 16 } : {}) // tall row only if a photo exists
       },
       headStyles: { fillColor: false, textColor, fontStyle: 'bold', lineWidth: 0.1, lineColor },
       // @ts-ignore
@@ -964,7 +950,7 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
   // --- TRIGGER PAGE GENERATION ---
   renderPage(false);
 
-  if (withDuplicate && !isEstimate) {
+  if (withDuplicate) {
     renderPage(true);
     // NEW: triplicate mode prints one extra "DUPLICATE" copy (1 original + 2 duplicates)
     if (data.enableTriplicate) {

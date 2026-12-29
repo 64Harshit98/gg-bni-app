@@ -12,7 +12,7 @@ import { splitAddOns, nameWithBase, reserveAddOnSpace, drawAddOnText } from "../
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from "../../UseComponents/textToImage";
 import { loyaltyBillLine, type BillLoyalty } from "../../UseComponents/loyaltyBillLine";
 import { LOYALTY_SETTINGS_DOC, getDefaultLoyaltySettings, loyaltyForPrint, type LoyaltySettings } from "../../lib/loyalty";
-import { normalizeExtras, applyColumnLabels, type PdfColumns, type PdfExtras, type PdfColumnLabels } from "../../Pages/utils/invcoiceColumns";
+import { normalizeColumns, normalizeExtras, applyColumnLabels, type PdfColumns, type PdfExtras, type PdfColumnLabels } from "../../Pages/utils/invcoiceColumns";
 
 export interface CatalogueInvoiceData {
   companyId?: string;
@@ -39,6 +39,7 @@ export interface CatalogueInvoiceData {
   upiId?: string;
   enableTriplicate?: boolean;
   enableWatermark?: boolean;
+  enableItemImages?: boolean;
   pdfColumns?: PdfColumns;
   pdfColumnLabels?: PdfColumnLabels;
   pdfExtras?: PdfExtras;
@@ -132,7 +133,7 @@ export const CatalogueBill = async (
       taxType: data.taxType,
       enableTriplicate: (data as any).enableTriplicate === true,
       enableWatermark: data.enableWatermark,
-      pdfColumns: data.pdfColumns,
+    pdfColumns: { ...normalizeColumns(data.pdfColumns), image: !!data.enableItemImages },
       pdfColumnLabels: data.pdfColumnLabels,
       pdfExtras: data.pdfExtras,
       isCatalogue: true,
@@ -217,7 +218,7 @@ export const CatalogueBill = async (
           totalPcs,
           unit: item.unit || "Pcs",
           listPrice: rawPrice,
-          imageBase64: item.imageBase64 || "",
+       imageBase64: data.enableItemImages ? item.imageBase64 || "" : "",
           gstPercent: effectiveTaxRate,
           gstAmount: gstAmount,
           discountAmount: discountAmt,
@@ -477,10 +478,10 @@ export const CatalogueBill = async (
     const discDisplay = showDiscount2
       ? (data.discountDisplayMode === 'percentage'
         ? `${disc1Pct.toFixed(2)}% + ${disc2Pct.toFixed(2)}%`
-        : `${disc1Amt.toFixed(2)} + ${disc2Amt.toFixed(2)}`)
+        : `${(disc1Amt / (qty || 1)).toFixed(2)} + ${(disc2Amt / (qty || 1)).toFixed(2)}`)
       : (data.discountDisplayMode === 'percentage'
         ? `${disc1Pct.toFixed(2)}%`
-        : `${itemDisc.toFixed(2)}`);
+       : `${(itemDisc / (qty || 1)).toFixed(2)}`);
 
     // Item points of this line ('-' when it earns none); the column sits right after Unit
     const pointsCells = showPoints
@@ -747,7 +748,7 @@ export const CatalogueBill = async (
       head: [withPointsHeader(showTaxColumns ? fullTaxHeaders : noTaxHeaders)],
       body: tableBody,
       theme: 'grid',
-      styles: { fontSize: 8, cellPadding: 2, textColor, lineColor, lineWidth: 0.1, halign: 'center', valign: 'middle', minCellHeight: 18, fillColor: false },
+            styles: { fontSize: 8, cellPadding: 2, textColor, lineColor, lineWidth: 0.1, halign: 'center', valign: 'middle', minCellHeight: data.items.some(i => i.imageBase64?.startsWith('data:image')) ? 18 : 8, fillColor: false },
       headStyles: { fillColor: false, textColor, fontStyle: 'bold', lineWidth: 0.1, lineColor },
       // @ts-ignore
       columnStyles: {
@@ -1054,9 +1055,10 @@ export const CatalogueBill = async (
     doc.setTextColor(0);
   };
 
-  renderPage(false);
+   renderPage(false);
 
-  if (withDuplicate && !isEstimate) {
+  // Estimates get duplicate copies too, same as bills
+  if (withDuplicate) {
     // Triplicate mode prints 2 duplicate copies (Original + 2 Duplicates = 3 total)
     const duplicateCopies = data.enableTriplicate ? 2 : 1;
     for (let i = 0; i < duplicateCopies; i++) {
@@ -1310,5 +1312,6 @@ export const prepareCatalogueBillData = async (invoiceData: any) => {
     pdfExtras: freePlanBill ? undefined : billSettings.cataloguePdfExtras,
     discountDisplayMode: billSettings.discountDisplayFormat || invoiceData.discountDisplayFormat || 'amount',
     enableDiscount2: salesSettings?.enableDiscount2 || false,
+    enableItemImages: billSettings.enableItemImages ?? false,
   };
 };

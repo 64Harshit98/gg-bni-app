@@ -93,7 +93,8 @@ export const useStorefrontCart = ({ companyId, settings, allItems, currentUser }
                 return {
                     id: c.item.id ?? '', name: c.item.name + addOnText(c.item), category: '', mrp, salesPrice: salePrice,
                     quantity: c.quantity, image: '', note: '', unit: c.item.unit,
-                    unitMultiplier: c.item.unitMultiplier ?? 1, tax: c.item.tax,
+                   unitMultiplier: c.item.unitMultiplier ?? 1, tax: c.item.tax,
+itemTaxType: (allItems.find((a) => a.id === c.item.id) ?? c.item).itemTaxType ?? null,
                 };
             });
             const { itemsForFirebase: taxedItems, totalAmount, roundOff, totalTax, baseAmount } = buildUpcomingSyncPayload(cartItemsForTax, scheme, taxType);
@@ -117,8 +118,9 @@ export const useStorefrontCart = ({ companyId, settings, allItems, currentUser }
                     taxType: t.taxType,
                     taxableAmount: t.taxableAmount,
                     taxAmount: t.taxAmount,
-                    tierLabel: (c.item as CartLineItem).tierLabel,
-                };
+                  tierLabel: (c.item as CartLineItem).tierLabel,
+itemTaxType: t.itemTaxType,
+};
                 Object.keys(line).forEach((k) => line[k] === undefined && delete line[k]);
                 return line;
             });
@@ -156,7 +158,7 @@ export const useStorefrontCart = ({ companyId, settings, allItems, currentUser }
         } catch (err) {
             console.error('Sync Upcoming Error:', err);
         }
-    }, [companyId, approvalEnabled, settings, currentUser]);
+  }, [companyId, approvalEnabled, settings, currentUser, allItems]);
 
     useEffect(() => {
         if (cart.length > 0) syncToUpcoming(cart);

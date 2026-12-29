@@ -24,9 +24,10 @@ export interface CartItem {
     imageUrl?: string
     moq?: number
     unit?: string
-       unitMultiplier?: number
+    unitMultiplier?: number
     tax?: number
-        quantitySlabs?: QuantitySlab[]   // volume pricing, carried over from the catalogue cart
+    itemTaxType?: 'inclusive' | 'exclusive' | null
+    quantitySlabs?: QuantitySlab[]   // volume pricing, carried over from the catalogue cart
     baseSalesPrice?: number          // price used when qty is outside every slab
     offerOriginalPrice?: number      // price before an applied offer cut it (cart display only)
 }
@@ -42,7 +43,7 @@ export interface CatalogueSalesSettings {
     enableOrderLimits?: boolean;
     maxOrderQtyAll?: number;
     maxOrderQtyByCategory?: Record<string, number>;
-        maxOrderQtyByItem?: Record<string, number>;
+    maxOrderQtyByItem?: Record<string, number>;
     offers?: StoreOffer[];
 }
 

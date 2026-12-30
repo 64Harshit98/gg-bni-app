@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Download, FileSpreadsheet, FileText, Share2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { ChevronDown, Download, FileSpreadsheet, FileText, Lock, Share2 } from 'lucide-react';
+import { upgradeHref } from '../../../constants/upgradeFeatures';
+import { useExcelLocked } from '../../../lib/exportLock';
 
 interface DownloadMenuProps {
   onExcel: () => void;
@@ -29,6 +32,9 @@ export default function DownloadMenu({
   theme = 'pos',
 }: DownloadMenuProps) {
   const t = THEMES[theme];
+  const navigate = useNavigate();
+  // Free and expired shops download PDF only; Excel opens the upgrade screen.
+  const excelLocked = useExcelLocked();
   const [isOpen, setIsOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -49,7 +55,9 @@ export default function DownloadMenu({
   }, [isOpen]);
 
   const options = [
-    { label: 'Excel (.xlsx)', hint: 'All columns, for your CA', icon: FileSpreadsheet, onClick: onExcel },
+    excelLocked
+      ? { label: 'Excel (.xlsx)', hint: 'Paid plans only. Tap to upgrade.', icon: Lock, onClick: () => navigate(upgradeHref('excel')) }
+      : { label: 'Excel (.xlsx)', hint: 'All columns, for your CA', icon: FileSpreadsheet, onClick: onExcel },
     { label: 'PDF', hint: 'Print-ready summary + list', icon: FileText, onClick: onPdf },
     ...(onWhatsApp ? [{ label: 'Share on WhatsApp', hint: '', icon: Share2, onClick: onWhatsApp }] : []),
   ];

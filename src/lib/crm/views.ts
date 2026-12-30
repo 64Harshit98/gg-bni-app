@@ -1,17 +1,19 @@
 // Saved-view filters, sorting and totals shared by the partner and admin screens.
-import { boardStage, dueState, holdDaysLeft, isOpen, payDaysLeft } from './format';
+import { boardStage, dueState, isOpen, waitingToPay } from './format';
 import type { BoardStage, Lead } from './types';
 
-export type AgentView = 'today' | 'overdue' | 'hot' | 'ending' | 'all' | 'signed' | 'released';
+export type AgentView = 'today' | 'overdue' | 'hot' | 'all' | 'signed' | 'lost' | 'released';
 export type AdminView =
-  | 'open' | 'unassigned' | 'mine' | 'due_today' | 'overdue' | 'ending' | 'signed_not_paid' | 'partners' | 'sellar' | 'lost' | 'everything';
+  | 'open' | 'unassigned' | 'mine' | 'due_today' | 'overdue' | 'signed_not_paid' | 'partners' | 'sellar' | 'lost' | 'everything';
 
-/** Views on the partner's Leads page. Due today, overdue and holds ending live on the Today page. */
+/** Views on the partner's Leads page. Due today and overdue live on the Today page. */
 export const AGENT_VIEWS: { key: AgentView; label: string }[] = [
   { key: 'all', label: 'All open' },
   { key: 'hot', label: 'Hot' },
   { key: 'signed', label: 'Signed up' },
-  { key: 'released', label: 'Released' },
+  // Lost and not-interested leads, and leads whose shop signed up with someone else: open one and pick a stage to reopen it.
+  { key: 'lost', label: 'Lost' },
+  { key: 'released', label: 'Sent to Sellar' },
 ];
 
 export const ADMIN_VIEWS: { key: AdminView; label: string; callerToo?: boolean }[] = [
@@ -20,7 +22,6 @@ export const ADMIN_VIEWS: { key: AdminView; label: string; callerToo?: boolean }
   { key: 'unassigned', label: 'Unassigned', callerToo: true },
   { key: 'due_today', label: 'Due today', callerToo: true },
   { key: 'overdue', label: 'Overdue', callerToo: true },
-  { key: 'ending', label: 'Holds ending' },
   { key: 'signed_not_paid', label: 'Signed up, not paid' },
   { key: 'sellar', label: "Sellar's leads" },
   { key: 'partners', label: "Partners' leads" },
@@ -28,17 +29,14 @@ export const ADMIN_VIEWS: { key: AdminView; label: string; callerToo?: boolean }
   { key: 'everything', label: 'Everything' },
 ];
 
-/** Holds ending within this many days are flagged. */
-export const ENDING_DAYS = 3;
-
 export function agentFilter(view: AgentView, now = new Date()): (l: Lead) => boolean {
   switch (view) {
     case 'today': return (l) => isOpen(l) && (dueState(l, now) === 'today' || dueState(l, now) === 'overdue');
     case 'overdue': return (l) => isOpen(l) && dueState(l, now) === 'overdue';
     case 'hot': return (l) => isOpen(l) && l.temperature === 'hot';
-    case 'ending': return (l) => isOpen(l) && (holdDaysLeft(l, now) ?? 99) <= ENDING_DAYS;
     case 'all': return (l) => isOpen(l);
     case 'signed': return (l) => !!l.system?.signedUpAt;
+    case 'lost': return (l) => !l.system?.signedUpAt && (l.stage === 'lost' || l.stage === 'not_interested');
     case 'released': return () => false; // comes from crmMyReleased
   }
 }
@@ -50,8 +48,7 @@ export function adminFilter(view: AdminView, me: string, now = new Date()): (l: 
     case 'unassigned': return (l) => isOpen(l) && l.owner.type === 'sellar' && !l.assignedTo;
     case 'due_today': return (l) => isOpen(l) && dueState(l, now) === 'today';
     case 'overdue': return (l) => isOpen(l) && dueState(l, now) === 'overdue';
-    case 'ending': return (l) => isOpen(l) && (holdDaysLeft(l, now) ?? 99) <= ENDING_DAYS;
-    case 'signed_not_paid': return (l) => payDaysLeft(l, now) !== null;
+    case 'signed_not_paid': return (l) => waitingToPay(l);
     case 'sellar': return (l) => l.owner.type === 'sellar';
     case 'partners': return (l) => l.owner.type === 'agent';
     case 'lost': return (l) => l.stage === 'lost' || l.stage === 'not_interested';
@@ -86,21 +83,19 @@ export function summary(leads: Lead[], now = new Date()) {
     dueToday: open.filter((l) => dueState(l, now) === 'today').length,
     overdue: open.filter((l) => dueState(l, now) === 'overdue').length,
     hot: open.filter((l) => l.temperature === 'hot').length,
-    ending: open.filter((l) => (holdDaysLeft(l, now) ?? 99) <= ENDING_DAYS).length,
-    signedNotPaid: leads.filter((l) => payDaysLeft(l, now) !== null).length,
+    signedNotPaid: leads.filter((l) => waitingToPay(l)).length,
   };
 }
 
 // ─── Partner "Today" list ──────────────────────────────────────
 
-export type TodayGroup = 'overdue' | 'today' | 'given' | 'new' | 'ending' | 'pay';
+export type TodayGroup = 'overdue' | 'today' | 'given' | 'new' | 'pay';
 
 export const TODAY_GROUPS: { key: TodayGroup; label: string }[] = [
   { key: 'overdue', label: 'Overdue' },
   { key: 'today', label: 'Due today' },
   { key: 'given', label: 'From Sellar, not called yet' },
   { key: 'new', label: 'New, not called yet' },
-  { key: 'ending', label: 'Hold ending' },
   { key: 'pay', label: 'Signed up, waiting to pay' },
 ];
 
@@ -120,10 +115,9 @@ export function todayGroup(l: Lead, now = new Date()): TodayGroup | null {
     if (due === 'today') return 'today';
     if (l.given && !l.given.worked) return 'given';
     if (l.stage === 'new' && !l.firstResponseAt) return 'new';
-    if ((holdDaysLeft(l, now) ?? 99) <= ENDING_DAYS) return 'ending';
     return null;
   }
-  return payDaysLeft(l, now) !== null ? 'pay' : null;
+  return waitingToPay(l) ? 'pay' : null;
 }
 
 export interface TodayPlan {

@@ -57,10 +57,15 @@ export const updatePayoutDetails = (d: PayoutDetailsInput) => call<{ saved: true
 export const attachGstInvoice = (payoutId: string, path: string) =>
   call<{ status: string }>('saathiAttachGstInvoice', { payoutId, path });
 
-export interface KycFiles { pan: string; aadhaarFront: string; aadhaarBack: string; agreement?: string }
+export interface KycFiles { pan: string; aadhaarFront: string; aadhaarBack: string; agreement: string }
 export const submitKyc = (files: KycFiles) => call<{ status: 'submitted' }>('saathiSubmitKyc', files);
 
-export const setPartnerGst = (registered: boolean, gstin?: string) =>
+/** Sends a lead, or a signed-up shop that hasn't paid, to Sellar. If it pays within 12 months the partner gets `reward`. */
+/** "Send to Sellar": a lead, or (from the Shops page) a shop that signed up and hasn't paid. */
+export const handOverShop = (leadId: string, opts: { companyId?: string } = {}) =>
+  call<{ handedOver: true; reward: number; rewardCalci: number; months: number }>('saathiHandOverShop', leadId ? { leadId } : { companyId: opts.companyId });
+
+export const setPartnerGst =(registered: boolean, gstin?: string) =>
   call<{ registered: boolean; gstin: string | null }>('saathiSetGst', { registered, gstin });
 
 // ─── Shop (company from the login) ─────────────────────────────
@@ -91,10 +96,13 @@ export const setOfferShop = (companyId: string, on: boolean) => call<{ isOfferSh
 export const markShopPaid = (d: { companyId: string; planId: string; amount: number; note?: string }) =>
   call<{ saleId: string; skipped?: boolean }>('saathiMarkPaid', d);
 
-export const recordAddon = (d: { companyId: string; addon: 'inventory' | 'design'; amount: number; note?: string }) =>
+export type AdminAddon = 'inventory' | 'design' | 'whatsapp_official';
+export const recordAddon = (d: { companyId: string; addon: AdminAddon; addonPack?: string; amount: number; note?: string }) =>
   call<{ saleId: string }>('saathiRecordAddon', d);
 
-export const reverseSale = (saleId: string, reason: string) => call<{ reversed: boolean; partners: number }>('saathiReverseSale', { saleId, reason });
+/** endPlan: also end the shop's plan (free plan if this was its only payment, else expired today). */
+export const reverseSale = (saleId: string, reason: string, endPlan: boolean) =>
+  call<{ reversed: boolean; partners: number; planEnded: 'free' | 'expired' | null }>('saathiReverseSale', { saleId, reason, endPlan });
 
 export interface BatchRow {
   payoutId: string; partner: string; holder: string; method: 'upi' | 'bank';

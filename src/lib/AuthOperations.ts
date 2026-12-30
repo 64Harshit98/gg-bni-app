@@ -214,10 +214,13 @@ export const callErrorMessage = (error: unknown, fallback: string): string => {
   return fallback;
 };
 
-/** Sends a 6-digit code to the number on WhatsApp. `skipped` when sign-up OTP isn't set up. */
-export const sendPhoneOtp = async (phone: string, purpose: 'signup' | 'reset'): Promise<OtpSent> => {
+/**
+ * Sends a 6-digit code to the number on WhatsApp. `skipped` when sign-up OTP isn't set up.
+ * `partner`: the sign-up uses a partner's code, which always needs the number proved.
+ */
+export const sendPhoneOtp = async (phone: string, purpose: 'signup' | 'reset', opts: { partner?: boolean } = {}): Promise<OtpSent> => {
   const send = httpsCallable(getFunctions(), 'sendPhoneOtp', { timeout: 30_000 });
-  return (await send({ phone, purpose })).data as OtpSent;
+  return (await send({ phone, purpose, partner: opts.partner === true })).data as OtpSent;
 };
 
 /** Sign-up: checks the code; on success returns a token for registration. */

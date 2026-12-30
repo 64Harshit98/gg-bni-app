@@ -1,18 +1,19 @@
 // One lead: header, quick actions, stage, activity composer, timeline, tasks,
 // details and (for admins) ownership. Used as the partner's lead page and as
 // the side panel on the Sellar leads workspace.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useBlocker } from 'react-router-dom';
 import {
   ArrowRightLeft, CalendarClock, ClipboardList, Eye, Footprints, Handshake, History, Link2, Lock,
-  MessageCircle, MoreHorizontal, NotebookPen, Phone, Plus, Trash2, UserRound, X, type LucideIcon,
+  MessageCircle, NotebookPen, Phone, Plus, Send, Trash2, UserRound, Users, X, type LucideIcon,
 } from 'lucide-react';
+import { handOverShop } from '../../lib/saathi/api';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../../lib/Firebase';
 import { crmApi } from '../../lib/crm/api';
 import {
   ACTIVITY_LABEL, MET_AT_LABEL, OUTCOME_LABEL, PLAN_META, PLAN_PRICE, SOURCE_LABEL, STAGE_META,
-  agoText, boardStage, dueState, money, phoneDisplay, signupLink, telLink, waLink, whenText,
+  agoText, boardStage, dueState, money, othersOn, othersText, phoneDisplay, signupLink, telLink, waLink, whenText,
 } from '../../lib/crm/format';
 import { useActivities, useStaff, useTasks } from '../../lib/crm/hooks';
 import {
@@ -20,7 +21,7 @@ import {
   type Outcome, type Plan, type Stage, type Temperature, type ViewerKind,
 } from '../../lib/crm/types';
 import {
-  Avatar, Btn, ConfirmDialog, Dialog, HoldChip, HoldRing, Segmented, StageChip, TempBadge, btnCls, cx, inputCls, labelCls, useDismiss,
+  Avatar, Btn, ConfirmDialog, Dialog, LeadChip, Segmented, StageChip, TempBadge, btnCls, cx, inputCls, labelCls,
 } from './ui';
 import GiveToPartnerDialog from './GiveToPartnerDialog';
 
@@ -48,7 +49,6 @@ const PRESETS: { label: string; make: () => Date }[] = [
 function Header({ lead, onClose, menu, titleAs: Title = 'h2' }: { lead: Lead; onClose?: () => void; menu?: ReactNode; titleAs?: 'h1' | 'h2' }) {
   return (
     <header className="flex items-start gap-3 border-b border-line px-5 py-4">
-      <HoldRing lead={lead} />
       <div className="min-w-0 flex-1">
         <Title className="truncate text-lg font-semibold text-slate-900">{lead.businessName}</Title>
         <p className="truncate text-sm text-slate-500">
@@ -57,9 +57,14 @@ function Header({ lead, onClose, menu, titleAs: Title = 'h2' }: { lead: Lead; on
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <StageChip stage={boardStage(lead)} />
           <TempBadge t={lead.temperature} />
-          <HoldChip lead={lead} />
+          <LeadChip lead={lead} />
           {lead.interestPlan && <span className="text-xs text-slate-600 tabular-nums">{PLAN_META[lead.interestPlan].label} {money(lead.expectedValue)}</span>}
         </div>
+        {othersOn(lead) > 0 && !lead.system?.signedUpAt && (
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-600">
+            <Users size={13} aria-hidden className="shrink-0" />{othersText(othersOn(lead))} The shop's partner is the one whose code it signs up with.
+          </p>
+        )}
       </div>
       {menu}
       {onClose && (
@@ -69,8 +74,41 @@ function Header({ lead, onClose, menu, titleAs: Title = 'h2' }: { lead: Lead; on
   );
 }
 
-function QuickActions({ lead, partnerCode, toast }: { lead: Lead; partnerCode?: string; toast: Toast }) {
+/**
+ * "Send to Sellar": a partner gives a lead, or a shop that signed up but hasn't paid, to
+ * Sellar's team. It leaves his leads (greyed in Released), and if it buys a plan within
+ * 12 months he gets ₹1,000 (₹200 for Calci). saathiHandOverShop works out the reward.
+ */
+function SendToSellar({ lead, toast, className }: { lead: Lead; toast: Toast; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const signed = lead.system?.signedUpAt;
+  return (
+    <>
+      <button type="button" className={cx(btnCls('secondary'), className)} onClick={() => setOpen(true)}>
+        <Send size={15} aria-hidden />Send to Sellar
+      </button>
+      <ConfirmDialog open={open} onClose={() => setOpen(false)} title="Send to Sellar"
+        body={<>
+          <p>{signed
+            ? `${lead.businessName} signed up on ${signed.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} but hasn't paid.`
+            : `${lead.businessName} goes to Sellar's team.`} Sellar's team takes it from here.</p>
+          <p>If it buys a plan within 12 months, you get <b>₹1,000</b> (<b>₹200</b> for a Calci plan).</p>
+          <p className="font-medium text-red-700">It leaves your {signed ? 'shops and ' : ''}leads, and you can't take it back.</p>
+        </>}
+        confirmLabel="Send to Sellar"
+        onConfirm={async () => {
+          const r = await handOverShop(lead.id);
+          toast(`Sent to Sellar. You get ₹${r.reward.toLocaleString('en-IN')} (₹${r.rewardCalci.toLocaleString('en-IN')} for Calci) if it pays within ${r.months} months.`);
+        }} />
+    </>
+  );
+}
+
+function QuickActions({ lead, partnerCode, isOwner, toast }: { lead: Lead; partnerCode?: string; isOwner: boolean; toast: Toast }) {
   const link = partnerCode ? signupLink(partnerCode) : '';
+  // Any lead of his that hasn't paid can go to Sellar. A shop that signed up doesn't need the link any more.
+  const canSend = isOwner && !lead.system?.paidAt;
+  const showLink = !!link && !lead.system?.signedUpAt;
   const waText = link
     ? `Namaste ${lead.name || ''}, here is your Sellar sign-up link: ${link}`
     : `Namaste ${lead.name || ''}, this is about Sellar billing for ${lead.businessName}.`;
@@ -78,12 +116,12 @@ function QuickActions({ lead, partnerCode, toast }: { lead: Lead; partnerCode?: 
     try { await navigator.clipboard.writeText(link); toast('Sign-up link copied'); } catch { toast("Couldn't copy. Long-press the link instead.", 'err'); }
   };
   return (
-    <div className="grid grid-cols-3 gap-2 border-b border-line px-5 py-3">
+    <div className={cx('grid gap-2 border-b border-line px-5 py-3', canSend && showLink ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3')}>
       <a className={btnCls('secondary')} href={telLink(lead.phone10)}><Phone size={15} aria-hidden />Call</a>
       <a className={btnCls('secondary')} href={waLink(lead.phone10, waText)} target="_blank" rel="noopener noreferrer"><MessageCircle size={15} aria-hidden />WhatsApp</a>
-      {link
-        ? <button type="button" className={btnCls('secondary')} onClick={copy}><Link2 size={15} aria-hidden />Sign-up link</button>
-        : <span />}
+      {showLink && <button type="button" className={btnCls('secondary')} onClick={copy}><Link2 size={15} aria-hidden />Sign-up link</button>}
+      {canSend && <SendToSellar lead={lead} toast={toast} />}
+      {!showLink && !canSend && <span />}
     </div>
   );
 }
@@ -127,7 +165,7 @@ function StageBar({ lead, editable, toast }: { lead: Lead; editable: boolean; to
         <p className="mt-1 text-xs text-slate-500">{STAGE_META[lead.stage].label}{lead.lostReason ? `: ${lead.lostReason}` : ''}</p>
       )}
       <ConfirmDialog open={lostOpen} onClose={() => setLostOpen(false)} title="Mark as lost"
-        body={<p>{lead.businessName} leaves your open leads. You can reopen it later by picking a stage.</p>}
+        body={<p>{lead.businessName} leaves your open leads and moves to the Lost view. You can reopen it from there by picking a stage.</p>}
         confirmLabel="Mark lost" reasonLabel="Why was it lost?" reasonPlaceholder="Bought another billing app…"
         onConfirm={async (reason) => { await crmApi.setStage(lead.id, 'lost', reason); toast('Marked as lost'); }} />
     </div>
@@ -422,14 +460,11 @@ function Details({ lead, editable, toast }: { lead: Lead; editable: boolean; toa
 
 // ─── Ownership (admin) ─────────────────────────────────────────
 
-const HOLD_STATUS = { active: 'holding', signed_up: 'signed up', lapsed: 'hold ended', released: 'released' } as const;
-
 function Ownership({ lead, kind, toast }: { lead: Lead; kind: ViewerKind; toast: Toast }) {
   const isAdmin = kind === 'admin';
   const staff = useStaff(isAdmin);
   const [ownerOpen, setOwnerOpen] = useState(false);
   const [giveOpen, setGiveOpen] = useState(false);
-  const [releaseOpen, setReleaseOpen] = useState(false);
   const callers = staff.data.filter((s) => s.active);
   const row = (k: string, v: ReactNode) => (
     <div className="flex justify-between gap-3 py-1.5 text-sm"><dt className="text-slate-500">{k}</dt><dd className="min-w-0 text-right text-slate-900">{v}</dd></div>
@@ -441,7 +476,8 @@ function Ownership({ lead, kind, toast }: { lead: Lead; kind: ViewerKind; toast:
         {lead.given && lead.owner.type === 'agent' && row('Given by', `${lead.given.byName}${lead.given.at ? `, ${lead.given.at.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : ''}${lead.given.worked ? '' : ', not worked yet'}`)}
         {row('Source', `${SOURCE_LABEL[lead.source]}${lead.sourceDetail ? `, ${lead.sourceDetail}` : ''}`)}
         {row('Arrived', <span className="tabular-nums">{lead.arrivedAt?.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>)}
-        {lead.hold && row('Hold', `${lead.hold.agentName}, ${HOLD_STATUS[lead.hold.status]}${lead.hold.status === 'active' && lead.hold.until ? ` until ${lead.hold.until.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : ''}`)}
+        {lead.sentToSellar && lead.owner.type === 'sellar' && row('Sent by', `${lead.sentToSellar.agentName}${lead.sentToSellar.at ? `, ${lead.sentToSellar.at.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : ''}`)}
+        {othersOn(lead) > 0 && row('Other partners', <span className="tabular-nums">{othersOn(lead)}</span>)}
         {lead.firstResponseAt && lead.arrivedAt && row('First reply', <span className="tabular-nums">{Math.max(0, Math.round((lead.firstResponseAt.getTime() - lead.arrivedAt.getTime()) / 60000))} min</span>)}
         {lead.owner.type === 'sellar' && row('Assigned to', isAdmin ? (
           <select aria-label="Assign to" className="h-8 rounded-sm border border-slate-300 bg-white px-2 text-sm text-slate-900" value={lead.assignedTo?.uid || ''}
@@ -459,16 +495,11 @@ function Ownership({ lead, kind, toast }: { lead: Lead; kind: ViewerKind; toast:
             <Btn size="sm" onClick={() => setGiveOpen(true)}><Handshake size={14} aria-hidden />Give to partner…</Btn>
           )}
           <Btn size="sm" onClick={() => setOwnerOpen(true)}><ArrowRightLeft size={14} aria-hidden />Change owner…</Btn>
-          {lead.hold?.status === 'active' && <Btn size="sm" kind="danger" onClick={() => setReleaseOpen(true)}><Lock size={14} aria-hidden />Release hold…</Btn>}
         </div>
       )}
       <GiveToPartnerDialog open={giveOpen} onClose={() => setGiveOpen(false)} leadIds={[lead.id]} what={lead.businessName}
         cities={[lead.city]} onDone={(msg) => toast(msg)} />
       <ChangeOwnerDialog open={ownerOpen} onClose={() => setOwnerOpen(false)} lead={lead} toast={toast} />
-      <ConfirmDialog open={releaseOpen} onClose={() => setReleaseOpen(false)} title="Release hold"
-        body={<p>{lead.businessName} moves from {lead.hold?.agentName} to Sellar's leads. {lead.hold?.agentName} can't add this number again.</p>}
-        confirmLabel="Release hold" reasonLabel="Reason" reasonPlaceholder="Partner asked to give it up…"
-        onConfirm={async (r) => { await crmApi.releaseLead(lead.id, r); toast('Hold released'); }} />
     </section>
   );
 }
@@ -499,7 +530,7 @@ function ChangeOwnerDialog({ open, onClose, lead, toast }: { open: boolean; onCl
       <Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={go} disabled={busy}>{busy ? 'Saving…' : 'Change owner'}</Btn>
     </>}>
       <div className="space-y-3">
-        <p className="text-sm text-slate-600">Now: {lead.owner.type === 'agent' ? lead.owner.agentName : 'Sellar'}. A partner gets a fresh 15-day hold. Logged in the audit trail.</p>
+        <p className="text-sm text-slate-600">Now: {lead.owner.type === 'agent' ? lead.owner.agentName : 'Sellar'}. A partner sees it as "From Sellar". Logged in the audit trail.</p>
         <input aria-label="Find partner" name="partnerSearch" type="search" autoComplete="off" className={inputCls} placeholder="Find a partner by name or city…" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="max-h-56 overflow-y-auto rounded-sm border border-line">
           {[{ id: 'sellar', name: 'Sellar', city: "Sellar's own leads" }, ...shown].map((p) => (
@@ -545,26 +576,10 @@ export default function LeadRecord({ lead, kind, uid, partnerCode, toast, onClos
   const [tab, setTab] = useState<RecordTab>('activity');
   const lg = useMediaQuery('(min-width: 1024px)');
   const threeCol = wide && lg;
-  const [menu, setMenu] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  useDismiss(menuRef, menu, () => setMenu(false));
-  const [removeOpen, setRemoveOpen] = useState(false);
+  // A partner works every lead of his own (no holds); callers work Sellar's leads.
   const editable = kind === 'admin' || kind === 'caller'
     ? !(kind === 'caller' && lead.owner.type !== 'sellar')
-    : lead.owner.agentId === uid && (lead.hold?.status === 'active' || lead.hold?.status === 'signed_up');
-  const canRemove = kind === 'agent' && lead.hold?.status === 'active';
-
-  const menuNode = canRemove ? (
-    <div ref={menuRef} className="relative">
-      <button type="button" aria-label="More" aria-expanded={menu} aria-controls={`more-${lead.id}`} onClick={() => setMenu((m) => !m)} className="rounded-sm p-2.5 text-slate-500 hover:bg-sunken md:p-1.5"><MoreHorizontal size={18} /></button>
-      {menu && (
-        <div id={`more-${lead.id}`} className="absolute right-0 top-11 z-10 w-56 rounded-sm border border-line bg-white py-1 shadow-float md:top-9">
-          <button type="button" onClick={() => { setMenu(false); setRemoveOpen(true); }}
-            className="flex h-11 w-full items-center gap-2 px-3 text-left text-sm text-red-700 hover:bg-red-50 md:h-9"><Trash2 size={14} aria-hidden />Remove from my leads…</button>
-        </div>
-      )}
-    </div>
-  ) : null;
+    : lead.owner.agentId === uid;
 
   const timeline = <><Composer lead={lead} toast={toast} /><Timeline leadId={lead.id} /></>;
   const tasks = <Tasks lead={lead} editable={editable} toast={toast} />;
@@ -572,11 +587,12 @@ export default function LeadRecord({ lead, kind, uid, partnerCode, toast, onClos
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
-      <Header lead={lead} onClose={onClose} menu={menuNode} titleAs={titleAs} />
+      <Header lead={lead} onClose={onClose} titleAs={titleAs} />
       {!editable && kind === 'agent' && (
-        <p className="flex items-center gap-2 border-b border-line bg-amber-50 px-5 py-2 text-xs text-amber-800"><Lock size={13} aria-hidden />Your hold ended, so this lead is read-only.</p>
+        <p className="flex items-center gap-2 border-b border-line bg-amber-50 px-5 py-2 text-xs text-amber-800"><Lock size={13} aria-hidden />This lead is now Sellar's, so it's read-only.</p>
       )}
-      <QuickActions lead={lead} partnerCode={kind === 'agent' ? partnerCode : undefined} toast={toast} />
+      <QuickActions lead={lead} partnerCode={kind === 'agent' ? partnerCode : undefined}
+        isOwner={kind === 'agent' && lead.owner.agentId === uid} toast={toast} />
       <StageBar lead={lead} editable={editable} toast={toast} />
       {threeCol ? (
         <div className="grid min-h-0 flex-1 gap-5 overflow-y-auto p-5 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -602,10 +618,6 @@ export default function LeadRecord({ lead, kind, uid, partnerCode, toast, onClos
           </div>
         </>
       )}
-      <ConfirmDialog open={removeOpen} onClose={() => setRemoveOpen(false)} title="Remove from my leads"
-        body={<><p>{lead.businessName} moves to Sellar's leads straight away.</p><p className="font-medium text-red-700">You can't add {phoneDisplay(lead.phone10)} again, even later.</p></>}
-        confirmLabel="Remove" reasonLabel="Why are you removing it?" reasonPlaceholder="Shop closed down…"
-        onConfirm={async (r) => { await crmApi.releaseLead(lead.id, r); toast('Moved to Sellar'); }} />
     </div>
   );
 }

@@ -96,7 +96,9 @@ export default function CrmLeadsPage() {
   // Layout, search and filters live in the URL: Back, reload and a pasted link all keep them.
   const [fallbackLayout] = useState<Layout>(() => (localStorage.getItem('crm:admin:layout') === 'board' ? 'board' : 'table'));
   const layout: Layout = params.get('layout') === 'board' ? 'board' : params.get('layout') === 'table' ? 'table' : fallbackLayout;
-  const q = params.get('q') || '';
+  // The box keeps what was typed and the URL follows it. Read back from the URL, fast typing
+  // lost letters (each change started from the URL before the last one landed).
+  const [q, setQText] = useState(() => params.get('q') || '');
   const owner: OwnerF = params.get('owner') === 'sellar' || params.get('owner') === 'agent' ? (params.get('owner') as OwnerF) : 'all';
   const assignee = params.get('assignee') || '';
   const stage = params.get('stage') || '';
@@ -128,7 +130,7 @@ export default function CrmLeadsPage() {
   const openLeadById = (id: string) => setParam('lead', id);
   const hrefOf = (l: Lead) => { const p = new URLSearchParams(params); p.set('lead', l.id); return `${pathname}?${p}`; };
   const setLayout = (v: Layout) => { localStorage.setItem('crm:admin:layout', v); setParam('layout', v); };
-  const setQ = (v: string) => setParam('q', v);
+  const setQ = (v: string) => { setQText(v); setParam('q', v); };
   const setOwner = (v: OwnerF) => setParam('owner', v === 'all' ? null : v);
   const setAssignee = (v: string) => setParam('assignee', v);
   const setStage = (v: string) => setParam('stage', v);

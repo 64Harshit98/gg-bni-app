@@ -24,13 +24,13 @@ export function isUpgrade(from: { planId: string; term: Term }, to: { planId: st
 
 export type LineType =
   | 'new_sale' | 'renewal' | 'upgrade' | 'three_year' | 'addon' | 'calci' | 'offer' | 'recruit'
-  | 'referral' | 'reversal' | 'opening_balance' | 'gst_recovery' | 'bonus_transfer';
+  | 'referral' | 'handover' | 'sellar_lead' | 'reversal' | 'opening_balance' | 'gst_recovery' | 'bonus_transfer';
 export type LineStatus = 'pending' | 'available' | 'bonus_due' | 'locked' | 'processing' | 'paid' | 'reversed' | 'forfeited';
 export type PayoutStatus = 'awaiting_invoice' | 'requested' | 'in_batch' | 'paid' | 'rejected';
 
 export const LINE_TYPE_LABEL: Record<LineType, string> = {
   new_sale: 'New shop', renewal: 'Renewal', upgrade: 'Upgrade', three_year: '3-year plan', addon: 'Add-on',
-  calci: 'Calci', offer: 'Offer shop', recruit: 'Recruit sale', referral: 'Referral', reversal: 'Refund',
+  calci: 'Calci', offer: 'Offer shop', recruit: 'Recruit sale', referral: 'Referral', handover: 'Sent to Sellar', sellar_lead: 'Sellar lead', reversal: 'Refund',
   opening_balance: 'Balance before Saathi', gst_recovery: 'GST not claimable', bonus_transfer: 'Renewal bonus',
 };
 

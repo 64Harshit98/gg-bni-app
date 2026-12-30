@@ -5,15 +5,15 @@ exports.migrate = void 0;
 //   partners    kind/status set, referrals/{code} made, old unpaid balance → opening-balance line
 //   companies   paid state, owner and current plan period on every shop; each shop's phone
 //               protected in the lead database
-//   manualLeads old partner leads → CRM leads with a fresh 15-day hold (earliest saved wins)
+//   manualLeads old partner leads → CRM leads, one per partner and number (no hold)
 const phone_1 = require("../shared/phone");
+const logic_1 = require("../crm/logic");
 const common_1 = require("./common");
 const config_1 = require("./config");
 const dates_1 = require("./dates");
 const ledger_1 = require("./ledger");
 const types_1 = require("./types");
 const MIGRATION = { uid: "system", name: "Migration", role: "admin" };
-const HOLD_DAYS = 15;
 async function migrate(deps, c, input) {
     (0, common_1.requireAdmin)(c);
     const step = input.step;
@@ -177,14 +177,23 @@ async function migrateCompanies(deps, dryRun) {
             const plan = (0, common_1.parsePlan)(c.pack ? `${c.pack}:${c.planTerm || "1y"}` : null);
             if (plan) {
                 const orders = await db.collection("paymentOrders").where("companyId", "==", co.id).where("status", "==", "paid").get();
-                const latest = orders.docs
+                const paid = orders.docs
                     .map((d) => d.data())
                     .filter((o) => o.targetCollection === "companies" || !o.targetCollection)
-                    .sort((a, b) => { var _a, _b, _c, _d; return ((_b = (_a = (0, dates_1.asDate)(b.paidAt)) === null || _a === void 0 ? void 0 : _a.getTime()) !== null && _b !== void 0 ? _b : 0) - ((_d = (_c = (0, dates_1.asDate)(a.paidAt)) === null || _c === void 0 ? void 0 : _c.getTime()) !== null && _d !== void 0 ? _d : 0); })[0];
-                const paidBase = latest ?
-                    Math.max(0, (0, common_1.num)(latest.baseAmount) - (0, common_1.num)(latest.discountAmount)) :
-                    cfg.prices[plan.term][plan.planId];
-                const months = types_1.TERM_MONTHS[plan.term];
+                    .sort((a, b) => { var _a, _b, _c, _d; return ((_b = (_a = (0, dates_1.asDate)(b.paidAt)) === null || _a === void 0 ? void 0 : _a.getTime()) !== null && _b !== void 0 ? _b : 0) - ((_d = (_c = (0, dates_1.asDate)(a.paidAt)) === null || _c === void 0 ? void 0 : _c.getTime()) !== null && _d !== void 0 ? _d : 0); });
+                const term = types_1.TERM_MONTHS[plan.term];
+                // A shop that renewed early is paid for more than one term ahead: the period
+                // covers every term still to come, and what the shop paid for each of them.
+                let terms = 1;
+                while (terms < 10 && (0, dates_1.addMonths)(expiry, -terms * term) > now)
+                    terms++;
+                const listPrice = cfg.prices[plan.term][plan.planId];
+                let paidBase = 0;
+                for (let i = 0; i < terms; i++) {
+                    const o = paid[i];
+                    paidBase += o ? Math.max(0, (0, common_1.num)(o.baseAmount) - (0, common_1.num)(o.discountAmount)) : listPrice;
+                }
+                const months = terms * term;
                 const period = {
                     saleId: "migration",
                     chainId: `migration_${co.id}`,
@@ -192,7 +201,7 @@ async function migrateCompanies(deps, dryRun) {
                     term: plan.term,
                     startAt: (0, dates_1.addMonths)(expiry, -months),
                     endAt: expiry,
-                    paidBase,
+                    paidBase: (0, dates_1.round2)(paidBase),
                     months,
                 };
                 next.currentPeriod = period;
@@ -290,7 +299,7 @@ async function migrateCompanies(deps, dryRun) {
     return { step: "companies", dryRun, ...report };
 }
 async function migrateManualLeads(deps, dryRun) {
-    var _a, _b;
+    var _a, _b, _c;
     const { db } = deps;
     const now = deps.now();
     const rows = (await db.collection("manualLeads").get()).docs
@@ -305,7 +314,7 @@ async function migrateManualLeads(deps, dryRun) {
         noPartner: 0,
         log: [],
     };
-    const taken = new Set();
+    const taken = new Set(); // phone|partner already done in this run
     const partners = new Map();
     for (const r of rows) {
         const phone10 = (0, phone_1.normalizeIndianPhone)((_a = r.phoneNumber) !== null && _a !== void 0 ? _a : r.phone);
@@ -313,13 +322,13 @@ async function migrateManualLeads(deps, dryRun) {
             report.badPhone++;
             continue;
         }
-        if (taken.has(phone10)) {
+        const agentId = (0, common_1.str)(r.agencyId);
+        if (taken.has(`${phone10}|${agentId}`)) {
             report.duplicates++;
-            report.log.push(`${phone10}: saved again by ${r.agencyId}; the earliest kept it`);
+            report.log.push(`${phone10}: saved twice by ${agentId}; the first is kept`);
             continue;
         }
-        taken.add(phone10);
-        const agentId = (0, common_1.str)(r.agencyId);
+        taken.add(`${phone10}|${agentId}`);
         if (!partners.has(agentId))
             partners.set(agentId, await (0, common_1.readPartner)(db, agentId));
         const p = partners.get(agentId);
@@ -328,7 +337,11 @@ async function migrateManualLeads(deps, dryRun) {
             continue;
         }
         const idxRef = db.doc(`leadIndex/ph_${phone10}`);
-        if ((await idxRef.get()).exists) {
+        const idxSnap = await idxRef.get();
+        const was = idxSnap.exists ? idxSnap.data() : null;
+        // A shop that signed up stays out; another partner's lead on the number doesn't.
+        const main = was ? (await db.doc(`crmLeads/${was.leadId}`).get()).data() : undefined;
+        if (was && ((0, logic_1.agentsOf)(was)[p.id] || ((_b = main === null || main === void 0 ? void 0 : main.system) === null || _b === void 0 ? void 0 : _b.signedUpAt))) {
             report.alreadyThere++;
             continue;
         }
@@ -355,13 +368,7 @@ async function migrateManualLeads(deps, dryRun) {
             metAt: null,
             arrivedAt: r.at,
             owner: { type: "agent", agentId: p.id, agentName: p.name },
-            hold: {
-                agentId: p.id,
-                agentName: p.name,
-                startedAt: now,
-                until: new Date(now.getTime() + HOLD_DAYS * dates_1.DAY_MS),
-                status: "active",
-            },
+            hold: null,
             formerAgentIds: [],
             assignedTo: null,
             given: null,
@@ -373,7 +380,7 @@ async function migrateManualLeads(deps, dryRun) {
             followUpAt: (0, dates_1.asDate)(r.followUpDate),
             nextStep: null,
             openTasks: 0,
-            lastActivityAt: (_b = (0, dates_1.asDate)(r.updatedAt)) !== null && _b !== void 0 ? _b : r.at,
+            lastActivityAt: (_c = (0, dates_1.asDate)(r.updatedAt)) !== null && _c !== void 0 ? _c : r.at,
             lastActivityType: "created",
             firstResponseAt: null,
             lostReason: null,
@@ -384,10 +391,12 @@ async function migrateManualLeads(deps, dryRun) {
         };
         const batch = db.batch();
         batch.set(ref, { ...lead, legacy: { collection: "manualLeads", id: r.id } });
-        batch.set(idxRef, { leadId: ref.id, ownerType: "agent", agentId: p.id, formerAgentIds: [] });
+        batch.set(idxRef, was ?
+            { ...was, agents: { ...(0, logic_1.agentsOf)(was), [p.id]: ref.id } } :
+            { leadId: ref.id, ownerType: "agent", agentId: p.id, formerAgentIds: [], agents: { [p.id]: ref.id } });
         batch.set(ref.collection("activities").doc(), {
             type: "created",
-            text: "Moved from the old partner dashboard. Held for 15 days from today.",
+            text: "Moved from the old partner dashboard.",
             at: now,
             by: MIGRATION,
             outcome: null,

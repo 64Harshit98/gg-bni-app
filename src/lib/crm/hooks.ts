@@ -36,6 +36,8 @@ export function toLead(id: string, x: DocumentData): Lead {
     } : null,
     assignedTo: x.assignedTo ?? null,
     given: x.given ? { at: d(x.given.at), byName: x.given.by?.name || 'Sellar', worked: !!x.given.worked } : null,
+    partners: Number(x.partners) || 0,
+    sentToSellar: x.sentToSellar ? { agentId: x.sentToSellar.agentId, agentName: x.sentToSellar.agentName || '', at: d(x.sentToSellar.at) } : null,
     stage: x.stage || 'new',
     temperature: x.temperature || 'warm',
     interestPlan: x.interestPlan ?? null,

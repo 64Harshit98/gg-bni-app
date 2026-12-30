@@ -23,7 +23,7 @@ var __importStar = (this && this.__importStar) || function (mod) {
     return result;
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.saathiMonthly = exports.saathiFriday = exports.saathiDaily = exports.saathiOnSaleCreated = exports.saathiOnOrderPaid = exports.saathiOnCompanyCreated = exports.saathiRunJob = exports.saathiSaveConfig = exports.saathiGetConfig = exports.saathiMigrate = exports.saathiGstNotClaimable = exports.saathiRejectPayout = exports.saathiMarkPayoutPaid = exports.saathiBuildBatch = exports.saathiReverseSale = exports.saathiRecordAddon = exports.saathiMarkPaid = exports.saathiSetOfferShop = exports.saathiChangeShopOwner = exports.saathiUpdatePartner = exports.saathiVerifyKyc = exports.saathiApplyPaymentCode = exports.saathiPrices = exports.saathiUpgradeQuote = exports.saathiSetGst = exports.saathiSubmitKyc = exports.saathiAttachGstInvoice = exports.saathiUpdatePayoutDetails = exports.saathiRequestWithdrawal = exports.saathiPreviewCode = exports.saathiLookupPartnerCode = exports.saathiRegisterPartner = void 0;
+exports.saathiMonthly = exports.saathiFriday = exports.saathiDaily = exports.saathiOnSaleCreated = exports.saathiOnOrderPaid = exports.saathiOnCompanyCreated = exports.saathiRunJob = exports.saathiSaveConfig = exports.saathiGetConfig = exports.saathiMigrate = exports.saathiGstNotClaimable = exports.saathiRejectPayout = exports.saathiMarkPayoutPaid = exports.saathiBuildBatch = exports.saathiReverseSale = exports.saathiRecordAddon = exports.saathiMarkPaid = exports.saathiSetOfferShop = exports.saathiChangeShopOwner = exports.saathiUpdatePartner = exports.saathiVerifyKyc = exports.saathiApplyPaymentCode = exports.saathiPrices = exports.saathiUpgradeQuote = exports.saathiHandOverShop = exports.saathiSetGst = exports.saathiSubmitKyc = exports.saathiAttachGstInvoice = exports.saathiUpdatePayoutDetails = exports.saathiRequestWithdrawal = exports.saathiPreviewCode = exports.saathiLookupPartnerCode = exports.saathiRegisterPartner = void 0;
 // Sellar Saathi money: Cloud Functions entry points.
 // Exported from functions/lib/index.js with one require line, like the CRM.
 const admin = __importStar(require("firebase-admin"));
@@ -47,7 +47,10 @@ if (!admin.apps.length)
 const db = admin.firestore();
 const deps = { db, now: () => new Date() };
 // Keep in step with SUPER_ADMIN_UIDS in functions/lib/index.js and src/constants/superAdmin.ts.
-const SUPER_ADMIN_UIDS = ["6vwZ1HRqX7VSnh5KP4JW0TKeuZm2", "1AKioGfop8PmHhry6uXOz8Rw6qT2"];
+const SUPER_ADMIN_UIDS = [
+    "6vwZ1HRqX7VSnh5KP4JW0TKeuZm2",
+    "1AKioGfop8PmHhry6uXOz8Rw6qT2",
+];
 const authPort = {
     createUser: async (email, password, name) => (await admin.auth().createUser({ email, password, displayName: name })).uid,
     setClaims: async (uid, claims) => admin.auth().setCustomUserClaims(uid, claims),
@@ -126,6 +129,8 @@ exports.saathiUpdatePayoutDetails = partnerCall((uid, d) => payouts.updatePayout
 exports.saathiAttachGstInvoice = partnerCall((uid, d) => payouts.attachGstInvoice(deps, uid, d));
 exports.saathiSubmitKyc = partnerCall((uid, d) => partners.submitKyc(deps, uid, d));
 exports.saathiSetGst = partnerCall((uid, d) => partners.setPartnerGst(deps, uid, d));
+/** An unpaid shop whose days to pay are over goes to Sellar; the partner earns a flat amount if Sellar sells it. */
+exports.saathiHandOverShop = partnerCall((uid, d) => shops.handOverShop(deps, uid, d));
 // ─── Shops ───
 exports.saathiUpgradeQuote = call(async (_c, d, req) => {
     const q = await (0, quotes_1.upgradeQuoteFor)(deps, shopOf(req), { planId: d.planId, term: d.term });

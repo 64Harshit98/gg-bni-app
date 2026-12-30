@@ -3,21 +3,28 @@
 import {isPaidShop} from "../shared/phone";
 import {parsePlan, Deps, num} from "./common";
 import {configAt, BUILT_IN, loadAllVersions, pickVersion} from "./config";
-import {addMonths, asDate} from "./dates";
+import {addMonths, asDate, round2, wholeMonthsUsed} from "./dates";
 import {Period, PlanId, SaathiError, ShopSaathi, Term, TERM_MONTHS} from "./types";
 import {quoteUpgrade, UpgradeQuote} from "./upgrade";
+
+const OLD_PERIODS_BEFORE = new Date("2026-12-30T00:00:00+05:30");
 
 /** The shop's current plan period; old shops without one get it from pack, expiry and list price. */
 export function currentPeriodOf(c: Record<string, unknown>): Period | null {
     const saathi = (c.saathi || {}) as Partial<ShopSaathi>;
     const p = saathi.currentPeriod as Period | null | undefined;
     if (p && p.planId) {
-        return {
-            ...p,
-            startAt: asDate(p.startAt) as Date,
-            endAt: asDate(p.endAt) as Date,
-            months: num(p.months) || TERM_MONTHS[p.term],
-        };
+        const startAt = asDate(p.startAt) as Date;
+        const endAt = asDate(p.endAt) as Date;
+        const months = num(p.months) || TERM_MONTHS[p.term];
+        // Before 30 Dec 2026 an early renewal replaced the plan it extended: the period ran from
+        // the renewal to the new end but held one payment. Credit the extra months at its rate.
+        // Only those old periods: a trial bought with days left is also longer than it was paid for.
+        const span = wholeMonthsUsed(startAt, endAt);
+        if (span > months && startAt < OLD_PERIODS_BEFORE) {
+            return {...p, startAt, endAt, months: span, paidBase: round2((num(p.paidBase) / months) * span)};
+        }
+        return {...p, startAt, endAt, months};
     }
     const plan = parsePlan(c.pack ? `${c.pack}:${c.planTerm || "1y"}` : null);
     const end = asDate(c.expiryDate);

@@ -9,17 +9,23 @@ const config_1 = require("./config");
 const dates_1 = require("./dates");
 const types_1 = require("./types");
 const upgrade_1 = require("./upgrade");
+const OLD_PERIODS_BEFORE = new Date("2026-12-30T00:00:00+05:30");
 /** The shop's current plan period; old shops without one get it from pack, expiry and list price. */
 function currentPeriodOf(c) {
     const saathi = (c.saathi || {});
     const p = saathi.currentPeriod;
     if (p && p.planId) {
-        return {
-            ...p,
-            startAt: (0, dates_1.asDate)(p.startAt),
-            endAt: (0, dates_1.asDate)(p.endAt),
-            months: (0, common_1.num)(p.months) || types_1.TERM_MONTHS[p.term],
-        };
+        const startAt = (0, dates_1.asDate)(p.startAt);
+        const endAt = (0, dates_1.asDate)(p.endAt);
+        const months = (0, common_1.num)(p.months) || types_1.TERM_MONTHS[p.term];
+        // Before 30 Dec 2026 an early renewal replaced the plan it extended: the period ran from
+        // the renewal to the new end but held one payment. Credit the extra months at its rate.
+        // Only those old periods: a trial bought with days left is also longer than it was paid for.
+        const span = (0, dates_1.wholeMonthsUsed)(startAt, endAt);
+        if (span > months && startAt < OLD_PERIODS_BEFORE) {
+            return { ...p, startAt, endAt, months: span, paidBase: (0, dates_1.round2)(((0, common_1.num)(p.paidBase) / months) * span) };
+        }
+        return { ...p, startAt, endAt, months };
     }
     const plan = (0, common_1.parsePlan)(c.pack ? `${c.pack}:${c.planTerm || "1y"}` : null);
     const end = (0, dates_1.asDate)(c.expiryDate);

@@ -69,60 +69,136 @@ beforeEach(() => {
 });
 
 describe("who owns a new shop", () => {
-    it("a typed code with a free number: the partner owns it, reserved 30 days, and a lead is made for him", async () => {
+    it("a typed code with a free number: the partner owns it for life, and a lead is made for him", async () => {
         shop("c1", {referralDetails: {referrerId: "amit", code: "AMIT1234", type: "agent"}});
         const r = await shops.assignShopOwner(deps, "c1");
         expect(r).toMatchObject({owner: "agent", agentId: "amit", source: "code"});
         const c = store().get("companies/c1")!;
-        expect(c.reservation.until.getTime() - clock.getTime()).toBe(30 * 86_400_000);
-        expect(c.saathi).toMatchObject({everPaid: false, currentPeriod: null});
+        expect(c.reservation).toBeNull();
+        expect(c.owner).toMatchObject({code: "AMIT1234"});
+        expect(c.saathi).toMatchObject({everPaid: false, currentPeriod: null, sellarLead: false});
         const idx = store().get("leadIndex/ph_9414370218")!;
+        expect(idx.agents).toEqual({amit: idx.leadId});
         const lead = store().get(`crmLeads/${idx.leadId}`)!;
-        expect(lead).toMatchObject({owner: {type: "agent", agentId: "amit"}, hold: {status: "signed_up"}, system: {companyId: "c1"}});
+        expect(lead).toMatchObject({owner: {type: "agent", agentId: "amit"}, hold: null, system: {companyId: "c1"}});
         // Running it again changes nothing.
         expect(await shops.assignShopOwner(deps, "c1")).toEqual({skipped: "owner already set"});
     });
 
-    it("a number another partner holds stays his, whatever code is typed", async () => {
-        db.store.set("crmLeads/L1", {phone10: "9414370218", owner: {type: "agent", agentId: "priya", agentName: "Priya"}, hold: {status: "active", until: addMonths(clock, 1)}, source: "agent"});
-        db.store.set("leadIndex/ph_9414370218", {leadId: "L1", ownerType: "agent", agentId: "priya"});
+    it("the code decides, whoever else had the number: his own lead becomes the shop's, the others close", async () => {
+        db.store.set("crmLeads/L1", {phone10: "9414370218", stage: "interested", owner: {type: "agent", agentId: "priya", agentName: "Priya"}, hold: {status: "active", until: addMonths(clock, 1)}, source: "agent"});
+        db.store.set("crmLeads/L2", {phone10: "9414370218", stage: "demo", owner: {type: "agent", agentId: "amit", agentName: "Amit"}, hold: null, source: "agent"});
+        db.store.set("leadIndex/ph_9414370218", {leadId: "L1", ownerType: "agent", agentId: "priya", agents: {priya: "L1", amit: "L2"}});
         shop("c1", {referralDetails: {referrerId: "amit", code: "AMIT1234", type: "agent"}});
-        expect(await shops.assignShopOwner(deps, "c1")).toMatchObject({agentId: "priya", codeIgnored: "AMIT1234"});
-        expect(store().get("crmLeads/L1")!.hold.status).toBe("signed_up");
+        expect(await shops.assignShopOwner(deps, "c1")).toMatchObject({owner: "agent", agentId: "amit", codeIgnored: null});
+        expect(store().get("crmLeads/L2")).toMatchObject({stage: "demo", system: {companyId: "c1"}});
+        expect(store().get("crmLeads/L1")).toMatchObject({stage: "lost", lostReason: "The shop signed up with Sellar, not through you"});
+        expect(store().get("leadIndex/ph_9414370218")).toMatchObject({leadId: "L2", ownerType: "agent", agentId: "amit"});
+        // Nobody can add the number now.
+        const {checkNumber} = await import("../crm/service");
+        expect((await checkNumber(deps as any, {uid: "priya", name: "Priya", kind: "agent"}, {phone: "9414370218"})).status).toBe("signed_up");
     });
 
-    it("a number that reached Sellar first stays Sellar's", async () => {
-        db.store.set("crmLeads/L1", {phone10: "9414370218", owner: {type: "sellar"}, source: "sellar_website", arrivedAt: clock});
-        db.store.set("leadIndex/ph_9414370218", {leadId: "L1", ownerType: "sellar"});
-        shop("c1", {referralDetails: {referrerId: "amit", code: "AMIT1234", type: "agent"}});
-        expect(await shops.assignShopOwner(deps, "c1")).toMatchObject({owner: "sellar", codeIgnored: "AMIT1234"});
-        expect(store().get("companies/c1")!.reservation).toBeNull();
-        expect(await shops.previewCode(deps, {code: "AMIT1234", phone: "9414370218"})).toMatchObject({status: "not_applied"});
-    });
-
-    it("the sign-up lead made moments earlier by the app gives way to the code", async () => {
-        db.store.set("crmLeads/L1", {phone10: "9414370218", owner: {type: "sellar"}, source: "sellar_signup", arrivedAt: new Date(clock.getTime() - 60_000), firstResponseAt: null, assignedTo: null});
+    it("a code beats a lead Sellar had first", async () => {
+        db.store.set("crmLeads/L1", {phone10: "9414370218", stage: "new", owner: {type: "sellar"}, source: "sellar_website", arrivedAt: clock});
         db.store.set("leadIndex/ph_9414370218", {leadId: "L1", ownerType: "sellar"});
         shop("c1", {referralDetails: {referrerId: "amit", code: "AMIT1234", type: "agent"}});
         expect(await shops.assignShopOwner(deps, "c1")).toMatchObject({owner: "agent", agentId: "amit"});
-        expect(store().get("crmLeads/L1")!.owner).toMatchObject({type: "agent", agentId: "amit"});
-        expect(store().get("leadIndex/ph_9414370218")).toMatchObject({ownerType: "agent", agentId: "amit"});
+        expect(store().get("crmLeads/L1")).toMatchObject({stage: "lost", lostReason: "Signed up with Amit's code"});
+        expect(await shops.previewCode(deps, {code: "AMIT1234", phone: "9414370218"})).toMatchObject({status: "ok"});
     });
 
-    it("no code and a new number: Sellar's", async () => {
+    it("no code: Sellar's, even when a partner had the lead", async () => {
+        db.store.set("crmLeads/L1", {phone10: "9414370218", stage: "new", owner: {type: "agent", agentId: "priya", agentName: "Priya"}, hold: null, source: "agent"});
+        db.store.set("leadIndex/ph_9414370218", {leadId: "L1", ownerType: "agent", agentId: "priya", agents: {priya: "L1"}});
         shop("c1");
-        expect(await shops.assignShopOwner(deps, "c1")).toMatchObject({owner: "sellar", source: "none"});
-        expect(await shops.previewCode(deps, {code: "AMIT1234"})).toMatchObject({status: "ok", name: "Amit", city: "Jaipur"});
-        expect(await shops.previewCode(deps, {code: "NOPE0000"})).toEqual({status: "unknown"});
+        expect(await shops.assignShopOwner(deps, "c1")).toMatchObject({owner: "sellar", source: "none", handoverTo: null});
+        expect(store().get("crmLeads/L1")!.stage).toBe("lost");
     });
 
-    it("a payment-page code is locked while reserved, and can move an unpaid shop after", async () => {
+    it("a lead Sellar gave the partner pays the Sellar-lead rate when it signs up with his code", async () => {
+        db.store.set("crmLeads/L1", {phone10: "9414370218", stage: "new", owner: {type: "agent", agentId: "amit", agentName: "Amit"}, hold: null, source: "sellar_import", given: {at: clock, by: {uid: "boss"}, worked: true}});
+        db.store.set("leadIndex/ph_9414370218", {leadId: "L1", ownerType: "agent", agentId: "amit", agents: {amit: "L1"}});
+        shop("c1", {referralDetails: {referrerId: "amit", code: "AMIT1234", type: "agent"}});
+        expect(await shops.assignShopOwner(deps, "c1")).toMatchObject({owner: "agent", sellarLead: true});
+        db.store.set("agents/amit/months/2026-12", {lineUsed: 15000});
+        expect(await pay("c1", "pos_pro", 2999)).toMatchObject({resolvedAs: "sellar_lead"});
+        expect(sum(lines())).toBe(1499.5);
+        expect(store().get("agents/amit/months/2026-12")!.lineUsed).toBe(15000);
+    });
+
+    it("the payment page never moves a shop to another partner's code", async () => {
         shop("c1", {referralDetails: {referrerId: "amit", code: "AMIT1234", type: "agent"}});
         await shops.assignShopOwner(deps, "c1");
         expect(await shops.applyPaymentCode(deps, "c1", "PRIYA1234", "u1")).toMatchObject({applied: false});
-        at("2027-01-20T10:00:00+05:30");
-        expect(await shops.applyPaymentCode(deps, "c1", "PRIYA1234", "u1")).toMatchObject({applied: true, name: "Priya"});
-        expect(store().get("companies/c1")!.owner).toMatchObject({agentId: "priya", source: "payment_code"});
+        at("2027-03-20T10:00:00+05:30");
+        expect(await shops.applyPaymentCode(deps, "c1", "PRIYA1234", "u1")).toMatchObject({applied: false});
+        expect(await shops.applyPaymentCode(deps, "c1", "AMIT1234", "u1")).toMatchObject({applied: true, name: "Amit"});
+        expect(store().get("companies/c1")!.owner).toMatchObject({agentId: "amit", source: "code"});
+    });
+
+    it("an unpaid shop can be sent to Sellar any time; Sellar's first sale pays the partner 1,000 once", async () => {
+        shop("c1", {referralDetails: {referrerId: "amit", code: "AMIT1234", type: "agent"}});
+        await shops.assignShopOwner(deps, "c1");
+        const leadId = store().get("leadIndex/ph_9414370218")!.leadId;
+        await rejects(shops.handOverShop(deps, "priya", {leadId}), "permission-denied");
+        expect(await shops.handOverShop(deps, "amit", {leadId})).toEqual({handedOver: true, reward: 1000, rewardCalci: 200, months: 12});
+        const c = store().get("companies/c1")!;
+        expect(c.owner).toMatchObject({type: "sellar", source: "handover"});
+        expect(c.saathi.handover).toMatchObject({agentId: "amit", paid: false});
+        const lead = store().get(`crmLeads/${leadId}`)!;
+        expect(lead).toMatchObject({owner: {type: "sellar"}, sentToSellar: {agentId: "amit"}});
+        expect(lead.formerAgentIds).toContain("amit");
+        expect(store().get("leadIndex/ph_9414370218")).toMatchObject({ownerType: "sellar", agentId: null});
+        await rejects(shops.handOverShop(deps, "amit", {leadId}), "permission-denied");
+
+        expect(await pay("c1", "pos_pro", 2999)).toMatchObject({resolvedAs: "handover"});
+        expect(lines()).toMatchObject([{type: "handover", amount: 1000, portion: "full", status: "pending"}]);
+        expect(store().get("companies/c1")!.saathi.handover.paid).toBe(true);
+        // The renewal a year later pays him nothing more.
+        at("2028-01-10T10:00:00+05:30");
+        expect(await pay("c1", "pos_pro", 2999)).toMatchObject({resolvedAs: "none"});
+        expect(lines()).toHaveLength(1);
+    });
+
+    it("a lead sent to Sellar pays the partner 200 if the shop signs up and buys Calci within 12 months", async () => {
+        const {createLead} = await import("../crm/service");
+        const amit = {uid: "amit", name: "Amit", kind: "agent" as const};
+        const {leadId} = await createLead(deps as any, amit, {phone: "9414370218", businessName: "Shop c1"});
+        await shops.handOverShop(deps, "amit", {leadId});
+        expect(store().get(`crmLeads/${leadId}`)).toMatchObject({owner: {type: "sellar"}, sentToSellar: {agentId: "amit"}});
+        expect(store().get("leadIndex/ph_9414370218")!.sent.amit).toMatchObject({name: "Amit", leadId});
+        at("2027-05-01T10:00:00+05:30");
+        shop("c1");
+        expect(await shops.assignShopOwner(deps, "c1")).toMatchObject({owner: "sellar", handoverTo: "amit"});
+        expect(await pay("c1", "pos_basic", 999)).toMatchObject({resolvedAs: "handover"});
+        expect(sum(lines())).toBe(200);
+    });
+
+    it("no reward when the shop signs up more than 12 months after the send", async () => {
+        const {createLead} = await import("../crm/service");
+        const {leadId} = await createLead(deps as any, {uid: "amit", name: "Amit", kind: "agent"}, {phone: "9414370218", businessName: "Shop c1"});
+        await shops.handOverShop(deps, "amit", {leadId});
+        at("2028-01-10T10:00:00+05:30");
+        shop("c1");
+        expect(await shops.assignShopOwner(deps, "c1")).toMatchObject({owner: "sellar", handoverTo: null});
+    });
+
+    it("the Shops page sends a shop by its id: his own lead for it goes to Sellar", async () => {
+        shop("c1", {referralDetails: {referrerId: "amit", code: "AMIT1234", type: "agent"}});
+        await shops.assignShopOwner(deps, "c1");
+        await rejects(shops.handOverShop(deps, "priya", {companyId: "c1"}), "not-found", /isn't in your leads/);
+        expect(await shops.handOverShop(deps, "amit", {companyId: "c1"})).toMatchObject({handedOver: true});
+        expect(store().get("companies/c1")!.owner).toMatchObject({type: "sellar", source: "handover"});
+    });
+
+    it("a shop that has paid can't be handed over", async () => {
+        shop("c1", {referralDetails: {referrerId: "amit", code: "AMIT1234", type: "agent"}});
+        await shops.assignShopOwner(deps, "c1");
+        await pay("c1", "pos_pro", 2999);
+        at("2027-02-15T10:00:00+05:30");
+        const leadId = store().get("leadIndex/ph_9414370218")!.leadId;
+        await rejects(shops.handOverShop(deps, "amit", {leadId}), "failed-precondition", /has paid/);
     });
 
     it("only super admin changes an owner, with a reason, and the lead follows", async () => {
@@ -211,6 +287,34 @@ describe("sales into the ledger", () => {
         expect(store().get("companies/c1")!.saathi.currentPeriod).toMatchObject({planId: "enterprise", term: "3y", chainId: lines()[0].saleId});
     });
 
+    it("an upgrade after an early renewal credits both payments", async () => {
+        await pay("c1", "pos_pro", 2999);
+        at("2026-12-20T10:00:00+05:30");
+        await pay("c1", "pos_pro", 2999);
+        expect(store().get("companies/c1")!.saathi.currentPeriod).toMatchObject({months: 24, paidBase: 5998});
+        const q = await upgradeQuoteFor(deps, "c1", {planId: "enterprise", term: "1y"});
+        expect(q).toMatchObject({usedMonths: 0, credit: 5998});
+    });
+
+    it("a renewal a few days before the end carries only the unused month", async () => {
+        await pay("c1", "pos_pro", 2999);
+        at("2027-12-10T10:00:00+05:30");
+        await pay("c1", "pos_pro", 3499);
+        expect(store().get("companies/c1")!.saathi.currentPeriod).toMatchObject({months: 13, paidBase: 3748.92});
+    });
+
+    it("a period saved before the fix (one payment over two years) is credited for both years", async () => {
+        const c = store().get("companies/c1")!;
+        db.store.set("companies/c1", {
+            ...c, pack: "pos_pro", hasPaid: true, expiryDate: new Date("2028-12-15T10:00:00+05:30"),
+            saathi: {everPaid: true, currentPeriod: {
+                saleId: "s2", chainId: "s2", planId: "pos_pro", term: "1y", paidBase: 2999, months: 12,
+                startAt: clock, endAt: new Date("2028-12-15T10:00:00+05:30"),
+            }},
+        });
+        expect(await upgradeQuoteFor(deps, "c1", {planId: "enterprise", term: "1y"})).toMatchObject({credit: 5998});
+    });
+
     it("a recruiter gets 250 on his recruit's sales", async () => {
         partner("ravi");
         db.store.set("agents/ravi/months/2026-11", {ownPaidSales: 1});
@@ -228,14 +332,46 @@ describe("sales into the ledger", () => {
         expect(lines().find((l) => l.portion === "bonus")!.status).toBe("reversed");
         expect(lines().find((l) => l.type === "reversal")).toMatchObject({amount: -1124.63, status: "available"});
         expect(store().get("agents/amit/months/2026-12")!.lineUsed).toBe(0);
+        // Without endPlan the shop keeps its plan.
+        expect(store().get("companies/c1")!.pack).toBe("pos_pro");
         await rejects(ledger.reverseSale(deps, boss, {saleId}), "failed-precondition", /already/);
     });
 
-    it("super admin marks a payment made outside the app", async () => {
-        const r = await ledger.adminMarkPaid(deps, boss, {companyId: "c1", planId: "catalogue_pro", amount: 4999});
+    it("a refund can end the plan: the shop's only payment moves it to the free plan", async () => {
+        await pay("c1", "pos_pro", 2999);
+        const saleId = lines()[0].saleId;
+        expect(await ledger.reverseSale(deps, boss, {saleId, reason: "Refunded", endPlan: true})).toMatchObject({planEnded: "free"});
+        const c = store().get("companies/c1")!;
+        expect(c).toMatchObject({pack: "enterprise_lite", expiryDate: null, hasPaid: false, previousPack: "pos_pro"});
+        expect(c.saathi).toMatchObject({everPaid: false, currentPeriod: null});
+        // Paying again later is a new sale, not a renewal.
+        expect(await pay("c1", "pos_pro", 2999)).toMatchObject({resolvedAs: "new_sale"});
+    });
+
+    it("a refunded renewal ends the plan today", async () => {
+        await pay("c1", "pos_pro", 2999);
+        at("2027-12-10T10:00:00+05:30");
+        await pay("c1", "pos_pro", 2999);
+        const renewal = db.all("saathiSales").find((x) => x.kind === "renewal")!;
+        expect(await ledger.reverseSale(deps, boss, {saleId: renewal.id, reason: "Refunded", endPlan: true})).toMatchObject({planEnded: "expired"});
+        expect(store().get("companies/c1")!.expiryDate).toEqual(clock);
+    });
+
+    it("super admin marks a payment made outside the app; a second one is labelled a renewal", async () => {
+        const r = await ledger.adminMarkPaid(deps, boss, {companyId: "c1", planId: "catalogue_pro", amount: 3999});
         expect(r).toMatchObject({resolvedAs: "new_sale"});
         expect(store().get("companies/c1")).toMatchObject({pack: "catalogue_pro", hasPaid: true});
+        expect(store().get(`saathiSales/${r.saleId}`)!.kind).toBe("new");
+        at("2027-12-10T10:00:00+05:30");
+        const again = await ledger.adminMarkPaid(deps, boss, {companyId: "c1", planId: "catalogue_pro", amount: 3999});
+        expect(store().get(`saathiSales/${again.saleId}`)).toMatchObject({kind: "renewal", resolvedAs: "renewal"});
         await rejects(ledger.adminMarkPaid(deps, amitCaller, {companyId: "c1", planId: "pos_pro", amount: 1}), "permission-denied");
+    });
+
+    it("super admin records WhatsApp on the shop's own number", async () => {
+        await rejects(ledger.adminRecordAddon(deps, boss, {companyId: "c1", addon: "whatsapp_official", amount: 5000}), "invalid-argument", /pack/);
+        await ledger.adminRecordAddon(deps, boss, {companyId: "c1", addon: "whatsapp_official", addonPack: "official_25k", amount: 5000});
+        expect(lines()).toEqual([expect.objectContaining({type: "addon", amount: 700})]);
     });
 
     it("WhatsApp on the shop's own number pays the owner by pack", async () => {
@@ -343,6 +479,13 @@ describe("partner sign-up", () => {
         await rejects(partners.registerPartner({...deps, auth: a.port}, {...form, referredByCode: "ZZZZ0000"}), "invalid-argument", /No partner/);
         expect(await partners.lookupPartnerCode(deps, {code: "amit1234"})).toEqual({found: true, name: "Amit", city: "Jaipur"});
     });
+
+    it("KYC needs the signed agreement as well as PAN and Aadhaar", async () => {
+        const files = {pan: "partnerKyc/amit/pan.jpg", aadhaarFront: "partnerKyc/amit/af.jpg", aadhaarBack: "partnerKyc/amit/ab.jpg"};
+        await rejects(partners.submitKyc(deps, "amit", files), "invalid-argument", /agreement/);
+        expect(await partners.submitKyc(deps, "amit", {...files, agreement: "partnerKyc/amit/agreement.pdf"})).toEqual({status: "submitted"});
+        expect(store().get("agents/amit")!.kyc).toMatchObject({status: "submitted", agreementByEmail: false});
+    });
 });
 
 describe("jobs", () => {
@@ -406,10 +549,14 @@ describe("migration", () => {
         expect(store().get("companies/old1")!.owner).toMatchObject({agentId: "amit", source: "migration"});
 
         const ml = await migrate(deps, boss, {step: "manualLeads", dryRun: false});
-        expect(ml).toMatchObject({added: 1, duplicates: 1});
-        const lead = store().get(`crmLeads/${store().get("leadIndex/ph_9829011111")!.leadId}`)!;
+        // Each partner keeps his own lead on the number, with no hold.
+        expect(ml).toMatchObject({added: 2, duplicates: 0});
+        const idx = store().get("leadIndex/ph_9829011111")!;
+        const lead = store().get(`crmLeads/${idx.leadId}`)!;
         expect(lead.owner.agentId).toBe("amit");
-        expect(lead.hold.until.getTime() - clock.getTime()).toBe(15 * 86_400_000);
+        expect(lead.hold).toBeNull();
+        expect(Object.keys(idx.agents).sort()).toEqual(["amit", "priya"]);
+        expect(await migrate(deps, boss, {step: "manualLeads", dryRun: false})).toMatchObject({added: 0, alreadyThere: 2});
         await rejects(migrate(deps, amitCaller, {step: "partners"}), "permission-denied");
     });
 });

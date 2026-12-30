@@ -1247,7 +1247,10 @@ exports.sendPhoneOtp = functions.https.onCall(async (data, context) => {
     const phone = normalizeIndianMobile(data && data.phone);
     if (!phone) throw new functions.https.HttpsError('invalid-argument', 'Enter a valid 10-digit mobile number.');
 
-    if (purpose === 'signup' && !SIGNUP_OTP_ENABLED) return { skipped: true };
+    // A sign-up with a partner's code always proves the number, so the code is the shop's own
+    // choice (Sellar Saathi): the code decides the shop's partner for life.
+    const forPartner = purpose === 'signup' && data && data.partner === true;
+    if (purpose === 'signup' && !SIGNUP_OTP_ENABLED && !forPartner) return { skipped: true };
     const shared = await sharedOtpConfig();
     if (!shared) {
         if (purpose === 'signup') return { skipped: true };
@@ -2102,8 +2105,14 @@ exports.registerCompanyAndUser = functions.https.onCall(async (data) => {
     let agentId = null;
     try {
         if (!phone) throw new functions.https.HttpsError("invalid-argument", "Invalid phone.");
-        // The phone must be proved by WhatsApp OTP, when that is switched on and set up.
-        if (SIGNUP_OTP_ENABLED && await sharedOtpConfig()) {
+        if (referralCode) {
+            referralDetails = await findReferral(referralCode);
+            if (!referralDetails) throw new functions.https.HttpsError("invalid-argument", "Invalid referral code.");
+        }
+        // The phone must be proved by WhatsApp OTP when that is switched on, and always when a
+        // partner's code is used (the code decides the shop's partner), once OTP is set up.
+        const partnerCode = !!(referralDetails && referralDetails.type === 'agent');
+        if ((SIGNUP_OTP_ENABLED || partnerCode) && await sharedOtpConfig()) {
             otpRef = phoneOtpRef('signup', phone);
             const otpSnap = await otpRef.get();
             const otp = otpSnap.exists ? otpSnap.data() : null;
@@ -2111,10 +2120,6 @@ exports.registerCompanyAndUser = functions.https.onCall(async (data) => {
             if (!token || !otp || !otp.tokenHash || otp.tokenHash !== sha256(token) || Date.now() > otp.tokenExpiresAtMs) {
                 throw new functions.https.HttpsError("failed-precondition", "PHONE_NOT_VERIFIED");
             }
-        }
-        if (referralCode) {
-            referralDetails = await findReferral(referralCode);
-            if (!referralDetails) throw new functions.https.HttpsError("invalid-argument", "Invalid referral code.");
         }
         if (await isEmailRegistered(email)) {
             throw new functions.https.HttpsError("already-exists", "Email registered.");
@@ -2997,7 +3002,12 @@ function formatIciciTxnDate(date) {
     return `${ist.getUTCFullYear()}${pad(ist.getUTCMonth() + 1)}${pad(ist.getUTCDate())}${pad(ist.getUTCHours())}${pad(ist.getUTCMinutes())}${pad(ist.getUTCSeconds())}`;
 }
 
-exports.createIciciOrder = functions.runWith({ secrets: ["ICICI_PG_SECRET_KEY"] }).https.onCall(async (data, context) => {
+// On DEV (dev-sellar) this function lost its allUsers invoker binding, so the browser's
+// CORS preflight gets a bare 403 and checkout showed only "internal" (live is fine).
+// For a v1 callable, firebase deploy sets that binding only when it creates the function,
+// so a redeploy doesn't bring it back: grant allUsers "Cloud Functions Invoker" on the
+// function in Cloud Console, or delete it and deploy it again.
+exports.createIciciOrder = functions.runWith({ secrets: ["ICICI_PG_SECRET_KEY"], invoker: "public" }).https.onCall(async (data, context) => {
     if (!context.auth || !context.auth.token.companyId) {
         throw new functions.https.HttpsError("unauthenticated", "Must be logged in.");
     }

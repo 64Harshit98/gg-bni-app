@@ -6,14 +6,14 @@ import { RefreshCw, Search, Store, Undo2, X } from 'lucide-react';
 import { money } from '../../../lib/crm/format';
 import { usePartners, useRecentSales, useSalesFor, type AdminSale } from '../../../lib/saathi/admin';
 import {
-  changeShopOwner, getPrices, markShopPaid, recordAddon, reverseSale, runJob, setOfferShop, type PlanPrices,
+  changeShopOwner, getPrices, markShopPaid, recordAddon, reverseSale, runJob, setOfferShop, type AdminAddon, type PlanPrices,
 } from '../../../lib/saathi/api';
 import { PLAN_IDS, PLAN_NAME, shopPlanText, type PlanId, type Term } from '../../../lib/saathi/money';
 import { invalidateAdminCache, loadCompanies, type AdminCompany } from '../superAdmin/data';
 import { Btn, ConfirmDialog, EmptyState, ErrorState, Segmented, SidePanel, SkeletonRows, cx, inputCls, labelCls, useToast } from '../../Crm/ui';
 import { Chip, PageHead, SuperOnly, day, tdCls, thCls } from './parts';
 
-type View = 'partner' | 'reserved' | 'offer' | 'all' | 'sales';
+type View = 'partner' | 'offer' | 'all' | 'sales';
 type Toast = (t: string, tone?: 'ok' | 'err') => void;
 
 export default function SaathiShopsPage() {
@@ -35,18 +35,17 @@ function Shops() {
   };
   useEffect(() => { reload(); getPrices().then((r) => setPrices(r.prices)).catch(() => undefined); }, []);
 
-  const now = Date.now();
   const list = useMemo(() => {
     if (!companies) return [];
     const t = q.trim().toLowerCase();
     return companies
       .filter((c) => !c.isTestAccount)
       .filter((c) => view === 'all' || view === 'sales' || (view === 'partner' && c.saathi.ownerType === 'agent')
-        || (view === 'reserved' && !!c.saathi.reservedUntil && c.saathi.reservedUntil.getTime() > now) || (view === 'offer' && c.saathi.isOfferShop))
+        || (view === 'offer' && c.saathi.isOfferShop))
       .filter((c) => !t || [c.name, c.phone, c.ownerName, c.email, c.saathi.agentName, c.id].some((v) => (v || '').toLowerCase().includes(t)))
       .sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0))
       .slice(0, 300);
-  }, [companies, view, q, now]);
+  }, [companies, view, q]);
   const open = companies?.find((c) => c.id === openId) || null;
 
   return (
@@ -57,7 +56,7 @@ function Shops() {
       <div className="flex flex-wrap items-center gap-2">
         <div className="max-w-full overflow-x-auto">
           <Segmented label="Show" value={view} onChange={setView} options={[
-            { key: 'partner', label: 'Partner shops' }, { key: 'reserved', label: 'Reserved' }, { key: 'offer', label: 'Offer shops' },
+            { key: 'partner', label: 'Partner shops' }, { key: 'offer', label: 'Offer shops' },
             { key: 'all', label: 'All shops' }, { key: 'sales', label: 'Recent sales' },
           ]} />
         </div>
@@ -81,7 +80,6 @@ function Shops() {
                     <th scope="col" className={thCls}>Plan</th>
                     <th scope="col" className={thCls}>Paid</th>
                     <th scope="col" className={thCls}>Owner</th>
-                    <th scope="col" className={thCls}>Reserved until</th>
                     <th scope="col" className={thCls}>Expires</th>
                     <th scope="col" className={thCls}>Signed up</th>
                   </tr>
@@ -98,7 +96,6 @@ function Shops() {
                       <td className={cx(tdCls, 'whitespace-nowrap')}>{shopPlanText(c.pack, c.saathi.planTerm)}{c.saathi.isOfferShop && <span className="ml-1 text-xs text-violet-700">(offer)</span>}</td>
                       <td className={tdCls}>{paidChip(c)}</td>
                       <td className={cx(tdCls, 'max-w-[180px] truncate')}>{c.saathi.ownerType === 'agent' ? c.saathi.agentName || 'Partner' : c.saathi.ownerType === 'sellar' ? 'Sellar' : <span className="text-slate-400">Not set</span>}</td>
-                      <td className={cx(tdCls, 'whitespace-nowrap tabular-nums text-slate-600')}>{c.saathi.reservedUntil && c.saathi.reservedUntil.getTime() > now ? day(c.saathi.reservedUntil) : ''}</td>
                       <td className={cx(tdCls, 'whitespace-nowrap tabular-nums text-slate-600')}>{day(c.expiry)}</td>
                       <td className={cx(tdCls, 'whitespace-nowrap tabular-nums text-slate-600')}>{day(c.createdAt)}</td>
                     </tr>
@@ -142,7 +139,8 @@ function ShopPanel({ companyId, c, prices, toast, onClose, onChanged }: {
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   // Add-on
-  const [addon, setAddon] = useState<'inventory' | 'design'>('inventory');
+  const [addon, setAddon] = useState<AdminAddon>('inventory');
+  const [waPack, setWaPack] = useState('official_10k');
   const [addonAmount, setAddonAmount] = useState('');
   const [reverse, setReverse] = useState<AdminSale | null>(null);
 
@@ -170,7 +168,6 @@ function ShopPanel({ companyId, c, prices, toast, onClose, onChanged }: {
             <h3 className="text-sm font-semibold text-slate-900">Owner</h3>
             <p className="text-slate-700">
               {c.saathi.ownerType === 'agent' ? <>Partner: <b>{c.saathi.agentName}</b></> : c.saathi.ownerType === 'sellar' ? 'Sellar' : 'Not set yet'}
-              {c.saathi.reservedUntil && c.saathi.reservedUntil.getTime() > Date.now() && <>, reserved until {day(c.saathi.reservedUntil)}</>}
             </p>
             <div className="grid grid-cols-[120px_1fr] gap-2">
               <select aria-label="Move to" className={cx(inputCls, 'bg-white text-slate-900')} value={to} onChange={(e) => setTo(e.target.value as 'sellar' | 'agent')}>
@@ -226,19 +223,25 @@ function ShopPanel({ companyId, c, prices, toast, onClose, onChanged }: {
 
         <section aria-label="Add-on" className="space-y-2">
           <h3 className="text-sm font-semibold text-slate-900">Record a paid add-on</h3>
-          <div className="grid grid-cols-[1fr_140px_auto] items-end gap-2">
+          <div className="grid grid-cols-[1fr_140px_auto] items-start gap-2 [&>button]:mt-5">
             <div>
               <label htmlFor="ad-kind" className={labelCls}>Add-on</label>
-              <select id="ad-kind" className={cx(inputCls, 'bg-white text-slate-900')} value={addon} onChange={(e) => setAddon(e.target.value as 'inventory' | 'design')}>
+              <select id="ad-kind" className={cx(inputCls, 'bg-white text-slate-900')} value={addon} onChange={(e) => setAddon(e.target.value as AdminAddon)}>
                 <option value="inventory">Inventory setup (75% to partner)</option><option value="design">Design (25% to partner)</option>
+                <option value="whatsapp_official">WhatsApp on own number</option>
               </select>
+              {addon === 'whatsapp_official' && (
+                <select aria-label="WhatsApp pack" className={cx(inputCls, 'mt-2 bg-white text-slate-900')} value={waPack} onChange={(e) => setWaPack(e.target.value)}>
+                  {WA_PACKS.map((p) => <option key={p.id} value={p.id}>{p.label} (partner gets {money(p.partner)})</option>)}
+                </select>
+              )}
             </div>
             <div>
               <label htmlFor="ad-amount" className={labelCls}>Paid, before GST</label>
               <input id="ad-amount" name="addon-amount" inputMode="decimal" className={cx(inputCls, 'tabular-nums')} value={addonAmount} onChange={(e) => setAddonAmount(e.target.value.replace(/[^\d.]/g, ''))} placeholder="2000…" />
             </div>
             <Btn kind="primary" disabled={busy || !(Number(addonAmount) > 0)}
-              onClick={() => act(() => recordAddon({ companyId, addon, amount: Number(addonAmount) }), 'Add-on recorded', () => setAddonAmount(''))}>
+              onClick={() => act(() => recordAddon({ companyId, addon, addonPack: addon === 'whatsapp_official' ? waPack : undefined, amount: Number(addonAmount) }), 'Add-on recorded', () => setAddonAmount(''))}>
               Record
             </Btn>
           </div>
@@ -272,7 +275,7 @@ function SalesList({ sales, onReverse, toast, onOpenShop }: { sales: AdminSale[]
               <button type="button" className="block max-w-full truncate text-left font-medium text-blue-700 hover:underline" onClick={() => onOpenShop(s.companyId)}>{s.companyName || s.companyId}</button>
             ) : null}
             <span className="block truncate text-slate-700">
-              {s.addon ? `Add-on: ${s.addon.replace(/_/g, ' ')}` : `${s.kind}, ${s.planId ? PLAN_NAME[s.planId as PlanId] || s.planId : ''}${s.term === '3y' ? ', 3 years' : ''}`}, {s.source}
+              {s.addon ? `Add-on: ${ADDON_NAME[s.addon] || s.addon.replace(/_/g, ' ')}` : `${saleKind(s)}, ${s.planId ? PLAN_NAME[s.planId as PlanId] || s.planId : ''}${s.term === '3y' ? ', 3 years' : ''}`}, {s.source}
             </span>
           </span>
           <span className="font-semibold tabular-nums">{money(s.base)}</span>
@@ -299,10 +302,35 @@ function RecentSales({ toast, onOpenShop }: { toast: Toast; onOpenShop: (id: str
 }
 
 function ReverseDialog({ sale, onClose, toast }: { sale: AdminSale | null; onClose: () => void; toast: Toast }) {
+  const isPlan = !!sale && !sale.addon && !!sale.planId;
+  const [endPlan, setEndPlan] = useState(true);
+  useEffect(() => { if (sale) setEndPlan(true); }, [sale]);
   return (
-    <ConfirmDialog open={!!sale} onClose={onClose} title="Refund this sale" confirmLabel="Reverse commission"
-      body={<p>Every commission line from this sale is reversed. Lines already paid out come off the partner's next payout. This does not refund the shop's money: do that in the bank or gateway first.</p>}
+    <ConfirmDialog open={!!sale} onClose={onClose} title="Refund this sale" confirmLabel={isPlan && endPlan ? 'Reverse and end plan' : 'Reverse commission'}
+      body={<>
+        <p>Every commission line from this sale is reversed. Lines already paid out come off the partner's next payout. This does not refund the shop's money: do that in the bank or gateway first.</p>
+        {isPlan && (
+          <label className="flex items-start gap-2 rounded-sm bg-sunken px-3 py-2">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-blue-600" checked={endPlan} onChange={(e) => setEndPlan(e.target.checked)} />
+            <span><b className="font-medium text-slate-900">End the shop's plan too.</b> If this was its only payment, the shop moves to the free plan. If it paid before, the plan ends today.</span>
+          </label>
+        )}
+      </>}
       reasonLabel="Reason" reasonPlaceholder="Shop paid twice, refunded on 14 Dec…"
-      onConfirm={async (reason) => { await reverseSale(sale!.id, reason); toast('Sale reversed'); }} />
+      onConfirm={async (reason) => {
+        const r = await reverseSale(sale!.id, reason, isPlan && endPlan);
+        toast(r.planEnded === 'free' ? 'Sale reversed. The shop is on the free plan now.' : r.planEnded === 'expired' ? 'Sale reversed. The plan ended today.' : 'Sale reversed');
+      }} />
   );
 }
+
+const ADDON_NAME: Record<string, string> = {
+  inventory: 'inventory setup', design: 'design', whatsapp_official: 'WhatsApp on own number', whatsapp_sellar: 'WhatsApp (Sellar number)',
+};
+const WA_PACKS = [
+  { id: 'official_10k', label: '10,000 messages', partner: 500 },
+  { id: 'official_25k', label: '25,000 messages', partner: 700 },
+  { id: 'official_50k', label: '50,000 messages', partner: 800 },
+];
+/** Sales recorded as "new" before renewals were labelled count as renewals when the shop had paid before. */
+const saleKind = (s: AdminSale) => (s.kind === 'new' && (s.resolvedAs === 'renewal' || s.everPaidBefore) ? 'renewal' : s.kind);

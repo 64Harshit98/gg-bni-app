@@ -50,7 +50,7 @@ export const crmApi = {
   /** Brings in website enquiries and app sign-ups from before the CRM (admins; safe to repeat). */
   syncSources: () => call<Record<SyncSource, SyncCounts>>('crmSyncSources', {}, 540_000),
   createLead: (input: NewLeadInput) =>
-    call<{ leadId: string; holdUntil: string | null; addedToday: number | null; dailyCap: number }>('crmCreateLead', input),
+    call<{ leadId: string; others: number; addedToday: number | null; dailyCap: number }>('crmCreateLead', input),
   updateLead: (leadId: string, patch: Record<string, unknown>) => call<{ changed: boolean }>('crmUpdateLead', { leadId, ...patch }),
   setStage: (leadId: string, stage: Stage, lostReason?: string) =>
     call<{ changed: boolean }>('crmUpdateLead', { leadId, stage, ...(lostReason ? { lostReason } : {}) }),
@@ -63,7 +63,7 @@ export const crmApi = {
   releaseLead: (leadId: string, reason: string) => call<{ ok: true }>('crmReleaseLead', { leadId, reason }),
   assignLeads: (leadIds: string[], assigneeUid: string | null) =>
     call<{ updated: number; skipped: number }>('crmAssignLeads', { leadIds, assigneeUid }),
-  /** Gives Sellar's open leads to a partner with a fresh hold; partners' leads and signed-up shops are skipped. */
+  /** Gives Sellar's open leads to a partner; partners' leads and signed-up shops are skipped. */
   giveToPartner: (leadIds: string[], partnerUid: string) =>
     call<{ updated: number; skipped: number }>('crmAssignLeads', { leadIds, partnerUid }),
   changeOwner: (leadId: string, to: string, reason: string) => call<{ ok: true }>('crmChangeOwner', { leadId, to, reason }),

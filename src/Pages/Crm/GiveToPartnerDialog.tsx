@@ -1,5 +1,5 @@
-// Admin: give one or more of Sellar's leads to a partner. The partner owns them with a
-// fresh hold and sees them as "From Sellar"; unworked leads come back when the hold ends.
+// Admin: give one or more of Sellar's leads to a partner. The partner owns them and sees
+// them as "From Sellar"; a sale from one pays the Sellar-lead rate.
 import { useEffect, useMemo, useState } from 'react';
 import { crmApi } from '../../lib/crm/api';
 import { usePartnerList } from '../../lib/crm/hooks';
@@ -52,8 +52,8 @@ export default function GiveToPartnerDialog({ open, onClose, leadIds, what, citi
     </>}>
       <div className="space-y-3">
         <p className="text-sm text-slate-600">
-          The partner owns the lead with a fresh 15-day hold and sees it in their app as "From Sellar". It leaves any caller's queue.
-          If they don't get the shop signed up in time, it comes back to Sellar. Partners' own leads and signed-up shops are skipped.
+          The partner owns the lead and sees it in their app as "From Sellar". It leaves any caller's queue.
+          If the shop signs up with their code, they earn the Sellar-lead rate on its plan. Partners' own leads, signed-up shops and numbers the partner already has are skipped.
         </p>
         <input aria-label="Find partner" name="partnerSearch" type="search" autoComplete="off" spellCheck={false} className={inputCls}
           placeholder="Find a partner by name, city or code…" value={q} onChange={(e) => setQ(e.target.value)} />

@@ -46,6 +46,7 @@ export interface Lead {
   metAt: MetAt | null;
   arrivedAt: Date | null;
   owner: { type: 'agent' | 'sellar'; agentId: string | null; agentName: string | null };
+  /** Legacy: leads from before Dec 2026 had a 15-day hold. New leads have none (any partner can add any number). */
   hold: {
     agentId: string; agentName: string; startedAt: Date | null; until: Date | null;
     status: 'active' | 'signed_up' | 'lapsed' | 'released';
@@ -54,6 +55,10 @@ export interface Lead {
   assignedTo: Person | null;
   /** Sellar gave this lead to the partner; worked turns true at their first call, message, visit or note. */
   given: { at: Date | null; byName: string; worked: boolean } | null;
+  /** The partner sent this lead to Sellar ("Send to Sellar"): a reward if it pays within 12 months. */
+  sentToSellar?: { agentId: string; agentName: string; at: Date | null } | null;
+  /** Partners with their own lead on this number, this one included (0 or missing: just this one). */
+  partners?: number;
   stage: Stage;
   temperature: Temperature;
   interestPlan: Plan | null;
@@ -67,6 +72,7 @@ export interface Lead {
   firstResponseAt: Date | null;
   lostReason: string | null;
   system: {
+    /** reservationUntil: legacy, always null for new sign-ups. */
     companyId: string | null; signedUpAt: Date | null; reservationUntil: Date | null;
     paidAt: Date | null; plan: string | null;
   } | null;
@@ -93,21 +99,24 @@ export interface Task {
 }
 
 export type CheckStatus =
-  | 'free' | 'invalid' | 'yours' | 'sellar' | 'other_partner' | 'cant_again' | 'signed_up' | 'paid';
+  | 'free' | 'invalid' | 'yours' | 'sellar' | 'other_partner' | 'signed_up' | 'paid';
 
 export interface CheckResult {
   status: CheckStatus;
   message: string;
   leadId?: string;
   ownerName?: string | null;
-  holdUntil?: string | null;
+  /** How many other partners have this number as a lead. */
+  others?: number;
   source?: Source;
   arrivedAt?: string | null;
 }
 
 export interface ReleasedLead {
   id: string; businessName: string; name: string; phone10: string; city: string;
+  /** status "sent": the partner sent it to Sellar (shown grey); "lapsed" / "released": legacy holds. */
   endedAt: string | null; status: string; reason: string | null;
+  signedUp?: boolean; paid?: boolean;
 }
 
 export interface StaffMember { uid: string; name: string; email: string; role: 'admin' | 'caller'; active: boolean }

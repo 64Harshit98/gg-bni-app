@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlertTriangle, CheckCircle2, Clock, Flame, Lock, Snowflake, Sun, X, type LucideIcon,
+  AlertTriangle, BadgeCheck, CheckCircle2, Clock, Flame, Lock, Snowflake, Sun, Users, X, type LucideIcon,
 } from 'lucide-react';
-import { STAGE_META, TEMP_META, dueState, holdDaysLeft, payDaysLeft, whenText } from '../../lib/crm/format';
+import { STAGE_META, TEMP_META, daysSinceSignup, dueState, othersOn, whenText } from '../../lib/crm/format';
 import type { BoardStage, Lead, Temperature } from '../../lib/crm/types';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -54,50 +54,31 @@ export const TempBadge = ({ t, className }: { t: Temperature; className?: string
   );
 };
 
-/** Hold or pay chip: "9 days", "2 days" (red), "6 days to pay", "Yours". */
-export function holdInfo(l: Lead, now = new Date()): { text: string; cls: string; title: string } | null {
-  if (l.system?.paidAt) return { text: 'Paid', cls: 'bg-green-100 text-green-800', title: 'Paid shop' };
-  const pay = payDaysLeft(l, now);
-  if (pay !== null) return { text: `${pay} ${pay === 1 ? 'day' : 'days'} to pay`, cls: 'bg-amber-50 text-amber-800', title: 'Signed up, reserved until they pay' };
-  const d = holdDaysLeft(l, now);
-  if (d === null) return null;
+/** Lead status chip: "Paid", "Signed up 6 days ago", or "+2 partners" when other partners have the number too. */
+export function leadChipInfo(l: Lead, now = new Date()): { text: string; cls: string; title: string; icon: 'paid' | 'signed' | 'others' } | null {
+  if (l.system?.paidAt) return { text: 'Paid', cls: 'bg-green-100 text-green-800', title: 'Paid shop', icon: 'paid' };
+  const d = daysSinceSignup(l, now);
+  if (d !== null) {
+    return { text: d === 0 ? 'Signed up today' : `Signed up ${d}d ago`, cls: 'bg-amber-50 text-amber-800', title: 'Signed up, not paid yet', icon: 'signed' };
+  }
+  const others = othersOn(l);
+  if (!others) return null;
   return {
-    text: `${d} ${d === 1 ? 'day' : 'days'}`,
-    cls: d <= 3 ? 'bg-red-50 text-red-700' : 'bg-fuchsia-50 text-fuchsia-800',
-    title: `Held for ${l.hold?.agentName || 'partner'} until ${l.hold?.until?.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`,
+    text: `+${others} ${others === 1 ? 'partner' : 'partners'}`,
+    cls: 'bg-slate-100 text-slate-700',
+    title: `${others} other ${others === 1 ? 'partner has' : 'partners have'} this lead. The shop's partner is the one whose code it signs up with.`,
+    icon: 'others',
   };
 }
 
-export const HoldChip = ({ lead, className }: { lead: Lead; className?: string }) => {
-  const h = holdInfo(lead);
+export const LeadChip = ({ lead, className }: { lead: Lead; className?: string }) => {
+  const h = leadChipInfo(lead);
   if (!h) return null;
+  const Icon = h.icon === 'others' ? Users : h.icon === 'paid' ? BadgeCheck : Clock;
   return (
     <span title={h.title} className={cx('inline-flex h-6 items-center gap-1 rounded-sm px-2 text-xs font-medium tabular-nums whitespace-nowrap', h.cls, className)}>
-      <Lock size={11} aria-hidden /> {h.text}
+      <Icon size={11} aria-hidden /> {h.text}
     </span>
-  );
-};
-
-/** Ring showing how much of the 15-day hold is left. */
-export const HoldRing = ({ lead, size = 44 }: { lead: Lead; size?: number }) => {
-  const left = holdDaysLeft(lead);
-  if (left === null || !lead.hold?.startedAt || !lead.hold.until) return null;
-  const total = Math.max(1, Math.round((lead.hold.until.getTime() - lead.hold.startedAt.getTime()) / 86_400_000));
-  const r = size / 2 - 3;
-  const c = 2 * Math.PI * r;
-  const frac = Math.min(1, left / total);
-  const color = left <= 3 ? '#d5000c' : '#c4009a';
-  return (
-    <div className="relative shrink-0" style={{ width: size, height: size }} role="img" aria-label={`${left} of ${total} hold days left`}>
-      <svg width={size} height={size} className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#eef2ff" strokeWidth={4} />
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={4} strokeLinecap="round" strokeDasharray={`${c * frac} ${c}`} />
-      </svg>
-      <span className="absolute inset-0 flex flex-col items-center justify-center leading-none">
-        <span className="text-sm font-semibold tabular-nums text-slate-900">{left}</span>
-        <span className="text-[9px] text-slate-500">days</span>
-      </span>
-    </div>
   );
 };
 

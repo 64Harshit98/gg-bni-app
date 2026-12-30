@@ -24,6 +24,7 @@ const SuperAdminAlerts: React.FC = () => {
   const [flags, setFlags] = useState<AdminFlag[]>([]);
   const [agentNames, setAgentNames] = useState<Map<string, string>>(new Map());
   const [whatsappReady, setWhatsappReady] = useState(true);
+  const [otpReady, setOtpReady] = useState(true);
 
   const [tab, setTab] = useState<Tab>('alerts');
   const [show, setShow] = useState<Show>('open');
@@ -37,6 +38,8 @@ const SuperAdminAlerts: React.FC = () => {
       .then(([a, f, agents, shared]) => {
         const s = shared.data();
         setWhatsappReady(Boolean(s?.snaptoApiKey && s.alertTemplateName && s.alertPhone));
+        // The server skips the sign-up code without these (functions/lib/index.js sharedOtpConfig).
+        setOtpReady(Boolean(s?.snaptoApiKey && s.otpTemplateName));
         setAlerts(a);
         setFlags(f);
         setAgentNames(new Map(agents.docs.map(d => [d.id, d.data().name || 'Unnamed partner'])));
@@ -113,6 +116,11 @@ const SuperAdminAlerts: React.FC = () => {
       {!failed && !whatsappReady && (
         <Alert tone="amber" action={<Link to={ROUTES.SUPER_ADMIN_WHATSAPP} className="font-semibold underline whitespace-nowrap">Open WhatsApp Setup</Link>}>
           <b>WhatsApp alerts are not fully set up.</b> Add the API key, the alert template and the team's number under “Sellar shared number”.
+        </Alert>
+      )}
+      {!failed && !otpReady && (
+        <Alert tone="red" action={<Link to={ROUTES.SUPER_ADMIN_WHATSAPP} className="font-semibold underline whitespace-nowrap">Open WhatsApp Setup</Link>}>
+          <b>Sign-up codes are off.</b> Shops that sign up with a partner's code get no WhatsApp code until the API key and the OTP template are set under “Sellar shared number”.
         </Alert>
       )}
 

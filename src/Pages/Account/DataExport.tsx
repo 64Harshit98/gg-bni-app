@@ -1,15 +1,19 @@
 import { useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { collection, getDocs, orderBy, query, where, type DocumentData, type Query } from 'firebase/firestore';
 import { Download, Package, ReceiptText, ShoppingBag, Users, type LucideIcon } from 'lucide-react';
 import { db } from '../../lib/Firebase';
 import { useAuth } from '../../context/auth-context';
 import BackButton from '../../Components/BackButton';
 import { ROUTES } from '../../constants/routes.constants';
+import { useExcelLocked } from '../../lib/exportLock';
+import { upgradeHref } from '../../constants/upgradeFeatures';
 
 // Export of a shop's own data. Open on every plan at all times, including
 // when a paid plan has ended (the renew screen links here). Each kind of data
 // downloads on its own, or all together as one Excel file with a sheet each.
+// Excel is for paid plans: a free (Enterprise Lite) or expired shop gets the
+// same data as a PDF, one table per kind (src/lib/exportLock.ts).
 // Empty kinds are never written: on a phone most viewers show only the first
 // sheet, so an empty "Bills" sheet hid the items behind it.
 
@@ -116,10 +120,33 @@ const monthTag = (range: Range) => {
 };
 const todayTag = () => new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/\s+/g, '-');
 
-const fileName = (what: Kind | 'all', range: Range) => {
-    if (what === 'all') return `Sellar-Data-${monthTag(range)}.xlsx`;
+const fileName = (what: Kind | 'all', range: Range, ext: 'xlsx' | 'pdf') => {
+    if (what === 'all') return `Sellar-Data-${monthTag(range)}.${ext}`;
     const k = kindOf(what);
-    return `Sellar-${k.sheet}-${k.dated ? monthTag(range) : todayTag()}.xlsx`;
+    return `Sellar-${k.sheet}-${k.dated ? monthTag(range) : todayTag()}.${ext}`;
+};
+
+type Sheet = { kind: Kind; rows: Row[] };
+
+/** The PDF a free or expired shop gets: a heading and a table for each kind. */
+const writePdf = async (sheets: Sheet[], name: string) => {
+    const [{ default: JsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
+    const pdf = new JsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+    sheets.forEach((s, i) => {
+        if (i > 0) pdf.addPage();
+        pdf.setFontSize(14);
+        pdf.text(kindOf(s.kind).label, 40, 40);
+        const head = Object.keys(s.rows[0]);
+        autoTable(pdf, {
+            startY: 52,
+            head: [head],
+            body: s.rows.map(r => head.map(h => String(r[h] ?? ''))),
+            styles: { fontSize: 8, cellPadding: 3 },
+            headStyles: { fillColor: [21, 93, 252] },
+            margin: { left: 40, right: 40 },
+        });
+    });
+    pdf.save(name);
 };
 
 const n = (v: number) => v.toLocaleString('en-IN');
@@ -165,6 +192,8 @@ const DataExport = () => {
     const location = useLocation();
     const [busy, setBusy] = useState<Kind | 'all' | null>(null);
     const [note, setNote] = useState<Note | null>(null);
+    const pdfOnly = useExcelLocked();
+    const format = pdfOnly ? 'PDF' : 'Excel';
 
     const download = async (what: Kind | 'all') => {
         if (!companyId) return;
@@ -178,17 +207,23 @@ const DataExport = () => {
                 setNote({ tone: 'info', text: emptyLine(what, range) });
                 return;
             }
-            const XLSX = await import('xlsx');
-            const book = XLSX.utils.book_new();
-            sheets.forEach(s => XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(s.rows), kindOf(s.kind).sheet));
-            XLSX.writeFile(book, fileName(what, range));
+            if (pdfOnly) {
+                await writePdf(sheets, fileName(what, range, 'pdf'));
+            } else {
+                const XLSX = await import('xlsx');
+                const book = XLSX.utils.book_new();
+                sheets.forEach(s => XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(s.rows), kindOf(s.kind).sheet));
+                XLSX.writeFile(book, fileName(what, range, 'xlsx'));
+            }
 
             const counts = sheets.map(s => `${n(s.rows.length)} ${s.rows.length === 1 ? kindOf(s.kind).one : kindOf(s.kind).noun}`);
             setNote({
                 tone: 'ok',
                 text: sheets.length === 1
                     ? `Downloaded ${counts[0]}.`
-                    : `Downloaded one file with ${listAnd(counts)}, each on its own sheet (tabs at the bottom).`,
+                    : pdfOnly
+                        ? `Downloaded one PDF with ${listAnd(counts)}, each on its own page.`
+                        : `Downloaded one file with ${listAnd(counts)}, each on its own sheet (tabs at the bottom).`,
             });
         } catch (err) {
             console.error('Export failed', err);
@@ -213,8 +248,14 @@ const DataExport = () => {
             <div className="mx-auto grid max-w-[640px] gap-4 p-4">
                 <div className={`rounded-sm border ${t.line} bg-white p-4 shadow-sm`}>
                     <p className="m-0 text-sm leading-[22px] text-[#45556c]">
-                        Download your bills, items, customers and orders in Excel, one kind at a time or all together. Your data is yours, on every plan.
+                        Download your bills, items, customers and orders as {format}, one kind at a time or all together. Your data is yours, on every plan.
                     </p>
+                    {pdfOnly && (
+                        <p className="m-0 mt-2 text-xs leading-[18px] text-[#5b6b86]">
+                            Excel files come with a paid plan.{' '}
+                            <Link to={upgradeHref('excel')} className={`font-semibold ${t.text} underline`}>Upgrade</Link>
+                        </p>
+                    )}
                     <div className="mt-4 text-[13px] font-medium">Bills and orders from</div>
                     <div className={`mt-1.5 grid grid-cols-3 gap-0.5 rounded-sm border ${t.line} ${t.soft} p-[3px]`} role="radiogroup" aria-label="Date range">
                         {RANGES.map(r => (
@@ -250,7 +291,9 @@ const DataExport = () => {
                         className={`mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-sm ${t.primary} px-4 text-sm font-medium text-white disabled:opacity-50`}>
                         <Download className="size-4" />{busy === 'all' ? 'Preparing…' : 'Download all in one file'}
                     </button>
-                    <p className="m-0 mt-2 text-xs text-[#5b6b86]">One Excel file with a sheet for each kind. Kinds with nothing in them are left out.</p>
+                    <p className="m-0 mt-2 text-xs text-[#5b6b86]">
+                        {pdfOnly ? 'One PDF with a page for each kind.' : 'One Excel file with a sheet for each kind.'} Kinds with nothing in them are left out.
+                    </p>
                 </div>
             </div>
         </div>

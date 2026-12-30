@@ -1,5 +1,5 @@
 // Bulk import from a CSV or Excel file: pick a file, match its columns, check
-// every row on the server (duplicates, holds, the 50-a-day cap) without adding
+// every row on the server (duplicates, shops already on Sellar, the 50-a-day cap) without adding
 // anything, then import the good rows and download the ones that were skipped.
 import { useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, Globe, Upload } from 'lucide-react';
@@ -167,7 +167,7 @@ export default function ImportLeadsDialog({ open, onClose, kind, onDone }: {
       }
       return { ...l, status: r.status, message: r.message };
     });
-    setCapNote(capTotal !== null ? `You can add ${capTotal} more ${capTotal === 1 ? 'lead' : 'leads'} today. Each one is held for you for 15 days.` : null);
+    setCapNote(capTotal !== null ? `You can add ${capTotal} more ${capTotal === 1 ? 'lead' : 'leads'} today. Other partners may have some of these shops too.` : null);
     setLines(next);
     setShow('all');
     setStep('review');
@@ -259,7 +259,7 @@ export default function ImportLeadsDialog({ open, onClose, kind, onDone }: {
             </label>
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
               <p>{kind === 'agent'
-                ? 'Each lead is held for you for 15 days. Numbers someone already has are skipped, and you can add 50 new leads a day.'
+                ? 'Numbers already in your leads and shops that already use Sellar are skipped. Other partners may have the same shops. You can add 50 new leads a day.'
                 : "Rows become Sellar's leads with the source Import. Numbers already in the CRM are skipped."}</p>
               <Btn size="sm" kind="ghost" onClick={downloadTemplate}><FileSpreadsheet size={14} aria-hidden />Download template</Btn>
             </div>

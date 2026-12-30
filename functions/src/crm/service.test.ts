@@ -37,21 +37,23 @@ async function rejects(p: Promise<unknown>, code: string, msg?: RegExp) {
 }
 
 describe("adding leads", () => {
-    it("a partner's lead is held 15 days and indexed", async () => {
+    it("a partner's lead has no hold and is indexed under him", async () => {
         const r = await add(amit, "+91 98290 41235", {
             gstin: "08abcde1234f1z5",
             note: "Met at the market",
             followUpAt: "2026-12-11T05:30:00Z",
         });
-        expect(r.holdUntil).toBe(new Date(now.getTime() + 15 * DAY_MS).toISOString());
+        expect(r.holdUntil).toBeNull();
         expect(r.addedToday).toBe(1);
         const lead = db.store.get(`crmLeads/${r.leadId}`)!;
         expect(lead.owner).toEqual({type: "agent", agentId: "a1", agentName: "Amit Sharma"});
+        expect(lead.hold).toBeNull();
         expect(lead.nextStep).toBe("Follow up");
         expect(db.store.get("leadIndex/ph_9829041235")).toMatchObject({
             leadId: r.leadId,
             ownerType: "agent",
             agentId: "a1",
+            agents: {a1: r.leadId},
         });
         expect(db.store.get("leadIndex/gst_08ABCDE1234F1Z5")).toMatchObject({leadId: r.leadId});
         expect(
@@ -63,17 +65,39 @@ describe("adding leads", () => {
         expect(db.all(`crmLeads/${r.leadId}/tasks`)).toHaveLength(1);
     });
 
-    it("the same phone can't be added twice, and the second partner doesn't learn who has it", async () => {
-        await add(amit, "9829041235");
-        const e = await rejects(add(sana, "098290-41235"), "already-exists", /Held by another partner/);
-        expect(JSON.stringify(e.details)).not.toContain("Amit");
+    it("any partner can add a number another partner has, but nobody adds it twice", async () => {
+        const a = await add(amit, "9829041235");
+        const b = await add(sana, "098290-41235");
+        expect(b.others).toBe(1);
+        // Each partner's lead shows how many partners have the number.
+        expect(db.store.get(`crmLeads/${a.leadId}`)!.partners).toBe(2);
+        expect(db.store.get(`crmLeads/${b.leadId}`)!.partners).toBe(2);
+        expect(db.store.get(`crmLeads/${b.leadId}`)!.owner.agentId).toBe("a2");
+        // The first lead stays the number's main lead; both partners are in the map.
+        expect(db.store.get("leadIndex/ph_9829041235")).toMatchObject({
+            leadId: a.leadId,
+            agents: {a1: a.leadId, a2: b.leadId},
+        });
         await rejects(add(amit, "9829041235"), "already-exists", /Already in your leads/);
+        await rejects(add(sana, "9829041235"), "already-exists", /Already in your leads/);
+        // When one leaves, the other's count drops.
+        await svc.releaseLead(deps, amit, {leadId: a.leadId, reason: "Not my area"});
+        expect(db.store.get(`crmLeads/${b.leadId}`)!.partners).toBe(1);
+        expect(db.store.get(`crmLeads/${a.leadId}`)!.partners).toBe(0);
     });
 
-    it("a GSTIN already in the database blocks a new phone too", async () => {
+    it("a GSTIN another partner has doesn't block; your own GSTIN on a second phone does", async () => {
         await add(amit, "9829041235", {gstin: "08ABCDE1234F1Z5"});
-        const e = await rejects(add(sana, "9414370218", {gstin: "08ABCDE1234F1Z5"}), "already-exists");
+        await add(sana, "9414370218", {gstin: "08ABCDE1234F1Z5"});
+        const e = await rejects(add(amit, "9414370219", {gstin: "08ABCDE1234F1Z5"}), "already-exists");
         expect(e.details?.field).toBe("gstin");
+    });
+
+    it("an existing Sellar customer can't be added, even with no lead for it", async () => {
+        db.store.set("signupIndex/phone:919829041235", {companyId: "CMP-1001"});
+        await rejects(add(amit, "9829041235"), "already-exists", /already uses Sellar/);
+        db.store.set("companies/CMP-1002", {ownerPhoneNumber: "9829041236", name: "SuperStore"});
+        await rejects(add(amit, "9829041236"), "already-exists", /already uses Sellar/);
     });
 
     it("the 51st lead of the day is refused, and the count resets at midnight IST", async () => {
@@ -86,8 +110,7 @@ describe("adding leads", () => {
     it("the cap comes from crmSettings when set", async () => {
         db.store.set("crmSettings/main", {dailyCap: 2, holdDays: 7});
         await add(amit, "9829041231");
-        const r = await add(amit, "9829041232");
-        expect(r.holdUntil).toBe(new Date(now.getTime() + 7 * DAY_MS).toISOString());
+        await add(amit, "9829041232");
         await rejects(add(amit, "9829041233"), "resource-exhausted", /2 leads today/);
     });
 
@@ -102,16 +125,19 @@ describe("adding leads", () => {
 });
 
 describe("checking a number", () => {
-    it("reports free, yours, other partner, and staff see the holder", async () => {
+    it("reports free, yours, how many other partners have it, and staff see the owner", async () => {
         expect((await svc.checkNumber(deps, amit, {phone: "9829041235"})).status).toBe("free");
         expect((await svc.checkNumber(deps, amit, {phone: "12"})).status).toBe("invalid");
         await add(amit, "9829041235");
         expect((await svc.checkNumber(deps, amit, {phone: "9829041235"})).status).toBe("yours");
         const forSana = await svc.checkNumber(deps, sana, {phone: "9829041235"});
-        expect(forSana).toEqual({status: "other_partner", message: "Held by another partner."});
+        expect(forSana).toEqual({status: "free", others: 1, message: "Free to add. 1 other partner has this lead."});
+        expect(JSON.stringify(forSana)).not.toContain("Amit");
         const forAdmin = await svc.checkNumber(deps, boss, {phone: "9829041235"});
         expect(forAdmin.ownerName).toBe("Amit Sharma");
-        expect(forAdmin.message).toMatch(/^Held by Amit Sharma until 25 Dec/);
+        expect(forAdmin.message).toBe("Partner lead: Amit Sharma.");
+        db.store.set("signupIndex/phone:919414370218", {companyId: "CMP-1001"});
+        expect(await svc.checkNumber(deps, amit, {phone: "9414370218"})).toMatchObject({status: "signed_up"});
     });
 });
 
@@ -133,11 +159,17 @@ describe("editing", () => {
     });
 
     it("adding a GSTIN later still checks the index", async () => {
-        await add(sana, "9414370218", {gstin: "08ABCDE1234F1Z5"});
+        const shop = await add(priya, "9414370218", {gstin: "08ABCDE1234F1Z5"});
+        db.store.set(`crmLeads/${shop.leadId}`, {...db.store.get(`crmLeads/${shop.leadId}`)!, system: {signedUpAt: now}});
+        await add(sana, "9414370217", {gstin: "08ABCDE1234F1Z6"});
         const {leadId} = await add(amit, "9829041235");
+        // A shop that signed up has it: refused. Another partner's lead: allowed, and he joins the map.
         await rejects(svc.updateLead(deps, amit, {leadId, gstin: "08ABCDE1234F1Z5"}), "already-exists");
-        await svc.updateLead(deps, amit, {leadId, gstin: "08ZZZZZ9999F1Z5"});
-        expect(db.store.get("leadIndex/gst_08ZZZZZ9999F1Z5")?.leadId).toBe(leadId);
+        await svc.updateLead(deps, amit, {leadId, gstin: "08ABCDE1234F1Z6"});
+        expect(db.store.get("leadIndex/gst_08ABCDE1234F1Z6")?.agents).toMatchObject({a1: leadId});
+        const other = await add(amit, "9829041236");
+        await svc.updateLead(deps, amit, {leadId: other.leadId, gstin: "08ZZZZZ9999F1Z5"});
+        expect(db.store.get("leadIndex/gst_08ZZZZZ9999F1Z5")?.leadId).toBe(other.leadId);
     });
 });
 
@@ -188,41 +220,33 @@ describe("activity and tasks", () => {
     });
 });
 
-describe("holds ending", () => {
-    it("a partner removing a lead sends it to Sellar and they can't add it again", async () => {
+describe("leads moving to Sellar", () => {
+    it("a removed lead goes to Sellar, shows greyed out, and the partner can add the number again", async () => {
         const {leadId} = await add(amit, "9829041235", {gstin: "08ABCDE1234F1Z5"});
         await rejects(svc.releaseLead(deps, amit, {leadId}), "invalid-argument");
         await svc.releaseLead(deps, amit, {leadId, reason: "Shop closed"});
         const lead = db.store.get(`crmLeads/${leadId}`)!;
         expect(lead.owner.type).toBe("sellar");
-        expect(lead.hold.status).toBe("released");
-        expect(db.store.get("leadIndex/gst_08ABCDE1234F1Z5")).toMatchObject({
-            ownerType: "sellar",
-            formerAgentIds: ["a1"],
-        });
-        await rejects(add(amit, "9829041235"), "already-exists", /can't add it again/);
-        expect((await svc.checkNumber(deps, sana, {phone: "9829041235"})).status).toBe("sellar");
-        // and it shows in the partner's Released list without exposing Sellar's work on it
+        expect(lead.formerAgentIds).toEqual(["a1"]);
+        expect(db.store.get("leadIndex/gst_08ABCDE1234F1Z5")).toMatchObject({ownerType: "sellar", agents: {}});
+        // and it shows in the partner's list without exposing Sellar's work on it
         const rel = await svc.myReleased(deps, amit);
-        expect(rel.leads).toEqual([
-            expect.objectContaining({id: leadId, status: "released", reason: "Shop closed"}),
-        ]);
-        // the partner can no longer edit it
+        expect(rel.leads).toEqual([expect.objectContaining({id: leadId, status: "released"})]);
         await rejects(svc.updateLead(deps, amit, {leadId, city: "Ajmer"}), "permission-denied");
+        // No "can't add again" any more.
+        const again = await add(amit, "9829041235");
+        expect(again.leadId).not.toBe(leadId);
     });
 
-    it("the nightly job lapses only holds past their end", async () => {
+    it("old 15-day holds no longer run out", async () => {
         const a = await add(amit, "9829041231");
-        now = new Date(now.getTime() + 3 * DAY_MS);
-        const b = await add(amit, "9829041232");
-        now = new Date(now.getTime() + 12 * DAY_MS + 1000); // a is 15 days + 1s old, b is 12 days old
-        expect(await svc.lapseHolds(deps)).toBe(1);
-        expect(db.store.get(`crmLeads/${a.leadId}`)!.hold.status).toBe("lapsed");
-        expect(db.store.get(`crmLeads/${b.leadId}`)!.hold.status).toBe("active");
-        expect(
-            db.all(`crmLeads/${a.leadId}/activities`).some((x) => x.type === "hold" && /hold ended/.test(x.text)),
-        ).toBe(true);
+        db.store.set(`crmLeads/${a.leadId}`, {
+            ...db.store.get(`crmLeads/${a.leadId}`)!,
+            hold: {agentId: "a1", agentName: "Amit Sharma", startedAt: now, until: now, status: "active"},
+        });
+        now = new Date(now.getTime() + 30 * DAY_MS);
         expect(await svc.lapseHolds(deps)).toBe(0);
+        expect(db.store.get(`crmLeads/${a.leadId}`)!.owner.agentId).toBe("a1");
     });
 
     it("callers can't release holds", async () => {
@@ -251,11 +275,12 @@ describe("admin", () => {
         expect(r).toEqual({updated: 2, skipped: 1});
         const lead = db.store.get(`crmLeads/${s1.leadId}`)!;
         expect(lead.owner).toEqual({type: "agent", agentId: "a2", agentName: "Sana Khan"});
-        expect(lead.hold).toMatchObject({agentId: "a2", status: "active"});
-        expect(lead.hold.until.getTime() - now.getTime()).toBe(15 * DAY_MS);
+        expect(lead.hold).toBeNull();
         expect(lead.assignedTo).toBeNull();
         expect(lead.given).toMatchObject({worked: false, by: {uid: "s1"}});
-        expect(db.store.get("leadIndex/ph_9829041231")).toMatchObject({ownerType: "agent", agentId: "a2"});
+        expect(db.store.get("leadIndex/ph_9829041231")).toMatchObject({
+            ownerType: "agent", agentId: "a2", agents: {a2: s1.leadId},
+        });
         // Amit's own lead stays his.
         expect(db.store.get(`crmLeads/${p.leadId}`)!.owner.agentId).toBe("a1");
         expect((await svc.checkNumber(deps, sana, {phone: "9829041232"})).status).toBe("yours");
@@ -268,30 +293,36 @@ describe("admin", () => {
         await rejects(svc.logActivity(deps, priya, {leadId: s1.leadId, type: "note", text: "x"}), "permission-denied");
     });
 
+    it("skips a number the partner already has as his own lead", async () => {
+        const s1 = await add(priya, "9829041231");
+        await add(sana, "9829041231");
+        expect(await svc.assignLeads(deps, boss, {leadIds: [s1.leadId], partnerUid: "a2"})).toEqual({updated: 0, skipped: 1});
+    });
+
     it("skips signed-up shops when giving to a partner", async () => {
         const {leadId} = await add(priya, "9829041231");
         db.store.set(`crmLeads/${leadId}`, {...db.store.get(`crmLeads/${leadId}`)!, system: {signedUpAt: now}});
         expect(await svc.assignLeads(deps, boss, {leadIds: [leadId], partnerUid: "a2"})).toEqual({updated: 0, skipped: 1});
     });
 
-    it("gives a released lead to another partner with a fresh hold", async () => {
+    it("gives a released lead to another partner", async () => {
         const {leadId} = await add(amit, "9829041235");
         await svc.releaseLead(deps, amit, {leadId, reason: "Not my area"});
         await rejects(svc.changeOwner(deps, boss, {leadId, to: "a2"}), "invalid-argument");
         await svc.changeOwner(deps, boss, {leadId, to: "a2", reason: "Sana met the owner first"});
         const lead = db.store.get(`crmLeads/${leadId}`)!;
         expect(lead.owner).toEqual({type: "agent", agentId: "a2", agentName: "Sana Khan"});
-        expect(lead.hold).toMatchObject({agentId: "a2", status: "active"});
+        expect(lead.hold).toBeNull();
         expect(lead.formerAgentIds).toEqual(["a1"]);
         expect((await svc.checkNumber(deps, sana, {phone: "9829041235"})).status).toBe("yours");
-        expect((await svc.checkNumber(deps, amit, {phone: "9829041235"})).status).toBe("cant_again");
+        expect(await svc.checkNumber(deps, amit, {phone: "9829041235"})).toMatchObject({status: "free", others: 1});
     });
 
-    it("moves a held lead back to Sellar", async () => {
+    it("moves a partner's lead back to Sellar", async () => {
         const {leadId} = await add(amit, "9829041235");
         await svc.changeOwner(deps, boss, {leadId, to: "sellar", reason: "Duplicate of a Sellar enquiry"});
         expect(db.store.get(`crmLeads/${leadId}`)!.owner.type).toBe("sellar");
-        expect(db.store.get("leadIndex/ph_9829041235")!.formerAgentIds).toEqual(["a1"]);
+        expect(db.store.get("leadIndex/ph_9829041235")).toMatchObject({ownerType: "sellar", agents: {}});
     });
 });
 
@@ -315,9 +346,14 @@ describe("website enquiries", () => {
         expect(await svc.ingestContact(deps, "k3", {phone: "12"})).toEqual({skipped: "no valid phone"});
     });
 
-    it("a partner can't then add a number that came in through the website", async () => {
-        await svc.ingestContact(deps, "k1", {fullName: "Neha", phone: "9414370218"});
-        await rejects(add(amit, "9414370218"), "already-exists", /Already with Sellar/);
+    it("a partner can still add a number that came in through the website; Sellar's lead stays the main one", async () => {
+        const r = await svc.ingestContact(deps, "k1", {fullName: "Neha", phone: "9414370218"});
+        const mine = await add(amit, "9414370218");
+        expect(db.store.get("leadIndex/ph_9414370218")).toMatchObject({
+            leadId: (r as {leadId: string}).leadId,
+            ownerType: "sellar",
+            agents: {a1: mine.leadId},
+        });
     });
 });
 
@@ -340,13 +376,13 @@ describe("app sign-ups", () => {
         expect(lead.system.signedUpAt).toBeTruthy();
     });
 
-    it("a partner's held number stays his, and the hold stops running out", async () => {
+    it("a partner's lead isn't marked signed up by the sign-up event: the code decides that", async () => {
         const {leadId} = await add(amit, "9414370219");
         await svc.ingestSignup(deps, "ravi@x.in", {...started, currentStep: "Completed", userId: "u1"});
         const lead = db.store.get(`crmLeads/${leadId}`)!;
         expect(lead.owner).toMatchObject({type: "agent", agentId: "a1"});
-        expect(lead.hold.status).toBe("signed_up");
-        expect(lead.system.signedUpAt).toBeTruthy();
+        expect(lead.system).toBeNull();
+        expect(db.all(`crmLeads/${leadId}/activities`).some((a) => /Signed up in the app/.test(a.text))).toBe(true);
     });
 
     it("sync brings in old enquiries and sign-ups once, oldest first", async () => {
@@ -371,6 +407,8 @@ describe("import", () => {
 
     it("the preview flags bad rows, repeats and numbers already taken, and writes nothing", async () => {
         await add(sana, "9829041235");
+        await add(amit, "9829041238");
+        db.store.set("signupIndex/phone:919829041239", {companyId: "CMP-1001"});
         const before = db.store.size;
         const r = await svc.importLeads(deps, amit, {
             dryRun: true,
@@ -380,16 +418,20 @@ describe("import", () => {
                 row(4, "98290 41236"),
                 row(5, "9829041235"),
                 row(6, "9829041237", {businessName: "", name: ""}),
+                row(7, "9829041238"),
+                row(8, "9829041239"),
             ],
         });
-        expect(r.results.map((x) => x.status)).toEqual(["ready", "invalid", "repeated", "duplicate", "invalid"]);
+        expect(r.results.map((x) => x.status))
+            .toEqual(["ready", "invalid", "repeated", "ready", "invalid", "duplicate", "duplicate"]);
         expect(r.results[2].message).toMatch(/row 2/);
-        expect(r.results[3].message).toBe("Held by another partner.");
+        expect(r.results[5].message).toBe("Already in your leads.");
+        expect(r.results[6].message).toBe("This shop already uses Sellar.");
         expect(r.results[1].field).toBe("phone");
         expect(db.store.size).toBe(before);
     });
 
-    it("a partner's import adds held leads and stops at the daily cap", async () => {
+    it("a partner's import adds his leads and stops at the daily cap", async () => {
         db.store.set("crmSettings/main", {dailyCap: 3});
         await add(amit, "9829041200");
         const r = await svc.importLeads(deps, amit, {
@@ -400,11 +442,11 @@ describe("import", () => {
         expect(r.capLeft).toBe(0);
         const lead = db.store.get(`crmLeads/${r.results[0].leadId}`)!;
         expect(lead.owner).toMatchObject({type: "agent", agentId: "a1"});
-        expect(lead.hold.status).toBe("active");
+        expect(lead.hold).toBeNull();
         expect(lead.sourceDetail).toBe("Import: expo.csv");
         expect(db.store.get(`agents/a1/crmDays/2026-12-10`)!.added).toBe(3);
         const created = db.all(`crmLeads/${r.results[0].leadId}/activities`).find((a) => a.type === "created")!;
-        expect(created.text).toMatch(/^Imported by Amit Sharma from expo\.csv\. Held for 15 days\.$/);
+        expect(created.text).toBe("Imported by Amit Sharma from expo.csv.");
     });
 
     it("an admin's import makes Sellar leads with the Import source and no cap", async () => {
@@ -419,7 +461,7 @@ describe("import", () => {
 
     it("a number added between preview and import is skipped, not fatal", async () => {
         const rows = [row(2, "9829041401"), row(3, "9829041402")];
-        await add(sana, "9829041402");
+        await add(amit, "9829041402");
         const r = await svc.importLeads(deps, amit, {rows});
         expect(r.results.map((x) => x.status)).toEqual(["added", "duplicate"]);
     });
@@ -440,7 +482,6 @@ describe("payments", () => {
         const lead = db.store.get(`crmLeads/${leadId}`)!;
         expect(lead.system).toMatchObject({companyId: "co1", paidAt: now, plan: "pos_pro"});
         expect(lead.system.signedUpAt).toEqual(now);
-        expect(lead.hold.status).toBe("signed_up");
         expect(lead.owner.agentId).toBe("a1");
     });
 

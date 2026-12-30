@@ -1,13 +1,13 @@
 // Partner Dashboard: money to withdraw, this month's line, partner code, today's work, then charts: stages, funnel,
-// leads per week, earnings per month, holds ending and temperature.
+// leads per week, earnings per month, leads other partners have too, and temperature.
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ArrowRight, BadgeIndianRupee, CalendarCheck, Clock, Flame, Funnel as FunnelIcon, History, Layers, TrendingUp, UserPlus, Store, Wallet,
+  ArrowRight, BadgeIndianRupee, CalendarCheck, Flame, Funnel as FunnelIcon, History, Layers, TrendingUp, UserPlus, Users, Store, Wallet,
 } from 'lucide-react';
 import { ROUTES } from '../constants/routes.constants';
-import { ACTIVITY_LABEL, OWNER_COLOR, STAGE_META, TEMP_META, agoText, isOpen, money, moneyShort } from '../lib/crm/format';
-import { HOLD_LABELS, funnel, holdsLeft, monthlySum, weekly } from '../lib/crm/stats';
+import { ACTIVITY_LABEL, OWNER_COLOR, STAGE_META, TEMP_META, agoText, isOpen, money, moneyShort, othersOn } from '../lib/crm/format';
+import { funnel, monthlySum, weekly } from '../lib/crm/stats';
 import { BarList, ChartCard, Columns, Funnel, Split, StatTile } from '../Pages/Crm/charts';
 import { OPEN_STAGES, TEMPERATURES, type Lead } from '../lib/crm/types';
 import { stageTotals, todayPlan, type TodayGroup } from '../lib/crm/views';
@@ -17,9 +17,11 @@ import { RewardMeters, TierBadge, TierCard } from './TierParts';
 import { CodeBox, WithdrawButton } from './WalletParts';
 
 const ADDED_SERIES = [{ name: 'Added by you', color: OWNER_COLOR.agent }, { name: 'From Sellar', color: OWNER_COLOR.sellar }];
-const HOLD_COLORS = ['#f59e0b', '#5a9cf0', '#2346c8'];
+/** Open leads by how many other partners have the same shop. */
+const SHARED_LABELS = ['Only you', '1 other partner', '2 or more'];
+const SHARED_COLORS = ['#047857', '#f59e0b', '#dc2626'];
 const GROUP_COLOR: Record<TodayGroup, string> = {
-  overdue: '#dc2626', today: '#f59e0b', given: '#155dfc', new: '#5a9cf0', ending: '#c4009a', pay: '#047857',
+  overdue: '#dc2626', today: '#f59e0b', given: '#155dfc', new: '#5a9cf0', pay: '#047857',
 };
 const leadHref = (l: Pick<Lead, 'id'>) => ROUTES.PARTNER_LEAD.replace(':leadId', l.id);
 
@@ -47,7 +49,7 @@ export default function PartnerHomePage() {
     return {
       weeks: weekly(list, (l) => l.createdAt, 8, now, 2, (l) => (l.source === 'agent' ? 0 : 1)),
       funnel: funnel(list),
-      holds: holdsLeft(list, now),
+      shared: list.filter((l) => isOpen(l)).reduce((out, l) => { out[Math.min(2, othersOn(l))]! += 1; return out; }, [0, 0, 0]),
       temps: TEMPERATURES.map((t) => ({ label: TEMP_META[t].label, value: list.filter((l) => isOpen(l) && l.temperature === t).length, color: TEMP_META[t].color })),
     };
   }, [list]);
@@ -188,12 +190,12 @@ export default function PartnerHomePage() {
           </div>
 
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            <ChartCard tone="amber" icon={Clock} title="Holds ending" note="Your open leads, by days left on the hold"
-              table={{ head: ['Days left', 'Leads'], rows: HOLD_LABELS.map((h, i) => [h, charts.holds[i]!]) }}>
-              <BarList labelWidth={92} rows={HOLD_LABELS.map((h, i) => ({ label: h, value: charts.holds[i]!, color: HOLD_COLORS[i]! }))} />
-              {charts.holds[0]! > 0 && (
-                <Link to={`${ROUTES.PARTNER_TODAY}#ending`} className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-amber-800 hover:underline">
-                  {charts.holds[0]} ending in 3 days or less<ArrowRight size={14} aria-hidden />
+            <ChartCard tone="amber" icon={Users} title="Shared with other partners" note="Your open leads. The shop goes to whoever's code it signs up with."
+              table={{ head: ['Other partners', 'Leads'], rows: SHARED_LABELS.map((h, i) => [h, charts.shared[i]!]) }}>
+              <BarList labelWidth={110} rows={SHARED_LABELS.map((h, i) => ({ label: h, value: charts.shared[i]!, color: SHARED_COLORS[i]! }))} />
+              {charts.shared[1]! + charts.shared[2]! > 0 && (
+                <Link to={ROUTES.PARTNER_LEADS} className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-amber-800 hover:underline">
+                  Get them signed up with your code first<ArrowRight size={14} aria-hidden />
                 </Link>
               )}
             </ChartCard>

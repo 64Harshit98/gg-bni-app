@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { upgradeHref } from '../../constants/upgradeFeatures';
+import { useExcelLocked } from '../../lib/exportLock';
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -219,6 +221,9 @@ const TaxReport: React.FC = () => {
   };
 
   /* ---------- downloads ---------- */
+  // Free and expired shops can't download GST files (Excel); the menu opens the upgrade screen.
+  const excelLocked = useExcelLocked();
+  const navigate = useNavigate();
   const downloadOptions = useMemo<TaxDownloadOption[]>(() => {
     const register: TaxDownloadOption = {
       key: 'REGISTER', label: 'Sales & purchase register', hint: 'Every bill in the period (Excel)', icon: BookOpen,
@@ -243,6 +248,7 @@ const TaxReport: React.FC = () => {
   }, [gstScheme]);
 
   const handleDownload = (type: TaxDownloadType) => {
+    if (excelLocked) { navigate(upgradeHref('excel')); return; }
     try {
       if (type === 'GSTR-1-JSON') {
         const blocker = gstr1JsonBlocker(merchantProfile, appliedFilters);

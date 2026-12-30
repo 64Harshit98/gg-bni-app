@@ -1,9 +1,9 @@
-// Partner's leads: views (All open, Hot, Signed up, Released), search, and List,
+// Partner's leads: views (All open, Hot, Signed up, Lost, Released), search, and List,
 // Board or Table layouts. What is due today lives on the Today page.
 // The leads come from PartnerShell, which loads them once for every partner page.
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Columns3, Inbox, LayoutList, MessageCircle, Phone, Plus, Search, Table2, Upload } from 'lucide-react';
+import { CheckCircle2, Columns3, Inbox, LayoutList, MessageCircle, Phone, Plus, Search, Send, Table2, Upload } from 'lucide-react';
 import { ROUTES } from '../../constants/routes.constants';
 import { crmApi } from '../../lib/crm/api';
 import { dueState, moneyShort, phoneDisplay, telLink, waLink, matchesSearch } from '../../lib/crm/format';
@@ -15,7 +15,7 @@ import ImportLeadsDialog from '../../Pages/Crm/ImportLeadsDialog';
 import LeadsBoard from '../../Pages/Crm/LeadsBoard';
 import LeadsGrid, { AGENT_COLS } from '../../Pages/Crm/LeadsGrid';
 import {
-  Btn, EmptyState, ErrorState, HoldChip, NextStep, Segmented, SkeletonRows, StageChip, TempBadge, btnCls, cx, useToast,
+  Btn, EmptyState, ErrorState, LeadChip, NextStep, Segmented, SkeletonRows, StageChip, TempBadge, btnCls, cx, useToast,
 } from '../../Pages/Crm/ui';
 import { STAGE_META, boardStage } from '../../lib/crm/format';
 
@@ -42,7 +42,9 @@ export default function PartnerLeadsPage() {
   });
   const urlLayout = params.get('layout');
   const layout: Layout = isLayout(urlLayout) ? urlLayout : fallbackLayout;
-  const q = params.get('q') || '';
+  // The box keeps what was typed and the URL follows it. Read back from the URL, fast typing
+  // lost letters (each change started from the URL before the last one landed).
+  const [q, setQText] = useState(() => params.get('q') || '');
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [released, setReleased] = useState<{ loading: boolean; error: string | null; leads: ReleasedLead[] }>({ loading: false, error: null, leads: [] });
@@ -61,16 +63,19 @@ export default function PartnerLeadsPage() {
   const counts = useMemo(() => Object.fromEntries(AGENT_VIEWS.map((v) => [v.key, leads.filter(agentFilter(v.key)).length])), [leads]);
   const shown = useMemo(() => {
     // The board shows every stage, so it ignores the "open only" views except search.
-    const base = layout === 'board' && (view === 'all' || view === 'signed') ? leads : leads.filter(agentFilter(view, now));
+    // A search from All open looks through every lead, lost and signed up included.
+    const everything = (layout === 'board' && (view === 'all' || view === 'signed')) || (view === 'all' && q.trim() !== '');
+    const base = everything ? leads : leads.filter(agentFilter(view, now));
     return base.filter((l) => matchesSearch(l, q)).sort(byNextStep);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leads, view, q, layout]);
 
   const setParam = (k: string, v: string) => setParams((p) => { if (v) p.set(k, v); else p.delete(k); return p; }, { replace: true });
   const setView = (v: AgentView) => setParam('view', v);
-  const setQ = (v: string) => setParam('q', v);
+  const setQ = (v: string) => { setQText(v); setParam('q', v); };
   const setLayout = (v: Layout) => { localStorage.setItem('crm:partner:layout', v); setParam('layout', v); };
-  const canEdit = (l: Lead) => l.hold?.status === 'active' || l.hold?.status === 'signed_up';
+  // Every lead in this list is his own (no holds any more), so he can work all of them.
+  const canEdit = (l: Lead) => !!l.owner.agentId;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -116,12 +121,12 @@ export default function PartnerLeadsPage() {
       ) : loading ? (
         <SkeletonRows />
       ) : !leads.length ? (
-        <EmptyState icon={Inbox} title="No leads yet" body="Add the shops you meet. Each one is held for you for 15 days."
+        <EmptyState icon={Inbox} title="No leads yet" body="Add the shops you meet. Other partners may have the same shop: it goes to whoever's code it signs up with."
           action={<div className="flex flex-wrap justify-center gap-2">
             <Btn kind="primary" onClick={() => setAddOpen(true)}><Plus size={16} aria-hidden />Add your first lead</Btn>
             <Btn onClick={() => setImportOpen(true)}><Upload size={16} aria-hidden />Import from Excel</Btn>
           </div>} />
-      ) : layout === 'board' ? (
+      ) : layout === 'board' && view !== 'lost' ? (
         <LeadsBoard leads={shown} stages={BOARD_STAGES} hrefOf={leadHref} toast={toast.show}
           canMove={(l) => canEdit(l) && !l.system?.signedUpAt} />
       ) : layout === 'table' && isDesktop() ? (
@@ -149,7 +154,9 @@ const GROUPS: { key: string; label: string; test: (l: Lead) => boolean }[] = [
 function PhoneList({ leads, view }: { leads: Lead[]; view: AgentView }) {
   if (!leads.length) {
     return <EmptyState icon={Inbox} title="Nothing in this view"
-      body={view === 'signed' ? 'Shops you brought show here once they sign up.' : 'Try another view or clear the search.'} />;
+      body={view === 'signed' ? 'Shops you brought show here once they sign up.'
+        : view === 'lost' ? "Leads you mark lost or not interested show here, and shops that signed up with someone else's code."
+          : 'Try another view or clear the search.'} />;
   }
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 md:px-6">
@@ -180,7 +187,7 @@ function LeadCard({ lead }: { lead: Lead }) {
             <p className="truncate text-sm font-semibold text-slate-900">{lead.businessName}</p>
             <p className="truncate text-xs text-slate-500">{[lead.name, phoneDisplay(lead.phone10)].filter(Boolean).join(' · ')}</p>
           </div>
-          <HoldChip lead={lead} />
+          <LeadChip lead={lead} />
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <StageChip stage={boardStage(lead)} />
@@ -199,23 +206,26 @@ function LeadCard({ lead }: { lead: Lead }) {
   );
 }
 
+/** Leads that moved to Sellar: the ones he sent show grey, with whether the shop has paid (his reward). */
 function ReleasedList({ loading, error, leads }: { loading: boolean; error: string | null; leads: ReleasedLead[] }) {
   if (loading) return <SkeletonRows rows={3} />;
   if (error) return <ErrorState text={error} />;
-  if (!leads.length) return <EmptyState icon={Inbox} title="No released leads" body="Leads whose hold ended, or that you removed, show here. They belong to Sellar now." />;
+  if (!leads.length) return <EmptyState icon={Send} title="Nothing sent to Sellar" body="Leads you send to Sellar show here. If one buys a plan within 12 months, you get ₹1,000 (₹200 for Calci)." />;
+  const day = (iso: string | null) => (iso ? `, ${new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : '');
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6">
-      <p className="mb-3 text-sm text-slate-600">These moved to Sellar. You can't add these numbers again.</p>
-      <ul className="divide-y divide-line rounded-sm border border-line bg-white">
+      <p className="mb-3 text-sm text-slate-600">Sellar's team works these now. If one buys a plan within 12 months of when you sent it, you get ₹1,000 (₹200 for Calci).</p>
+      <ul className="divide-y divide-line rounded-sm border border-line bg-slate-50">
         {leads.map((l) => (
-          <li key={l.id} className="flex items-center gap-3 px-3 py-2.5">
+          <li key={l.id} className="flex items-center gap-3 px-3 py-2.5 text-slate-500">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-slate-900">{l.businessName}</p>
-              <p className="truncate text-xs text-slate-500">{[l.name, phoneDisplay(l.phone10), l.city].filter(Boolean).join(' · ')}</p>
+              <p className="truncate text-sm font-medium text-slate-600">{l.businessName}</p>
+              <p className="truncate text-xs">{[l.name, phoneDisplay(l.phone10), l.city].filter(Boolean).join(' · ')}</p>
             </div>
-            <div className="text-right text-xs text-slate-500">
-              <p>{l.status === 'lapsed' ? 'Hold ended' : 'Removed'}{l.endedAt ? `, ${new Date(l.endedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : ''}</p>
-              {l.reason && l.status !== 'lapsed' && <p className="truncate">{l.reason}</p>}
+            <div className="shrink-0 text-right text-xs">
+              <p>{l.status === 'sent' ? 'Sent to Sellar' : 'Moved to Sellar'}{day(l.endedAt)}</p>
+              {l.paid ? <p className="inline-flex items-center gap-1 font-medium text-green-700"><CheckCircle2 size={12} aria-hidden />Paid</p>
+                : l.signedUp ? <p>Signed up, not paid yet</p> : null}
             </div>
           </li>
         ))}

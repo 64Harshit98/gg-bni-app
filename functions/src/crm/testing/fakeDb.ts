@@ -3,7 +3,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 type Data = Record<string, any>;
-type Op = "==" | "<=" | "<" | ">=" | ">" | "array-contains";
+type Op = "==" | "<=" | "<" | ">=" | ">" | "array-contains" | "in";
 
 function clone<T>(v: T): T {
     if (v instanceof Date) return new Date(v.getTime()) as any;
@@ -180,6 +180,7 @@ export class Query {
             const ok = this.filters.every(([f, op, v]) => {
                 const x = getPath(d, f);
                 if (op === "array-contains") return Array.isArray(x) && x.includes(v);
+                if (op === "in") return Array.isArray(v) && v.includes(x);
                 if (x === undefined || x === null) return false;
                 const c = cmp(x, v);
                 return op === "=="

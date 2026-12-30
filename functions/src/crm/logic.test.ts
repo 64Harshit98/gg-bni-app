@@ -96,10 +96,12 @@ describe("visibility", () => {
     it("admins see everything", () => {
         expect(canRead(lead(), adminV) && canRead(sellarLead, adminV)).toBe(true);
     });
-    it("a partner can't edit once the hold has ended", () => {
+    it("a partner works his lead for as long as it's his: no hold to run out", () => {
         expect(canEdit(lead(), agent)).toBe(true);
-        expect(canEdit(lead({hold: {...lead().hold!, status: "signed_up"}}), agent)).toBe(true);
-        expect(canEdit(lead({hold: {...lead().hold!, status: "lapsed"}}), agent)).toBe(false);
+        expect(canEdit(lead({hold: null}), agent)).toBe(true);
+        expect(canEdit(lead({hold: {...lead().hold!, status: "lapsed"}}), agent)).toBe(true);
+        expect(canEdit(lead(), other)).toBe(false);
+        expect(canEdit(sellarLead, agent)).toBe(false);
     });
 });
 
@@ -107,21 +109,24 @@ describe("classifyNumber", () => {
     const entry: IndexEntry = {leadId: "L1", ownerType: "agent", agentId: "a1", formerAgentIds: []};
     it("free when not indexed", () => expect(classifyNumber(null, null, agent).status).toBe("free"));
     it("tells the holder it's theirs", () => expect(classifyNumber(entry, lead(), agent).status).toBe("yours"));
-    it("never names the other partner to a partner", () => {
+    it("another partner may add it, and is told how many others have it, never who", () => {
         const r = classifyNumber(entry, lead(), other);
-        expect(r.status).toBe("other_partner");
-        expect(r.message).not.toContain("Amit");
-        expect(r.ownerName).toBeUndefined();
+        expect(r).toEqual({status: "free", others: 1, message: "Free to add. 1 other partner has this lead."});
+        const two = {...entry, agents: {a1: "L1", a3: "L3"}};
+        expect(classifyNumber(two, lead(), other).message).toBe("Free to add. 2 other partners have this lead.");
+        expect(classifyNumber(two, lead(), agent)).toMatchObject({status: "yours", others: 1});
     });
-    it("names the holder to staff, with the hold end", () => {
+    it("names the owner to staff", () => {
         const r = classifyNumber(entry, lead(), adminV);
         expect(r.status).toBe("other_partner");
-        expect(r.message).toBe("Held by Amit Sharma until 25 Dec.");
+        expect(r.message).toBe("Partner lead: Amit Sharma.");
+        expect(classifyNumber({...entry, agents: {a1: "L1", a3: "L3"}}, lead(), adminV).message)
+            .toBe("Partner lead: Amit Sharma and 1 more.");
     });
-    it("blocks a partner from re-adding a number they lost", () => {
-        const e = {...entry, ownerType: "sellar" as const, agentId: null, formerAgentIds: ["a1"]};
-        expect(classifyNumber(e, lead(), agent).status).toBe("cant_again");
-        expect(classifyNumber(e, lead(), other).status).toBe("sellar");
+    it("a partner whose lead went to Sellar can add the number again", () => {
+        const e = {...entry, ownerType: "sellar" as const, agentId: null, formerAgentIds: ["a1"], agents: {}};
+        expect(classifyNumber(e, lead(), agent).status).toBe("free");
+        expect(classifyNumber(e, lead(), adminV).status).toBe("sellar");
     });
     it("signed-up and paid shops", () => {
         const sys = {companyId: "c", signedUpAt: NOW, reservationUntil: null, paidAt: null, plan: null};
@@ -198,13 +203,20 @@ it("nextFromTasks picks the earliest open task", () => {
     expect(nextFromTasks([])).toEqual({followUpAt: null, nextStep: null, openTasks: 0});
 });
 
-it("releaseChanges moves the lead to Sellar and blocks the partner", () => {
-    const entry: IndexEntry = {leadId: "L1", ownerType: "agent", agentId: "a1", formerAgentIds: []};
-    const r = releaseChanges(lead({stage: "interested"}), entry, NOW, "lapsed", "Hold ended");
+it("releaseChanges moves the lead to Sellar and takes the partner off the number", () => {
+    const entry: IndexEntry = {leadId: "L1", ownerType: "agent", agentId: "a1", formerAgentIds: [], agents: {a1: "L1", a2: "L2"}};
+    const r = releaseChanges(lead({stage: "interested"}), "L1", [entry], NOW, "released", "Sent to Sellar", {at: NOW, name: "Amit"});
     expect(r.leadPatch.owner).toEqual({type: "sellar", agentId: null, agentName: null});
-    expect(r.leadPatch.hold?.status).toBe("lapsed");
+    expect(r.leadPatch.hold?.status).toBe("released");
     expect(r.leadPatch.stage).toBe("new");
     expect(r.leadPatch.formerAgentIds).toEqual(["a1"]);
-    expect(r.indexPatch).toEqual({ownerType: "sellar", agentId: null, formerAgentIds: ["a1"]});
-    expect(() => releaseChanges(lead({hold: null}), entry, NOW, "released", "x")).toThrow(/no active hold/);
+    expect(r.leadPatch.sentToSellar).toEqual({agentId: "a1", agentName: "Amit", at: NOW});
+    expect(r.indexPatches[0]).toEqual({
+        agents: {a2: "L2"}, ownerType: "sellar", agentId: null, sent: {a1: {at: NOW, name: "Amit", leadId: "L1"}},
+    });
+    // Another partner's main lead stays his.
+    const other: IndexEntry = {...entry, leadId: "L2", agentId: "a2"};
+    expect(releaseChanges(lead(), "L1", [other], NOW, "released", "x").indexPatches[0]).toEqual({agents: {a2: "L2"}});
+    expect(() => releaseChanges(lead({owner: {type: "sellar", agentId: null, agentName: null}}), "L1", [entry], NOW, "released", "x"))
+        .toThrow(/already Sellar's/);
 });

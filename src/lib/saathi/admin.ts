@@ -102,6 +102,9 @@ export interface AdminSale {
   processedAt: Date | null;
   reversedAt: Date | null;
   error: string;
+  /** What the engine made of it ("renewal", "new_sale"…), and whether the shop had paid before. */
+  resolvedAs: string;
+  everPaidBefore: boolean;
 }
 const toSale = (id: string, x: DocumentData): AdminSale => ({
   id,
@@ -114,6 +117,8 @@ const toSale = (id: string, x: DocumentData): AdminSale => ({
   base: num(x.base),
   paidAt: toDate(x.paidAt),
   source: str(x.source),
+  resolvedAs: str(x.resolvedAs),
+  everPaidBefore: x.everPaidBefore === true,
   processedAt: toDate(x.processedAt),
   reversedAt: toDate(x.reversedAt),
   error: str(x.error),

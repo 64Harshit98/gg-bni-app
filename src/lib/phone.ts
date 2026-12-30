@@ -13,6 +13,21 @@ export function normalizeIndianPhone(input: unknown): string | null {
     return /^[6-9]\d{9}$/.test(digits) ? digits : null;
 }
 
+/**
+ * What a 10-digit mobile field keeps as the person types or pastes. A leading 91 (from
+ * "+91") or 0 comes off once there are more than 10 digits, so "+91 90000-00001" typed key
+ * by key ends as 9000000001, not 9190000000. The input must allow more than 10 characters.
+ */
+export function typedMobile(raw: string): string {
+    let digits = raw.replace(/\D/g, "");
+    if (digits.length > 10 && digits.startsWith("91")) digits = digits.slice(2);
+    else if (digits.length > 10 && digits.startsWith("0")) digits = digits.slice(1);
+    return digits.slice(0, 10);
+}
+
+/** Room for "+91 " and spaces or dashes in a 10-digit mobile field. */
+export const MOBILE_INPUT_MAX = 17;
+
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
 /** GSTIN in upper case without spaces, or null when it isn't a valid format. */

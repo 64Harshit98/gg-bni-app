@@ -14,6 +14,7 @@ import {
 } from '../../lib/AuthOperations';
 import OtpCodeField from './OtpCodeField';
 import { newEmailError } from '../../lib/email';
+import { MOBILE_INPUT_MAX, typedMobile } from '../../lib/phone';
 import { saveLeadProgress } from '../../lib/Lead';
 import { useEmailCheck } from '../../lib/useEmailCheck';
 import {
@@ -385,10 +386,10 @@ const SignUpPage: React.FC = () => {
                     type="tel"
                     inputMode="numeric"
                     autoComplete="tel-national"
-                    maxLength={10}
+                    maxLength={MOBILE_INPUT_MAX}
                     placeholder="98765 43210"
                     value={phoneNumber}
-                    onChange={(e) => edit('phoneNumber', setPhoneNumber)(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                    onChange={(e) => edit('phoneNumber', setPhoneNumber)(typedMobile(e.target.value))}
                   />
                 </Field>
                 <EmailField

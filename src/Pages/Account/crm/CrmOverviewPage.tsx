@@ -3,17 +3,17 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  BadgeIndianRupee, CalendarClock, Clock3, Flame, Funnel as FunnelIcon, Handshake, Headset, Hourglass, Inbox, Layers, Lock, MapPin,
+  BadgeIndianRupee, CalendarClock, Clock3, Flame, Funnel as FunnelIcon, Handshake, Headset, Hourglass, Inbox, Layers, MapPin, Send,
   Sparkles, Store, TrendingUp, UserX,
 } from 'lucide-react';
 import { ROUTES } from '../../../constants/routes.constants';
-import { OWNER_COLOR, SOURCE_LABEL, STAGE_META, TEMP_META, dueState, holdDaysLeft, isOpen, money, moneyShort } from '../../../lib/crm/format';
+import { OWNER_COLOR, SOURCE_LABEL, STAGE_META, TEMP_META, dueState, isOpen, money, moneyShort, waitingToPay } from '../../../lib/crm/format';
 import { useLeads, useStaff } from '../../../lib/crm/hooks';
 import {
   AGE_LABELS, REPLY_LABELS, ageing, bySource, callerBoard, daily, funnel, monthToDate, partnerBoard, replyTimes,
 } from '../../../lib/crm/stats';
 import { OPEN_STAGES, TEMPERATURES } from '../../../lib/crm/types';
-import { ENDING_DAYS, stageTotals } from '../../../lib/crm/views';
+import { stageTotals } from '../../../lib/crm/views';
 import { BarList, ChartCard, Columns, Funnel, Split, StatTile } from '../../Crm/charts';
 import { ErrorState, Segmented, SkeletonRows, cx } from '../../Crm/ui';
 import { useCrmKind } from './CrmLeadsPage';
@@ -51,8 +51,9 @@ export default function CrmOverviewPage() {
       unassigned: open.filter((l) => l.owner.type === 'sellar' && !l.assignedTo).length,
       dueToday: open.filter((l) => dueState(l, now) === 'today').length,
       overdue: open.filter((l) => dueState(l, now) === 'overdue').length,
-      holds: open.filter((l) => l.hold?.status === 'active').length,
-      ending: open.filter((l) => (holdDaysLeft(l, now) ?? 99) <= ENDING_DAYS).length,
+      // Leads partners sent to Sellar that are still open to work, and signed-up shops not paid yet.
+      sent: open.filter((l) => l.owner.type === 'sellar' && !!l.sentToSellar).length,
+      waiting: leads.filter((l) => waitingToPay(l)).length,
       signed: monthToDate(leads.map((l) => l.system?.signedUpAt ?? null), now),
       signedSpark: daily(leads, (l) => l.system?.signedUpAt ?? null, 14, now).map((b) => b.values[0]!),
       paid: monthToDate(leads.map((l) => l.system?.paidAt ?? null), now),
@@ -88,7 +89,7 @@ export default function CrmOverviewPage() {
             <StatTile tone="blue" icon={Sparkles} label="New today" value={s.newToday} hint={`${s.newYesterday} yesterday`} spark={s.newSpark} href={leadsLink('open')} />
             <StatTile tone="amber" icon={UserX} label="Unassigned" value={s.unassigned} hint="Sellar's, no caller yet" href={leadsLink('unassigned')} />
             <StatTile tone="red" icon={CalendarClock} label="Due today" value={s.dueToday} hint={`${s.overdue} overdue`} alert={s.overdue > 0} href={leadsLink('overdue')} />
-            <StatTile tone="magenta" icon={Lock} label="Partner holds" value={s.holds} hint={`${s.ending} end in ${ENDING_DAYS} days`} href={leadsLink('ending')} />
+            <StatTile tone="magenta" icon={Send} label="Sent by partners" value={s.sent} hint={`${s.waiting} signed up, not paid`} href={leadsLink('signed_not_paid')} />
             <StatTile tone="emerald" icon={Store} label="Signed up this month" value={s.signed.now} hint={delta(s.signed)} spark={s.signedSpark} href={leadsLink('signed_not_paid')} />
             <StatTile tone="green" icon={BadgeIndianRupee} label="Paid this month" value={s.paid.now} hint={delta(s.paid)} spark={s.paidSpark} />
           </div>
@@ -153,9 +154,8 @@ export default function CrmOverviewPage() {
                 rows={s.callers.map((c) => [c.name, c.open, c.due, <span key="o" className={cx(c.overdue > 0 && 'font-semibold text-red-700')}>{c.overdue}</span>, c.touchedToday, c.signed])} />
             </ChartCard>
             <ChartCard tone="magenta" icon={Handshake} title="Partners" note="Most paid shops first; all partners' leads, whatever the filter">
-              <SimpleTable head={['Partner', 'Leads', 'Added 30d', 'Holds', 'Lapsed', 'Signed', 'Paid']} empty="No partner leads yet."
-                rows={s.partners.map((p) => [p.name, p.leads, p.added30, p.activeHolds,
-                  <span key="l" className={cx(p.lapsed > 0 && 'text-amber-800')}>{p.lapsed}</span>, p.signed, <span key="p" className="font-semibold">{p.paid}</span>])} />
+              <SimpleTable head={['Partner', 'Leads', 'Added 30d', 'Open', 'Sent to Sellar', 'Signed', 'Paid']} empty="No partner leads yet."
+                rows={s.partners.map((p) => [p.name, p.leads, p.added30, p.open, p.sent, p.signed, <span key="p" className="font-semibold">{p.paid}</span>])} />
             </ChartCard>
           </div>
         </>

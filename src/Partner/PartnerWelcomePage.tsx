@@ -19,7 +19,7 @@ export default function PartnerWelcomePage() {
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-sm bg-blue-600 text-white"><PartyPopper size={22} aria-hidden /></span>
         <div>
           <h1 className="text-xl font-semibold text-slate-900">{first ? `Welcome, ${first}` : 'Welcome to Sellar Saathi'}</h1>
-          <p className="text-sm text-slate-600">You're a Sellar partner. Share your code with shops: when they sign up with it, they're yours for 30 days to pay.</p>
+          <p className="text-sm text-slate-600">You're a Sellar partner. Share your code with shops: when they sign up with it, they're your shops for life.</p>
         </div>
       </div>
 

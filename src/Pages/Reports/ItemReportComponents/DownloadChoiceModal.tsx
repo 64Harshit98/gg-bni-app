@@ -1,4 +1,7 @@
+import { useNavigate } from 'react-router-dom';
 import { IconClose } from '../../../constants/Icons';
+import { upgradeHref } from '../../../constants/upgradeFeatures';
+import { useExcelLocked } from '../../../lib/exportLock';
 export default function DownloadChoiceModal({
   isOpen,
   onClose,
@@ -10,6 +13,9 @@ export default function DownloadChoiceModal({
   onDownloadPdf: () => void;
   onDownloadExcel: () => void;
 }) {
+  // Free and expired shops download PDF only.
+  const excelLocked = useExcelLocked();
+  const navigate = useNavigate();
   if (!isOpen) return null;
 
   return (
@@ -30,18 +36,19 @@ export default function DownloadChoiceModal({
         <div className="flex flex-col gap-3">
           <button
             onClick={() => {
-              onDownloadExcel();
+              if (excelLocked) navigate(upgradeHref('excel'));
+              else onDownloadExcel();
             }}
-            className="w-full bg-green-600 text-white py-3 px-4 rounded-lg hover:bg-green-700 transition-colors font-medium flex items-center justify-center gap-2"
+            className="w-full bg-green-600 text-white py-3 px-4 rounded-sm hover:bg-green-700 transition-colors font-medium flex items-center justify-center gap-2"
           >
-            <span>Export as Excel</span>
+            <span>{excelLocked ? 'Excel: paid plans only, upgrade' : 'Export as Excel'}</span>
           </button>
 
           <button
             onClick={() => {
               onDownloadPdf();
             }}
-            className="w-full bg-red-600 text-white py-3 px-4 rounded-lg hover:bg-red-700 transition-colors font-medium flex items-center justify-center gap-2"
+            className="w-full bg-red-600 text-white py-3 px-4 rounded-sm hover:bg-red-700 transition-colors font-medium flex items-center justify-center gap-2"
           >
             <span>Export as PDF</span>
           </button>

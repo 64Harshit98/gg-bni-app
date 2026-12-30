@@ -8,7 +8,7 @@ export type UpgradeFeature =
     | 'bills' | 'orders' | 'items' | 'liveItems' | 'staff'
     | 'reports' | 'purchases' | 'stock' | 'expenses' | 'labels'
     | 'history' | 'dashboard' | 'billLook' | 'addons' | 'loyalty' | 'pricing' | 'support'
-    | 'storeDesign' | 'customLink' | 'requests' | 'cataloguePdf' | 'upcoming' | 'catalogueReports';
+    | 'storeDesign' | 'customLink' | 'requests' | 'cataloguePdf' | 'upcoming' | 'catalogueReports' | 'excel';
 
 export const UPGRADE_FEATURES: Record<UpgradeFeature, { title: string; unlocks: string; pack: PaidPack }> = {
     bills: { title: 'Unlimited bills', unlocks: 'Bill as much as you sell, every month.', pack: 'pos_pro' },
@@ -34,6 +34,7 @@ export const UPGRADE_FEATURES: Record<UpgradeFeature, { title: string; unlocks: 
     cataloguePdf: { title: 'Catalogue PDF', unlocks: 'Download your catalogue as a PDF.', pack: 'enterprise' },
     upcoming: { title: 'Upcoming orders', unlocks: 'See carts before customers confirm them.', pack: 'enterprise' },
     catalogueReports: { title: 'Catalogue reports', unlocks: 'Sales, item, customer and P&L reports for your store.', pack: 'enterprise' },
+    excel: { title: 'Excel export', unlocks: 'Download reports and GST returns as Excel files for your CA.', pack: 'pos_pro' },
 };
 
 export const upgradeHref = (feature?: UpgradeFeature): string =>

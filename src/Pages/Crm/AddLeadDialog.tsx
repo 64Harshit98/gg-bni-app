@@ -1,9 +1,9 @@
 // Add a lead: live duplicate check on the phone, then crmCreateLead.
-// Partners get a 15-day hold; Sellar staff add Sellar leads.
+// Any partner can add any number (not a shop that already uses Sellar); Sellar staff add Sellar leads.
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Info, Lock, XCircle } from 'lucide-react';
+import { CheckCircle2, Info, Lock, Users, XCircle } from 'lucide-react';
 import { crmApi, CrmCallError } from '../../lib/crm/api';
-import { MET_AT_LABEL, PLAN_META, PLAN_PRICE } from '../../lib/crm/format';
+import { MET_AT_LABEL, PLAN_META, PLAN_PRICE, othersText } from '../../lib/crm/format';
 import { MET_AT, PLANS, TEMPERATURES, type CheckResult, type MetAt, type Plan, type Temperature, type ViewerKind } from '../../lib/crm/types';
 import { normalizeGstin, normalizeIndianPhone } from '../../lib/phone';
 import { Btn, Dialog, Segmented, cx, inputCls, labelCls } from './ui';
@@ -103,8 +103,9 @@ export default function AddLeadDialog({ open, onClose, kind, onAdded }: {
         interestPlan: plan || null, note: note.trim() || undefined,
         followUpAt: followUp ? new Date(followUp).toISOString() : null, nextStep: nextStep.trim() || undefined,
       });
-      const until = r.holdUntil ? new Date(r.holdUntil).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '';
-      onAdded(r.leadId, kind === 'agent' ? `Held for you until ${until}. ${r.addedToday} of ${r.dailyCap} added today.` : 'Lead added.');
+      onAdded(r.leadId, kind === 'agent'
+        ? ['Lead added.', othersText(r.others), `${r.addedToday} of ${r.dailyCap} added today.`].filter(Boolean).join(' ')
+        : 'Lead added.');
       onClose();
     } catch (e2) {
       const ce = e2 as CrmCallError;
@@ -211,8 +212,8 @@ export default function AddLeadDialog({ open, onClose, kind, onAdded }: {
 
         {kind === 'agent' && (
           <p className="flex items-start gap-2 rounded-sm bg-sunken px-3 py-2.5 text-xs text-slate-600">
-            <Lock size={14} className="mt-px shrink-0 text-fuchsia-700" aria-hidden />
-            The lead is yours for 15 days. If the shop doesn't sign up by then, it moves to Sellar and you can't add this number again.
+            <Users size={14} className="mt-px shrink-0 text-fuchsia-700" aria-hidden />
+            Other partners may have this shop as a lead too. The shop's partner is the one whose code it signs up with, and that stays for life.
           </p>
         )}
         {err && !['phone', 'gstin', 'businessName'].includes(err.field || '') && <p role="alert" className="text-sm text-red-700">{err.text}</p>}

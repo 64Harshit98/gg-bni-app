@@ -8,6 +8,8 @@ import { ArrowRight, BadgeCheck, Building2, FileText, House, LoaderCircle, Lock,
 import { auth } from '../../lib/Firebase';
 import { SaathiCallError, lookupPartnerCode, registerPartner } from '../../lib/saathi/api';
 import { newEmailError } from '../../lib/email';
+import { MOBILE_INPUT_MAX, typedMobile } from '../../lib/phone';
+import { PARTNER_AGREEMENT_URL } from '../../constants/saathi';
 import { useEmailCheck } from '../../lib/useEmailCheck';
 import { ROUTES } from '../../constants/routes.constants';
 import {
@@ -282,10 +284,10 @@ const AgentSignup: React.FC = () => {
                     name="phone"
                     inputMode="numeric"
                     autoComplete="tel-national"
-                    maxLength={10}
+                    maxLength={MOBILE_INPUT_MAX}
                     placeholder="98765 43210…"
                     value={phone}
-                    onChange={(e) => edit('phone', setPhone)(e.target.value.replace(/\D/g, '').replace(/^(91|0)(?=\d{10})/, '').slice(0, 10))}
+                    onChange={(e) => edit('phone', setPhone)(typedMobile(e.target.value))}
                     className="tabular-nums"
                   />
                 </Field>
@@ -388,7 +390,7 @@ const AgentSignup: React.FC = () => {
               </Field>
               <div className="mt-4 space-y-2.5">
                 {check('age18', age18, setAge18, 'I am 18 or older.')}
-                {check('agreement', agreement, setAgreement, <>I accept the Sellar Saathi partner agreement: commission as set by Sellar, paid to an account in my own name, and no false promises to shops.</>)}
+                {check('agreement', agreement, setAgreement, <>I accept the <a href={PARTNER_AGREEMENT_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 underline" onClick={(e) => e.stopPropagation()}>Sellar Saathi partner agreement</a>: commission as set by Sellar, paid to an account in my own name, and no false promises to shops.</>)}
               </div>
             </FormSection>
           </FormSections>

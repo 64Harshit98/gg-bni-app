@@ -185,16 +185,11 @@ export interface PartnerShop {
   renewsAt: Date | null;
   /** From the nightly job (Jan); null until then. */
   active: boolean | null;
-  /** Days left to pay while reserved for the partner; null when not reserved. */
-  reservedDays: number | null;
   signedUpAt: Date | null;
 }
 
-function toShop(id: string, x: DocumentData, now: Date): PartnerShop {
+function toShop(id: string, x: DocumentData): PartnerShop {
   const paid = isPaidShop(x);
-  const res = (x.reservation && typeof x.reservation === 'object' ? x.reservation : null) as Record<string, unknown> | null;
-  const until = toDate(res?.until);
-  const reserved = !paid && res && res.status !== 'expired' && res.status !== 'paid' && until && until > now;
   const activity = (x.activity && typeof x.activity === 'object' ? x.activity : null) as Record<string, unknown> | null;
   const saathi = (x.saathi && typeof x.saathi === 'object' ? x.saathi : {}) as Record<string, unknown>;
   return {
@@ -207,7 +202,6 @@ function toShop(id: string, x: DocumentData, now: Date): PartnerShop {
     everPaid: saathi.everPaid === true || paid,
     renewsAt: paid ? toDate(x.expiryDate) : null,
     active: typeof activity?.active === 'boolean' ? activity.active : null,
-    reservedDays: reserved ? Math.max(0, Math.ceil((until!.getTime() - now.getTime()) / 86_400_000)) : null,
     signedUpAt: toDate(x.createdAt),
   };
 }
@@ -236,11 +230,10 @@ export function usePartnerShops(uid: string) {
   }, [uid]);
 
   const shops = useMemo(() => {
-    const now = new Date();
     const out = new Map<string, PartnerShop>();
-    for (const [id, x] of owned) out.set(id, toShop(id, x, now));
+    for (const [id, x] of owned) out.set(id, toShop(id, x));
     // An old shop counts only while no one else has been made its owner.
-    for (const [id, x] of legacy) if (!out.has(id) && !(x.owner && x.owner.agentId !== uid)) out.set(id, toShop(id, x, now));
+    for (const [id, x] of legacy) if (!out.has(id) && !(x.owner && x.owner.agentId !== uid)) out.set(id, toShop(id, x));
     return [...out.values()].sort(newest((s) => s.signedUpAt));
   }, [owned, legacy, uid]);
 

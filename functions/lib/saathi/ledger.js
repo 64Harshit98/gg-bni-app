@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.adminRecordAddon = exports.adminMarkPaid = exports.refreshBalances = exports.sumBalances = exports.reverseSale = exports.processSale = exports.recordOrder = exports.recordSale = exports.saleFromOrder = void 0;
+exports.adminRecordAddon = exports.adminMarkPaid = exports.refreshBalances = exports.sumBalances = exports.reverseSale = exports.LITE_PACK = exports.processSale = exports.unusedPart = exports.recordOrder = exports.recordSale = exports.saleFromOrder = void 0;
 // Sales → ledger. A paid order (or a super-admin "mark paid") becomes one saathiSales
 // doc; processing it runs the engine inside one transaction and writes the ledger
 // lines, the partner's monthly line, the shop's paid state, and releases any renewal
@@ -12,7 +12,7 @@ const dates_1 = require("./dates");
 const engine_1 = require("./engine");
 const types_1 = require("./types");
 /** Lines that are commission paid for a plan (counted as "already paid" on an upgrade). */
-const PLAN_TYPES = ["new_sale", "renewal", "upgrade", "three_year", "calci", "offer"];
+const PLAN_TYPES = ["new_sale", "renewal", "upgrade", "three_year", "calci", "offer", "sellar_lead"];
 const DEAD = ["reversed", "forfeited"];
 // ─── Recording ──────────────────────────────────────────────────
 /** A paid paymentOrders doc → a sale. Null when it isn't a paid subscription or WhatsApp order. */
@@ -121,6 +121,27 @@ function ownerFromLegacy(partner, now) {
         };
 }
 /** Runs the engine for one sale. Safe to call twice: a processed sale is skipped. */
+/**
+ * A renewal paid before the current plan ends: the whole months of that plan still to come,
+ * and what the shop paid for them. They join the new period, so an upgrade later credits both
+ * payments (shop C paid twice and was credited for one). Null when the plan has ended.
+ */
+function unusedPart(prev, paidAt) {
+    const start = (0, dates_1.asDate)(prev === null || prev === void 0 ? void 0 : prev.startAt);
+    const end = (0, dates_1.asDate)(prev === null || prev === void 0 ? void 0 : prev.endAt);
+    if (!prev || !start || !end || end <= paidAt)
+        return null;
+    const months = (0, common_1.num)(prev.months) || types_1.TERM_MONTHS[prev.term];
+    const used = Math.min(months, (0, dates_1.wholeMonthsUsed)(start, paidAt));
+    if (months - used <= 0)
+        return null;
+    return {
+        startAt: (0, dates_1.addMonths)(start, used),
+        months: months - used,
+        paidBase: ((0, common_1.num)(prev.paidBase) / months) * (months - used),
+    };
+}
+exports.unusedPart = unusedPart;
 async function processSale(deps, saleId) {
     var _a, _b, _c, _d, _e;
     const { db } = deps;
@@ -143,7 +164,7 @@ async function processSale(deps, saleId) {
         null)) !== null && _e !== void 0 ? _e : null;
     const month = (0, dates_1.istMonth)(paidAt);
     const out = await db.runTransaction(async (tx) => {
-        var _a, _b, _c, _d, _e, _f, _g;
+        var _a, _b, _c, _d, _e, _f, _g, _h;
         const saleSnap = await tx.get(saleRef);
         const sale = saleSnap.data();
         if (sale.processedAt)
@@ -173,6 +194,10 @@ async function processSale(deps, saleId) {
         const lockedLines = ownerPartner ?
             (await tx.get(db.collection("saathiLedger").where("agentId", "==", ownerPartner.id).where("status", "==", "locked"))).docs :
             [];
+        // A shop the partner handed back unpaid: Sellar's first sale pays him once.
+        const handover = !ownerPartner && saathi.handover && !saathi.handover.paid && saathi.handover.agentId ?
+            await (0, common_1.readPartner)(db, saathi.handover.agentId, tx) :
+            null;
         const firstSale = !!ownerPartner && !ownerPartner.firstPaidSaleAt;
         const availableAt = firstSale ?
             new Date(paidAt.getTime() + cfg.payout.firstSaleDays * dates_1.DAY_MS) :
@@ -215,6 +240,10 @@ async function processSale(deps, saleId) {
             matchedCustomer: !!saathi.matchedCustomerId,
             isOfferShop: !!saathi.isOfferShop,
             referralPaid: !!saathi.referralPaid,
+            handover: handover ?
+                { agentId: handover.id, status: handover.status, at: (0, dates_1.asDate)((_e = saathi.handover) === null || _e === void 0 ? void 0 : _e.at) } :
+                null,
+            sellarLead: !!saathi.sellarLead,
         }, ctx, cfg);
         // ── Writes ──
         const isPlanSale = sale.kind !== "addon" && !!sale.planId;
@@ -255,7 +284,7 @@ async function processSale(deps, saleId) {
         let released = 0;
         if (r.resolvedAs === "renewal" || (isPlanSale && everPaidBefore && sale.kind !== "upgrade")) {
             const canTake = ownerPartner && ownerPartner.status !== "removed";
-            const dormant = !((_e = ctx.owner) === null || _e === void 0 ? void 0 : _e.activeForRenewals);
+            const dormant = !((_f = ctx.owner) === null || _f === void 0 ? void 0 : _f.activeForRenewals);
             for (const d of bonusLines) {
                 const l = d.data();
                 if (l.bonusCondition !== "renewal")
@@ -316,22 +345,36 @@ async function processSale(deps, saleId) {
         const nextSaathi = {
             ...saathi,
             everPaid: saathi.everPaid || isPlanSale,
-            firstPaidAt: (_f = (0, dates_1.asDate)(saathi.firstPaidAt)) !== null && _f !== void 0 ? _f : (isPlanSale ? paidAt : null),
+            firstPaidAt: (_g = (0, dates_1.asDate)(saathi.firstPaidAt)) !== null && _g !== void 0 ? _g : (isPlanSale ? paidAt : null),
         };
         if (r.resolvedAs === "referral")
             nextSaathi.referralPaid = true;
+        if (r.resolvedAs === "handover" && saathi.handover)
+            nextSaathi.handover = { ...saathi.handover, paid: true };
         if (isPlanSale) {
             const startAt = sale.kind === "upgrade" ? paidAt : (0, dates_1.addMonths)(periodEnd, -months);
-            const period = {
-                saleId,
-                chainId,
-                planId: sale.planId,
-                term: sale.term,
-                startAt: startAt < paidAt && sale.kind !== "upgrade" ? startAt : paidAt,
-                endAt: periodEnd,
-                paidBase: sale.base,
-                months,
-            };
+            const left = sale.kind === "upgrade" ? null : unusedPart(saathi.currentPeriod, paidAt);
+            const period = left ?
+                {
+                    saleId,
+                    chainId,
+                    planId: sale.planId,
+                    term: sale.term,
+                    startAt: left.startAt,
+                    endAt: periodEnd,
+                    paidBase: (0, dates_1.round2)(left.paidBase + sale.base),
+                    months: left.months + months,
+                } :
+                {
+                    saleId,
+                    chainId,
+                    planId: sale.planId,
+                    term: sale.term,
+                    startAt: startAt < paidAt && sale.kind !== "upgrade" ? startAt : paidAt,
+                    endAt: periodEnd,
+                    paidBase: sale.base,
+                    months,
+                };
             nextSaathi.currentPeriod = period;
         }
         const companyPatch = { saathi: nextSaathi };
@@ -340,10 +383,14 @@ async function processSale(deps, saleId) {
         if (isPlanSale && c.reservation)
             companyPatch.reservation = null;
         tx.set(companyRef, companyPatch, { merge: true });
+        // A payment from a shop that paid before is a renewal, also when it was recorded as
+        // "new" (gateway orders and "Record a payment" don't know): the sales lists show this.
+        const isRenewal = sale.kind === "new" && isPlanSale && (everPaidBefore || !!saathi.matchedCustomerId);
         tx.update(saleRef, {
+            ...(isRenewal ? { kind: "renewal" } : {}),
             processedAt: now,
             ruleVersion: cfg.version,
-            ownerAgentId: (_g = ownerPartner === null || ownerPartner === void 0 ? void 0 : ownerPartner.id) !== null && _g !== void 0 ? _g : null,
+            ownerAgentId: (_h = ownerPartner === null || ownerPartner === void 0 ? void 0 : ownerPartner.id) !== null && _h !== void 0 ? _h : null,
             everPaidBefore,
             resolvedAs: r.resolvedAs,
             reason: r.reason,
@@ -360,7 +407,13 @@ async function processSale(deps, saleId) {
 }
 exports.processSale = processSale;
 // ─── Refunds ────────────────────────────────────────────────────
-/** A refund or dispute: unpaid lines are cancelled, paid ones get a negative line. */
+/** The free plan a refunded shop drops to when nothing else it paid for is left. */
+exports.LITE_PACK = "enterprise_lite";
+/**
+ * A refund or dispute: unpaid lines are cancelled, paid ones get a negative line.
+ * With endPlan, a plan sale's plan ends too: a shop with no other paid plan sale moves
+ * to the free plan (as a trial does when it ends); one that paid before is left expired.
+ */
 async function reverseSale(deps, c, input) {
     (0, common_1.requireAdmin)(c);
     const { db } = deps;
@@ -368,9 +421,12 @@ async function reverseSale(deps, c, input) {
     if (!(0, common_1.isSafeId)(input.saleId))
         throw new types_1.SaathiError("invalid-argument", "Pick a sale.");
     const reason = (0, common_1.str)(input.reason, 300) || "Refund";
+    const endPlan = input.endPlan === true;
     const saleRef = db.doc(`saathiSales/${input.saleId}`);
+    let planEnded = null;
+    let freeShopRef = null;
     const out = await db.runTransaction(async (tx) => {
-        var _a;
+        var _a, _b, _c, _d;
         const snap = await tx.get(saleRef);
         if (!snap.exists)
             throw new types_1.SaathiError("not-found", "Sale not found.");
@@ -383,6 +439,16 @@ async function reverseSale(deps, c, input) {
         const month = (0, dates_1.istMonth)((_a = (0, dates_1.asDate)(sale.paidAt)) !== null && _a !== void 0 ? _a : now);
         const mRef = sale.ownerAgentId ? (0, common_1.monthRef)(db, sale.ownerAgentId, month) : null;
         const m = mRef ? (0, common_1.toMonth)((await tx.get(mRef)).data()) : null;
+        // Reads for ending the plan, before any write.
+        const isPlanSale = sale.kind !== "addon" && !!sale.planId;
+        const shopRef = db.doc(`companies/${sale.companyId}`);
+        const shop = endPlan && isPlanSale ? await tx.get(shopRef) : null;
+        const otherPlanSales = (shop === null || shop === void 0 ? void 0 : shop.exists) ?
+            (await tx.get(db.collection("saathiSales").where("companyId", "==", sale.companyId))).docs
+                .filter((d) => d.id !== snap.id)
+                .map((d) => d.data())
+                .filter((s) => s.kind !== "addon" && !!s.planId && !s.reversedAt) :
+            [];
         const touched = new Set();
         for (const d of lines) {
             const l = d.data();
@@ -413,11 +479,60 @@ async function reverseSale(deps, c, input) {
         if (mRef && m && sale.lineAdd) {
             tx.set(mRef, { lineUsed: Math.max(0, (0, dates_1.round2)(m.lineUsed - sale.lineAdd)), updatedAt: now }, { merge: true });
         }
-        tx.update(saleRef, { reversedAt: now, reversedBy: c.uid, reverseReason: reason });
+        if (shop === null || shop === void 0 ? void 0 : shop.exists) {
+            const co = shop.data();
+            const saathi = (co.saathi || {});
+            if (!otherPlanSales.length) {
+                // Its only payment was refunded: back to the free plan, as if it never paid.
+                planEnded = "free";
+                freeShopRef = shopRef;
+                tx.set(shopRef, {
+                    pack: exports.LITE_PACK,
+                    expiryDate: null,
+                    isTrial: false,
+                    hasPaid: false,
+                    movedToFreeAt: now,
+                    previousPack: (_b = co.pack) !== null && _b !== void 0 ? _b : null,
+                    previousExpiryDate: (_c = co.expiryDate) !== null && _c !== void 0 ? _c : null,
+                    refundedAt: now,
+                    saathi: { ...saathi, everPaid: false, firstPaidAt: null, currentPeriod: null },
+                }, { merge: true });
+            }
+            else {
+                // It paid before: the refunded plan ends today and the shop is locked, as when a plan runs out.
+                planEnded = "expired";
+                tx.set(shopRef, {
+                    expiryDate: now,
+                    previousExpiryDate: (_d = co.expiryDate) !== null && _d !== void 0 ? _d : null,
+                    refundedAt: now,
+                    saathi: { ...saathi, currentPeriod: null },
+                }, { merge: true });
+            }
+            tx.set(shopRef.collection("ownerLog").doc(), {
+                at: now,
+                by: c.uid,
+                byName: c.name,
+                reason: planEnded === "free" ?
+                    `Refund: plan ended, moved to the free plan (${reason})` :
+                    `Refund: plan ended today (${reason})`,
+            });
+        }
+        tx.update(saleRef, { reversedAt: now, reversedBy: c.uid, reverseReason: reason, planEnded });
         return [...touched];
     });
+    // The free plan counts items against its limit, as moveSignupTrialToFree does.
+    const freeRef = freeShopRef;
+    if (freeRef) {
+        try {
+            const items = await freeRef.collection("items").count().get();
+            await freeRef.collection("usage").doc("totals").set({ items: items.data().count }, { merge: true });
+        }
+        catch (e) {
+            console.warn("Item count after refund failed", e);
+        }
+    }
     await Promise.all(out.map((a) => refreshBalances(deps, a)));
-    return { reversed: true, partners: out.length };
+    return { reversed: true, partners: out.length, planEnded: planEnded };
 }
 exports.reverseSale = reverseSale;
 // ─── Balances ───────────────────────────────────────────────────
@@ -515,16 +630,24 @@ async function adminMarkPaid(deps, c, input) {
     return { saleId, ...(await processSale(deps, saleId)) };
 }
 exports.adminMarkPaid = adminMarkPaid;
-/** Super admin records a paid add-on (inventory setup, design) for a shop. */
+/** WhatsApp on the shop's own number: the packs super admin can record. */
+const WHATSAPP_PACKS = ["official_10k", "official_25k", "official_50k"];
+/** Super admin records a paid add-on (inventory setup, design, WhatsApp on own number) for a shop. */
 async function adminRecordAddon(deps, c, input) {
     var _a;
     (0, common_1.requireAdmin)(c);
     const now = deps.now();
     if (!(0, common_1.isSafeId)(input.companyId))
         throw new types_1.SaathiError("invalid-argument", "Pick a shop.");
-    const addon = input.addon === "inventory" || input.addon === "design" ? input.addon : null;
+    const addon = input.addon === "inventory" || input.addon === "design" || input.addon === "whatsapp_official" ?
+        input.addon :
+        null;
     if (!addon)
         throw new types_1.SaathiError("invalid-argument", "Pick the add-on.");
+    const addonPack = addon === "whatsapp_official" ? (0, common_1.str)(input.addonPack) : null;
+    if (addon === "whatsapp_official" && !WHATSAPP_PACKS.includes(addonPack || "")) {
+        throw new types_1.SaathiError("invalid-argument", "Pick the WhatsApp pack.");
+    }
     const base = (0, dates_1.round2)((0, common_1.num)(input.amount));
     if (base <= 0)
         throw new types_1.SaathiError("invalid-argument", "Enter the amount paid, before GST.");
@@ -539,7 +662,7 @@ async function adminRecordAddon(deps, c, input) {
         planId: null,
         term: "1y",
         addon,
-        addonPack: null,
+        addonPack,
         base,
         paidAt: now,
         source: "admin",

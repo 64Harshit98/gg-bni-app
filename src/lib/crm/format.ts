@@ -67,17 +67,21 @@ export function boardStage(l: Pick<Lead, 'stage' | 'system'>): BoardStage {
 export const isOpen = (l: Pick<Lead, 'stage' | 'system'>) =>
   !l.system?.signedUpAt && (['new', 'contacted', 'interested', 'demo', 'ready'] as Stage[]).includes(l.stage);
 
-export function holdDaysLeft(l: Pick<Lead, 'hold'>, now = new Date()): number | null {
-  if (l.hold?.status !== 'active' || !l.hold.until) return null;
-  return Math.max(0, Math.ceil((l.hold.until.getTime() - now.getTime()) / DAY_MS));
+/** Signed up and not paid yet. There's no time limit: the shop's code keeps it with its partner for life. */
+export const waitingToPay = (l: Pick<Lead, 'system'>) => !!l.system?.signedUpAt && !l.system.paidAt;
+
+/** Days since the shop signed up, while it hasn't paid; null otherwise. */
+export function daysSinceSignup(l: Pick<Lead, 'system'>, now = new Date()): number | null {
+  if (!waitingToPay(l)) return null;
+  return Math.max(0, Math.floor((now.getTime() - l.system!.signedUpAt!.getTime()) / DAY_MS));
 }
 
-/** Days left to pay after sign-up (30-day reservation), or null. */
-export function payDaysLeft(l: Pick<Lead, 'system'>, now = new Date()): number | null {
-  const until = l.system?.reservationUntil;
-  if (!l.system?.signedUpAt || l.system.paidAt || !until) return null;
-  return Math.max(0, Math.ceil((until.getTime() - now.getTime()) / DAY_MS));
-}
+/** "2 other partners have this lead." for a number other partners have too; '' when none. */
+export const othersText = (n: number | null | undefined) =>
+  !n ? '' : `${n} other ${n === 1 ? 'partner has' : 'partners have'} this lead.`;
+
+/** Other partners with their own lead on this lead's number. */
+export const othersOn = (l: Pick<Lead, 'partners'>) => Math.max(0, (l.partners || 0) - 1);
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 
@@ -138,7 +142,9 @@ export const initials = (name: string) =>
   name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?';
 
 /** Sign-up link that carries the partner's code. */
-export const signupLink = (code: string) => `https://app.sellar.in/signup?ref=${encodeURIComponent(code)}`;
+/** The site the partner is using, so a link shared from DEV opens DEV and one from live opens live. */
+const appOrigin = () => (typeof window !== 'undefined' && window.location?.origin?.startsWith('http') ? window.location.origin : 'https://app.sellar.in');
+export const signupLink = (code: string) => `${appOrigin()}/signup?ref=${encodeURIComponent(code)}`;
 
 /** Text search across the fields people type. */
 export function matchesSearch(l: Lead, q: string): boolean {

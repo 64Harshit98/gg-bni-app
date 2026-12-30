@@ -2,17 +2,17 @@
 //   partners    kind/status set, referrals/{code} made, old unpaid balance → opening-balance line
 //   companies   paid state, owner and current plan period on every shop; each shop's phone
 //               protected in the lead database
-//   manualLeads old partner leads → CRM leads with a fresh 15-day hold (earliest saved wins)
+//   manualLeads old partner leads → CRM leads, one per partner and number (no hold)
 import {isPaidShop, normalizeIndianPhone} from "../shared/phone";
-import type {Lead, Person} from "../crm/types";
+import {agentsOf} from "../crm/logic";
+import type {IndexEntry, Lead, Person} from "../crm/types";
 import {Caller, Deps, num, parsePlan, readPartner, requireAdmin, str} from "./common";
 import {configAt} from "./config";
-import {addMonths, asDate, DAY_MS, istMonth} from "./dates";
+import {addMonths, asDate, istMonth, round2} from "./dates";
 import {refreshBalances} from "./ledger";
 import {LedgerLine, Owner, Period, PlanId, SaathiError, Term, TERM_MONTHS} from "./types";
 
 const MIGRATION: Person = {uid: "system", name: "Migration", role: "admin"};
-const HOLD_DAYS = 15;
 
 type Step = "partners" | "companies" | "manualLeads";
 
@@ -173,14 +173,22 @@ async function migrateCompanies(deps: Deps, dryRun: boolean) {
                     "==",
                     co.id,
                 ).where("status", "==", "paid").get();
-                const latest = orders.docs
+                const paid = orders.docs
                     .map((d) => d.data())
                     .filter((o) => o.targetCollection === "companies" || !o.targetCollection)
-                    .sort((a, b) => (asDate(b.paidAt)?.getTime() ?? 0) - (asDate(a.paidAt)?.getTime() ?? 0))[0];
-                const paidBase = latest ?
-                    Math.max(0, num(latest.baseAmount) - num(latest.discountAmount)) :
-                    cfg.prices[plan.term as Term][plan.planId as PlanId];
-                const months = TERM_MONTHS[plan.term];
+                    .sort((a, b) => (asDate(b.paidAt)?.getTime() ?? 0) - (asDate(a.paidAt)?.getTime() ?? 0));
+                const term = TERM_MONTHS[plan.term];
+                // A shop that renewed early is paid for more than one term ahead: the period
+                // covers every term still to come, and what the shop paid for each of them.
+                let terms = 1;
+                while (terms < 10 && addMonths(expiry, -terms * term) > now) terms++;
+                const listPrice = cfg.prices[plan.term as Term][plan.planId as PlanId];
+                let paidBase = 0;
+                for (let i = 0; i < terms; i++) {
+                    const o = paid[i];
+                    paidBase += o ? Math.max(0, num(o.baseAmount) - num(o.discountAmount)) : listPrice;
+                }
+                const months = terms * term;
                 const period: Period = {
                     saleId: "migration",
                     chainId: `migration_${co.id}`,
@@ -188,7 +196,7 @@ async function migrateCompanies(deps: Deps, dryRun: boolean) {
                     term: plan.term,
                     startAt: addMonths(expiry, -months),
                     endAt: expiry,
-                    paidBase,
+                    paidBase: round2(paidBase),
                     months,
                 };
                 next.currentPeriod = period;
@@ -303,7 +311,7 @@ async function migrateManualLeads(deps: Deps, dryRun: boolean) {
         noPartner: 0,
         log: [] as string[],
     };
-    const taken = new Set<string>();
+    const taken = new Set<string>(); // phone|partner already done in this run
     const partners = new Map<string, Awaited<ReturnType<typeof readPartner>>>();
     for (const r of rows) {
         const phone10 = normalizeIndianPhone(r.phoneNumber ?? r.phone);
@@ -311,13 +319,13 @@ async function migrateManualLeads(deps: Deps, dryRun: boolean) {
             report.badPhone++;
             continue;
         }
-        if (taken.has(phone10)) {
+        const agentId = str(r.agencyId);
+        if (taken.has(`${phone10}|${agentId}`)) {
             report.duplicates++;
-            report.log.push(`${phone10}: saved again by ${r.agencyId}; the earliest kept it`);
+            report.log.push(`${phone10}: saved twice by ${agentId}; the first is kept`);
             continue;
         }
-        taken.add(phone10);
-        const agentId = str(r.agencyId);
+        taken.add(`${phone10}|${agentId}`);
         if (!partners.has(agentId)) partners.set(agentId, await readPartner(db, agentId));
         const p = partners.get(agentId);
         if (!p) {
@@ -325,7 +333,11 @@ async function migrateManualLeads(deps: Deps, dryRun: boolean) {
             continue;
         }
         const idxRef = db.doc(`leadIndex/ph_${phone10}`);
-        if ((await idxRef.get()).exists) {
+        const idxSnap = await idxRef.get();
+        const was = idxSnap.exists ? (idxSnap.data() as IndexEntry) : null;
+        // A shop that signed up stays out; another partner's lead on the number doesn't.
+        const main = was ? (await db.doc(`crmLeads/${was.leadId}`).get()).data() as Lead | undefined : undefined;
+        if (was && (agentsOf(was)[p.id] || main?.system?.signedUpAt)) {
             report.alreadyThere++;
             continue;
         }
@@ -351,13 +363,7 @@ async function migrateManualLeads(deps: Deps, dryRun: boolean) {
             metAt: null,
             arrivedAt: r.at,
             owner: {type: "agent", agentId: p.id, agentName: p.name},
-            hold: {
-                agentId: p.id,
-                agentName: p.name,
-                startedAt: now,
-                until: new Date(now.getTime() + HOLD_DAYS * DAY_MS),
-                status: "active",
-            },
+            hold: null,
             formerAgentIds: [],
             assignedTo: null,
             given: null,
@@ -380,10 +386,12 @@ async function migrateManualLeads(deps: Deps, dryRun: boolean) {
         };
         const batch = db.batch();
         batch.set(ref, {...lead, legacy: {collection: "manualLeads", id: r.id}});
-        batch.set(idxRef, {leadId: ref.id, ownerType: "agent", agentId: p.id, formerAgentIds: []});
+        batch.set(idxRef, was ?
+            {...was, agents: {...agentsOf(was), [p.id]: ref.id}} :
+            {leadId: ref.id, ownerType: "agent", agentId: p.id, formerAgentIds: [], agents: {[p.id]: ref.id}});
         batch.set(ref.collection("activities").doc(), {
             type: "created",
-            text: "Moved from the old partner dashboard. Held for 15 days from today.",
+            text: "Moved from the old partner dashboard.",
             at: now,
             by: MIGRATION,
             outcome: null,

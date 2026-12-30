@@ -5,12 +5,17 @@ import { ROUTES } from '../../constants/routes.constants';
 import { ROLES } from '../../enums';
 import {
   ONBOARDING_STORAGE_KEY as LOCAL_STORAGE_KEY,
+  OTP_FAIL_TEXT,
   SignupError,
+  callErrorMessage,
   checkSignupDetails,
   clearOnboardingDraft,
   readDraftPassword,
   registerUserWithDetails,
+  sendPhoneOtp,
+  verifySignupOtp,
 } from '../../lib/AuthOperations';
+import OtpCodeField from './OtpCodeField';
 import { previewCode } from '../../lib/saathi/api';
 import { saveLeadProgress } from '../../lib/Lead';
 import { auth } from '../../lib/Firebase';
@@ -193,6 +198,14 @@ const BusinessInfoPage: React.FC = () => {
   const [emailTaken, setEmailTaken] = useState(false);
   const pinLookup = useRef<AbortController | null>(null);
   const referralSeq = useRef(0);
+  // A partner's code decides the shop's partner for life, so a sign-up with one proves the
+  // number with a WhatsApp code first (sendPhoneOtp with partner: true).
+  const [partnerOtp, setPartnerOtp] = useState<{ sentTo: string; resendAt: number } | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [otpResending, setOtpResending] = useState(false);
+  const pendingRegistration = useRef<((token: string | null) => Promise<void>) | null>(null);
 
   // Read once: the draft is cleared from storage as soon as the company is created,
   // and that must not send the page back to step 1 while setup finishes.
@@ -202,6 +215,7 @@ const BusinessInfoPage: React.FC = () => {
     const fromNav = (location.state || {}) as Record<string, string>;
     return { ...stored, ...fromNav, password: fromNav.password || readDraftPassword() };
   });
+  const [otpToken, setOtpToken] = useState<string | null>(() => previousData.otpToken || null);
 
   useEffect(() => {
     const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
@@ -402,6 +416,7 @@ const BusinessInfoPage: React.FC = () => {
       return;
     }
 
+    const register = async (token: string | null) => {
     setShowLoadingScreen(true);
 
     try {
@@ -456,7 +471,7 @@ const BusinessInfoPage: React.FC = () => {
         catalogueSalesSettingsPayload,
         [],
         finalReferralCode,
-        previousData.otpToken || null,
+        token,
       );
 
       const currentUid = auth.currentUser?.uid;
@@ -481,9 +496,10 @@ const BusinessInfoPage: React.FC = () => {
         setErrors((prev) => ({ ...prev, gstin: err.message }));
         window.setTimeout(() => document.getElementById('gstin')?.focus());
       } else if (err instanceof SignupError && err.field === 'phone') {
-        // Number not verified (or taken): back to step 1, where the OTP happens.
+        // Number not verified (or taken): the next Finish setup asks for a new WhatsApp code.
         const saved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '{}');
         localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({ ...saved, otpToken: null }));
+        setOtpToken(null);
         setError(err.message);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else if (err instanceof SignupError && err.field === 'referral') {
@@ -495,6 +511,67 @@ const BusinessInfoPage: React.FC = () => {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     }
+    };
+
+    // With a partner's code, prove the number first (unless it was proved a moment ago).
+    if (finalReferralCode && !otpToken) {
+      try {
+        const sent = await sendPhoneOtp(String(previousData.phoneNumber || ''), 'signup', { partner: true });
+        if (!('skipped' in sent)) {
+          pendingRegistration.current = register;
+          setOtpCode('');
+          setOtpError(null);
+          setPartnerOtp({ sentTo: sent.sentTo, resendAt: Date.now() + sent.resendInSec * 1000 });
+          setIsSubmitting(false);
+          return;
+        }
+      } catch (err) {
+        setError(callErrorMessage(err, "We couldn't send the WhatsApp code. Check your internet and tap Finish setup again."));
+        setIsSubmitting(false);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+    }
+    await register(otpToken);
+  };
+
+  const verifyPartnerOtp = async () => {
+    if (otpCode.length !== 6) { setOtpError('Enter the 6-digit code from WhatsApp.'); return; }
+    setOtpBusy(true);
+    setOtpError(null);
+    try {
+      const res = await verifySignupOtp(String(previousData.phoneNumber || ''), otpCode);
+      if (!res.ok) {
+        const left = res.triesLeft && res.reason === 'wrong' ? ` ${res.triesLeft} ${res.triesLeft === 1 ? 'try' : 'tries'} left.` : '';
+        setOtpError(OTP_FAIL_TEXT[res.reason] + left);
+        setOtpBusy(false);
+        return;
+      }
+      const token = res.token || null;
+      const saved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '{}');
+      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({ ...saved, otpToken: token, otpPhone: previousData.phoneNumber, otpAt: Date.now() }));
+      setOtpToken(token);
+      setPartnerOtp(null);
+      setOtpBusy(false);
+      setIsSubmitting(true);
+      await pendingRegistration.current?.(token);
+    } catch (err) {
+      setOtpError(callErrorMessage(err, "We couldn't check the code. Check your internet and try again."));
+      setOtpBusy(false);
+    }
+  };
+
+  const resendPartnerOtp = async () => {
+    setOtpResending(true);
+    setOtpError(null);
+    try {
+      const sent = await sendPhoneOtp(String(previousData.phoneNumber || ''), 'signup', { partner: true });
+      if (!('skipped' in sent)) setPartnerOtp({ sentTo: sent.sentTo, resendAt: Date.now() + sent.resendInSec * 1000 });
+      setOtpCode('');
+    } catch (err) {
+      setOtpError(callErrorMessage(err, "We couldn't send a new code. Try again in a moment."));
+    }
+    setOtpResending(false);
   };
 
   const goToStepOne = () => navigate(ROUTES.SIGNUP, { state: previousData });
@@ -794,6 +871,33 @@ const BusinessInfoPage: React.FC = () => {
           </button>
         </AuthCard>
       </form>
+
+      {/* Partner code: confirm the number with the WhatsApp code before the shop is made. */}
+      {partnerOtp && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/45 sm:items-center sm:p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="partner-otp-title" className="w-full max-w-[440px] rounded-t-sm bg-white p-5 shadow-2xl sm:rounded-sm">
+            <h2 id="partner-otp-title" className="m-0 text-lg font-semibold text-slate-900">Confirm your mobile number</h2>
+            <p className="mb-4 mt-1 text-sm leading-[21px] text-slate-600">
+              You used {partner?.name ? <b className="font-medium text-slate-900">{partner.name}</b> : 'a partner'}'s code. They will be your Sellar partner, so we check the number is yours first.
+            </p>
+            <form onSubmit={(e) => { e.preventDefault(); verifyPartnerOtp(); }} noValidate className="grid gap-4">
+              <OtpCodeField
+                sentTo={partnerOtp.sentTo}
+                code={otpCode}
+                onCode={(v) => { setOtpCode(v); if (otpError) setOtpError(null); }}
+                error={otpError}
+                resendAt={partnerOtp.resendAt}
+                onResend={resendPartnerOtp}
+                resending={otpResending}
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button type="button" className={authBtn.ghost} onClick={() => setPartnerOtp(null)} disabled={otpBusy}>Cancel</button>
+                <button type="submit" className={authBtn.primary} disabled={otpBusy}>{otpBusy ? 'Checking…' : 'Verify and finish'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </AuthLayout>
   );
 };

@@ -83,6 +83,8 @@ function Settings() {
               <Fact k="Calci 1 year" v={money(shown.calciOneYear)} />
               <Fact k="Recruit share" v={`${money(shown.recruit.flat)} a sale for ${shown.recruit.months} months`} />
               <Fact k="Referral partner" v={`${money(shown.referralFlat)} a paid shop`} />
+              <Fact k="Sellar lead" v={`${pct(shown.sellarLeadRate ?? 0.5)} of the plan, outside the line`} />
+              <Fact k="Send to Sellar" v={`${money(shown.handoverFlat ?? 1000)} (${money(shown.handoverCalci ?? 200)} Calci) if it pays within ${shown.handoverMonths ?? 12} months`} />
               <Fact k="Payouts" v={`min ${money(shown.payout.min)}, automatic over ${money(shown.payout.autoAbove)}`} />
               <Fact k="GST / TDS" v={`${pct(shown.gstRate)} GST; TDS ${shown.tds.enabled ? pct(shown.tds.rate) : 'off'}`} />
             </dl>
@@ -137,7 +139,7 @@ const Fact = ({ k, v }: { k: string; v: string }) => (
 const STEPS: { step: MigrateStep; title: string; text: string }[] = [
   { step: 'partners', title: '1. Partners', text: 'Kind, status, KYC and GST defaults; partner codes; the unpaid balance as an opening line.' },
   { step: 'companies', title: '2. Shops', text: 'Owner from the sign-up code, ever paid, the current plan period, and a lead for every shop.' },
-  { step: 'manualLeads', title: '3. Partner leads', text: 'Old partner leads into the CRM, each held for 15 days from now. The earliest saved number wins.' },
+  { step: 'manualLeads', title: '3. Partner leads', text: 'Old partner leads into the CRM, one per partner and number. No holds: the shop\'s partner is set by the code it signs up with.' },
 ];
 
 function Migration({ toast }: { toast: (t: string, tone?: 'ok' | 'err') => void }) {
@@ -185,7 +187,7 @@ function Migration({ toast }: { toast: (t: string, tone?: 'ok' | 'err') => void 
 }
 
 const JOBS: { job: SaathiJob; label: string; text: string }[] = [
-  { job: 'daily', label: 'Daily', text: 'This week → available, bonuses due, locked lines, reservations ending (runs 00:45 every night).' },
+  { job: 'daily', label: 'Daily', text: 'This week → available, bonuses due, locked lines (runs 00:45 every night).' },
   { job: 'friday', label: 'Friday payouts', text: 'Automatic payouts for partners over ₹1 lakh (runs Friday 10:00).' },
   { job: 'monthly', label: 'Month start', text: 'Partner status for the new month (runs on the 1st at 01:00).' },
 ];

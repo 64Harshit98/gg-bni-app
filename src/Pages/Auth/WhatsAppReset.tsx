@@ -8,6 +8,7 @@ import {
   sendPhoneOtp,
 } from '../../lib/AuthOperations';
 import OtpCodeField from './OtpCodeField';
+import { MOBILE_INPUT_MAX, typedMobile } from '../../lib/phone';
 import { CardHeading, ErrorBanner, Field, PasswordInput, TextInput, authBtn } from './AuthUI';
 
 /**
@@ -101,11 +102,11 @@ const WhatsAppReset: React.FC = () => {
             type="tel"
             inputMode="numeric"
             autoComplete="tel-national"
-            maxLength={10}
+            maxLength={MOBILE_INPUT_MAX}
             placeholder="98765 43210"
             value={phone}
             disabled={busy}
-            onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+            onChange={(e) => setPhone(typedMobile(e.target.value))}
           />
         </Field>
         <button type="submit" disabled={busy} aria-busy={busy} className={`${authBtn.primary} w-full`}>

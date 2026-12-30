@@ -543,7 +543,7 @@ const Account: React.FC = () => {
 
                                 {/* Export: open on every plan (same row as the POS Account page) */}
                                 <div className={CELL}>
-                                    <RowLink to={`${ROUTES.DATA_EXPORT}?from=catalogue`} tint="green" title="Export my data" desc="Bills, items, customers and orders in Excel">
+                                    <RowLink to={`${ROUTES.DATA_EXPORT}?from=catalogue`} tint="green" title="Export my data" desc="Bills, items, customers and orders">
                                         <path d="M12 3v12M7 10l5 5 5-5" />
                                         <path d="M4 19h16" />
                                     </RowLink>

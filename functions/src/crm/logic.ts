@@ -60,6 +60,20 @@ export function indexKeys(phone10: string, gstin: string | null): string[] {
     return gstin ? [`ph_${phone10}`, `gst_${gstin}`] : [`ph_${phone10}`];
 }
 
+/** Partners with their own lead on a number: uid → leadId. Entries from before the map derive it from the owner. */
+export function agentsOf(
+    entry: Pick<IndexEntry, "agents" | "ownerType" | "agentId" | "leadId"> | null,
+): Record<string, string> {
+    if (!entry) return {};
+    if (entry.agents) return {...entry.agents};
+    return entry.ownerType === "agent" && entry.agentId ? {[entry.agentId]: entry.leadId} : {};
+}
+
+/** "1 other partner has this lead." / "3 other partners have this lead." */
+export function othersText(n: number): string {
+    return n === 1 ? "1 other partner has this lead." : `${n} other partners have this lead.`;
+}
+
 export function holdDaysLeft(hold: Pick<Hold, "until"> | null, now: Date): number {
     if (!hold) return 0;
     const until = asDate(hold.until);
@@ -80,38 +94,39 @@ export function canRead(lead: Pick<Lead, "owner">, v: Viewer): boolean {
     return lead.owner.type === "agent" && lead.owner.agentId === v.uid;
 }
 
-/** Partners edit only while they hold the lead or after it signed up with them. */
+/** Anyone who can read a lead can work it. A partner's lead stays his until he sends it to Sellar. */
 export function canEdit(lead: Pick<Lead, "owner" | "hold">, v: Viewer): boolean {
-    if (!canRead(lead, v)) return false;
-    if (v.kind !== "agent") return true;
-    return (
-        !!lead.hold &&
-        lead.hold.agentId === v.uid &&
-        (lead.hold.status === "active" || lead.hold.status === "signed_up")
-    );
+    return canRead(lead, v);
 }
 
 // ─── Number check ──────────────────────────────────────────────
 
 const iso = (d: unknown) => asDate(d)?.toISOString() ?? null;
 
+/**
+ * What a number check says. A shop that signed up or paid is refused to partners; any
+ * other number is free to add, with how many other partners have it.
+ */
 export function classifyNumber(
     entry: IndexEntry | null,
     lead: Lead | null,
     v: Viewer,
     leadId?: string,
 ): CheckResult {
-    if (!entry) return {status: "free", message: "Free to add. Nobody has this number yet."};
+    if (!entry) return {status: "free", message: "Free to add. Nobody has this number yet.", others: 0};
     const staff = v.kind !== "agent";
+    const agents = agentsOf(entry);
+    const partnerCount = Object.keys(agents).length;
     const base: CheckResult = staff ?
         {
             status: "sellar",
             message: "",
             leadId: entry.leadId ?? leadId,
             ownerName: lead?.owner.type === "agent" ? lead.owner.agentName : "Sellar",
-            holdUntil: lead?.hold?.status === "active" ? iso(lead.hold.until) : null,
+            holdUntil: null,
             source: lead?.source,
             arrivedAt: iso(lead?.arrivedAt),
+            others: partnerCount,
         } :
         {status: "sellar", message: ""};
 
@@ -123,7 +138,7 @@ export function classifyNumber(
         };
     }
     if (lead?.system?.signedUpAt) {
-        if (!staff && entry.agentId === v.uid) {
+        if (!staff && entry.agentId === v.uid && entry.ownerType === "agent") {
             return {...base, status: "yours", leadId: entry.leadId, message: "Signed up with you."};
         }
         return {
@@ -133,24 +148,18 @@ export function classifyNumber(
         };
     }
     if (!staff) {
-        if (entry.ownerType === "agent" && entry.agentId === v.uid) {
-            return {status: "yours", leadId: entry.leadId, message: "Already in your leads."};
+        const others = Object.keys(agents).filter((id) => id !== v.uid).length;
+        if (agents[v.uid]) {
+            return {status: "yours", leadId: agents[v.uid], others, message: "Already in your leads."};
         }
-        if (entry.formerAgentIds.includes(v.uid)) {
-            return {
-                status: "cant_again",
-                message: "You held this number before. It's now with Sellar and you can't add it again.",
-            };
-        }
-        if (entry.ownerType === "agent") return {status: "other_partner", message: "Held by another partner."};
-        return {status: "sellar", message: "Already with Sellar."};
+        return {status: "free", others, message: others ? `Free to add. ${othersText(others)}` : "Free to add."};
     }
-    if (entry.ownerType === "agent") {
-        const until = lead?.hold?.until ? asDate(lead.hold.until) : null;
-        const when = until ?
-            ` until ${until.toLocaleDateString("en-IN", {day: "numeric", month: "short", timeZone: "Asia/Kolkata"})}` :
-            "";
-        return {...base, status: "other_partner", message: `Held by ${base.ownerName}${when}.`};
+    if (partnerCount) {
+        const more = partnerCount > 1 ? ` and ${partnerCount - 1} more` : "";
+        const who = lead?.owner.type === "agent" ?
+            `${base.ownerName}${more}` :
+            `${partnerCount} partner${partnerCount > 1 ? "s" : ""}`;
+        return {...base, status: "other_partner", message: `Partner lead: ${who}.`};
     }
     return {...base, status: "sellar", message: "Sellar lead."};
 }
@@ -422,39 +431,46 @@ export function nextFromTasks(tasks: TaskLike[]): {
     };
 }
 
-// ─── Hold release ──────────────────────────────────────────────
+// ─── A partner's lead moves to Sellar ─────────────────────────
 
 /**
- * Lead and index changes when a partner's hold ends without a sign-up:
- * the lead joins Sellar's pool and the partner can never add it again.
+ * Lead and index changes when a partner's lead moves to Sellar: he sends it, an admin
+ * moves it, or an old hold ran out. It stays in his list, greyed out (formerAgentIds),
+ * and nothing stops him adding the number again later.
  */
 export function releaseChanges(
     lead: Lead,
-    entry: IndexEntry | null,
+    leadId: string,
+    entries: (IndexEntry | null)[],
     now: Date,
     status: "lapsed" | "released",
     reason: string,
+    sent: {at: Date; name: string} | null = null,
 ) {
-    if (!lead.hold || lead.hold.status !== "active") {
-        throw new CrmError("failed-precondition", "This lead has no active hold.");
-    }
-    const agentId = lead.hold.agentId;
+    const agentId = lead.owner.type === "agent" ? lead.owner.agentId : null;
+    if (!agentId) throw new CrmError("failed-precondition", "This lead is already Sellar's.");
     const former = lead.formerAgentIds.includes(agentId) ? lead.formerAgentIds : [...lead.formerAgentIds, agentId];
     const leadPatch: Partial<Lead> = {
         owner: {type: "sellar", agentId: null, agentName: null},
-        hold: {...lead.hold, status, endedAt: now, endReason: reason},
+        ...(lead.hold ? {hold: {...lead.hold, status, endedAt: now, endReason: reason}} : {}),
         formerAgentIds: former,
         assignedTo: null,
         stage: lead.stage === "not_interested" || lead.stage === "lost" ? lead.stage : "new",
         updatedAt: now,
+        ...(sent ? {sentToSellar: {agentId, agentName: sent.name, at: sent.at}} : {}),
     };
-    const indexPatch: Partial<IndexEntry> = {
-        ownerType: "sellar",
-        agentId: null,
-        formerAgentIds:
-            entry && entry.formerAgentIds.includes(agentId) ?
-                entry.formerAgentIds :
-                [...(entry?.formerAgentIds ?? []), agentId],
-    };
-    return {leadPatch, indexPatch, agentId};
+    const indexPatches = entries.map((entry) => {
+        if (!entry) return null;
+        const agents = agentsOf(entry);
+        if (agents[agentId] === leadId) delete agents[agentId];
+        const patch: Partial<IndexEntry> = {agents};
+        // The main lead turns Sellar's; another partner's main lead stays his.
+        if (entry.leadId === leadId) {
+            patch.ownerType = "sellar";
+            patch.agentId = null;
+        }
+        if (sent) patch.sent = {...(entry.sent || {}), [agentId]: {at: sent.at, name: sent.name, leadId}};
+        return patch;
+    });
+    return {leadPatch, indexPatches, agentId};
 }

@@ -53,7 +53,10 @@ function cachedSettings() {
 }
 const deps = { db, now: () => new Date(), settings: cachedSettings };
 // Keep in step with SUPER_ADMIN_UIDS in functions/lib/index.js and src/constants/superAdmin.ts.
-const SUPER_ADMIN_UIDS = ["6vwZ1HRqX7VSnh5KP4JW0TKeuZm2", "1AKioGfop8PmHhry6uXOz8Rw6qT2"];
+const SUPER_ADMIN_UIDS = [
+    "6vwZ1HRqX7VSnh5KP4JW0TKeuZm2",
+    "1AKioGfop8PmHhry6uXOz8Rw6qT2",
+];
 // Who is calling, kept for a minute per instance so a burst of edits (board moves,
 // sheet edits) doesn't read the same account doc each time.
 const viewers = new Map();

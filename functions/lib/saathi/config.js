@@ -15,8 +15,12 @@ const BASE = {
     },
     recruit: { flat: 250, months: 12 },
     referralFlat: 1000,
+    handoverFlat: 1000,
+    handoverCalci: 200,
+    handoverMonths: 12,
+    sellarLeadRate: 0.5,
     renewalRates: { Bronze: 0.1, Silver: 0.15, Gold: 0.2, Platinum: 0.25, Diamond: 0.25 },
-    reservationDays: 30,
+    reservationDays: 0,
     payout: { min: 500, autoAbove: 100000, firstSaleDays: 2 },
     gstRate: 0.18,
     tds: { enabled: false, rate: 0 },
@@ -28,7 +32,9 @@ exports.BUILT_IN = [
         ...BASE,
         version: 1,
         effectiveFrom: "2026-01-01T00:00:00+05:30",
-        prices: { "1y": { pos_basic: 999, pos_pro: 2999, catalogue_pro: 4999, enterprise: 7999 }, "3y": THREE_YEAR },
+        // The prices the plans page charges (plans.json), so "Record a payment" and upgrade
+        // quotes match what the shop sees.
+        prices: { "1y": { pos_basic: 999, pos_pro: 2999, catalogue_pro: 3999, enterprise: 4999 }, "3y": THREE_YEAR },
     },
     {
         ...BASE,

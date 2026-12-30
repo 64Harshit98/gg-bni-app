@@ -1,5 +1,5 @@
 // Numbers behind the partner and admin dashboards. Pure functions over leads, so they can be tested.
-import { DAY_MS, dueState, holdDaysLeft, isOpen } from './format';
+import { DAY_MS, dueState, isOpen } from './format';
 import type { Lead, Source, StaffMember } from './types';
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -85,19 +85,6 @@ export function ageing(leads: Lead[], now: Date): number[] {
   return out;
 }
 
-/** Active holds by days left. */
-export const HOLD_LABELS = ['0 to 3 days', '4 to 7 days', '8 to 15 days'];
-export function holdsLeft(leads: Lead[], now: Date): number[] {
-  const out = [0, 0, 0];
-  for (const l of leads) {
-    if (!isOpen(l)) continue;
-    const d = holdDaysLeft(l, now);
-    if (d === null) continue;
-    out[d <= 3 ? 0 : d <= 7 ? 1 : 2]! += 1;
-  }
-  return out;
-}
-
 /** How fast Sellar first called or messaged leads that came in to Sellar (not partners' own). */
 export const REPLY_LABELS = ['Under 15 min', '15 to 60 min', '1 to 4 hours', '4 to 24 hours', 'Over a day', 'Not yet'];
 export function replyTimes(leads: Lead[]) {
@@ -129,22 +116,23 @@ export function bySource(leads: Lead[]): SourceRow[] {
   return [...m.values()].sort((a, b) => b.leads - a.leads);
 }
 
-export interface PartnerRow { uid: string; name: string; leads: number; added30: number; activeHolds: number; lapsed: number; signed: number; paid: number }
+/** open: open leads now; sent: leads the partner sent to Sellar. */
+export interface PartnerRow { uid: string; name: string; leads: number; added30: number; open: number; sent: number; signed: number; paid: number }
 export function partnerBoard(leads: Lead[], now: Date): PartnerRow[] {
   const m = new Map<string, PartnerRow>();
   const row = (uid: string, name: string) => {
-    const r = m.get(uid) || { uid, name, leads: 0, added30: 0, activeHolds: 0, lapsed: 0, signed: 0, paid: 0 };
+    const r = m.get(uid) || { uid, name, leads: 0, added30: 0, open: 0, sent: 0, signed: 0, paid: 0 };
     m.set(uid, r);
     return r;
   };
   const since = now.getTime() - 30 * DAY_MS;
   for (const l of leads) {
-    if (l.hold?.status === 'lapsed' && l.hold.agentId) row(l.hold.agentId, l.hold.agentName || 'Partner').lapsed++;
+    if (l.sentToSellar?.agentId) row(l.sentToSellar.agentId, l.sentToSellar.agentName || 'Partner').sent++;
     if (l.owner.type !== 'agent' || !l.owner.agentId) continue;
     const r = row(l.owner.agentId, l.owner.agentName || 'Partner');
     r.leads++;
     if ((l.createdAt?.getTime() ?? 0) >= since) r.added30++;
-    if (l.hold?.status === 'active') r.activeHolds++;
+    if (isOpen(l)) r.open++;
     if (l.system?.signedUpAt) r.signed++;
     if (l.system?.paidAt) r.paid++;
   }

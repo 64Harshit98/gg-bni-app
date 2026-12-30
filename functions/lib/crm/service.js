@@ -1,12 +1,11 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.syncSources = exports.markPaid = exports.ingestSignup = exports.ingestContact = exports.myReleased = exports.changeOwner = exports.assignLeads = exports.lapseHolds = exports.releaseLead = exports.saveTask = exports.logActivity = exports.updateLead = exports.importLeads = exports.IMPORT_MAX_ROWS = exports.createLead = exports.checkNumber = exports.loadSettings = void 0;
+exports.syncSources = exports.markPaid = exports.ingestSignup = exports.ingestContact = exports.myReleased = exports.changeOwner = exports.assignLeads = exports.lapseHolds = exports.releaseLead = exports.releaseInTx = exports.saveTask = exports.logActivity = exports.updateLead = exports.importLeads = exports.IMPORT_MAX_ROWS = exports.createLead = exports.checkNumber = exports.shopWithPhone = exports.loadSettings = void 0;
 const phone_1 = require("../shared/phone");
 const logic_1 = require("./logic");
 const types_1 = require("./types");
 const settingsOf = (deps) => (deps.settings ? deps.settings() : loadSettings(deps.db));
 const person = (v) => ({ uid: v.uid, name: v.name, role: v.kind });
-const SYSTEM = { uid: "system", name: "Sellar", role: "admin" };
 const OUTCOME_TEXT = {
     interested: "Interested",
     call_back: "Asked to call back",
@@ -46,6 +45,24 @@ function requireEdit(lead, v) {
     }
 }
 // ─── Check number ──────────────────────────────────────────────
+/**
+ * A Sellar shop already uses this number: from the sign-up index (every shop since sign-up
+ * checks began, and older ones once migrateToEnterpriseLite ran), else the owner's phone on
+ * the shop. Covers customers from before the CRM, even before go-live step "2. Shops" ran.
+ */
+async function shopWithPhone(db, phone10) {
+    var _a;
+    const idx = await db.doc(`signupIndex/phone:91${phone10}`).get();
+    if (idx.exists)
+        return String(((_a = idx.data()) === null || _a === void 0 ? void 0 : _a.companyId) || "") || "shop";
+    const q = await db.collection("companies")
+        .where("ownerPhoneNumber", "in", [phone10, `91${phone10}`, `+91${phone10}`])
+        .limit(1)
+        .get();
+    return q.empty ? null : q.docs[0].id;
+}
+exports.shopWithPhone = shopWithPhone;
+const CUSTOMER = { status: "signed_up", message: "This shop already uses Sellar." };
 async function checkNumber(deps, v, input) {
     const { db } = deps;
     let key = null;
@@ -64,11 +81,15 @@ async function checkNumber(deps, v, input) {
     if (!key)
         throw new logic_1.CrmError("invalid-argument", "Enter a phone number or GSTIN.");
     const idx = await db.doc(`leadIndex/${key}`).get();
-    if (!idx.exists)
-        return (0, logic_1.classifyNumber)(null, null, v);
-    const entry = idx.data();
-    const leadSnap = await db.doc(`crmLeads/${entry.leadId}`).get();
-    return (0, logic_1.classifyNumber)(entry, leadSnap.exists ? leadSnap.data() : null, v);
+    const entry = idx.exists ? idx.data() : null;
+    const leadSnap = entry ? await db.doc(`crmLeads/${entry.leadId}`).get() : null;
+    const check = (0, logic_1.classifyNumber)(entry, (leadSnap === null || leadSnap === void 0 ? void 0 : leadSnap.exists) ? leadSnap.data() : null, v);
+    // An old customer with no lead yet is refused to partners too.
+    const isPhone = key.startsWith("ph_");
+    if (v.kind === "agent" && check.status === "free" && isPhone && (await shopWithPhone(db, key.slice(3)))) {
+        return CUSTOMER;
+    }
+    return check;
 }
 exports.checkNumber = checkNumber;
 // ─── Create ────────────────────────────────────────────────────
@@ -84,18 +105,37 @@ exports.createLead = createLead;
  * its index entries, the day counter, the first activities and a task.
  * Shared by a single add and by import.
  */
+/**
+ * Every partner's lead on a number carries how many partners have it ("2 other partners have
+ * this lead"). Writes the count to each lead in the map except `skip` (written by the caller).
+ */
+function countPartners(tx, db, agents, skip = null) {
+    const ids = [...new Set(Object.values(agents))];
+    for (const id of ids)
+        if (id !== skip)
+            tx.set(db.doc(`crmLeads/${id}`), { partners: ids.length }, { merge: true });
+    return ids.length;
+}
 async function insertLead(deps, v, f, settings, now, opts = {}) {
     const { db } = deps;
     const day = (0, logic_1.istDayKey)(now);
+    if (v.kind === "agent" && (await shopWithPhone(db, f.phone10))) {
+        throw new logic_1.CrmError("already-exists", CUSTOMER.message, { check: CUSTOMER, field: "phone" });
+    }
     return db.runTransaction(async (tx) => {
         var _a, _b, _c;
         const keys = (0, logic_1.indexKeys)(f.phone10, f.gstin);
         const snaps = await Promise.all(keys.map((k) => tx.get(db.doc(`leadIndex/${k}`))));
-        const hit = snaps.find((s) => s.exists);
-        if (hit) {
+        const isAgentAdd = v.kind === "agent";
+        for (const hit of snaps) {
+            if (!hit.exists)
+                continue;
             const entry = hit.data();
             const ls = await tx.get(db.doc(`crmLeads/${entry.leadId}`));
             const check = (0, logic_1.classifyNumber)(entry, ls.exists ? ls.data() : null, v);
+            // Partners may add a number other partners (or Sellar) have; never twice, never a shop that signed up.
+            if (isAgentAdd && check.status === "free")
+                continue;
             throw new logic_1.CrmError("already-exists", check.message, {
                 check,
                 field: hit.id.startsWith("gst_") ? "gstin" : "phone",
@@ -131,17 +171,7 @@ async function insertLead(deps, v, f, settings, now, opts = {}) {
             owner: isAgent ?
                 { type: "agent", agentId: v.uid, agentName: v.name } :
                 { type: "sellar", agentId: null, agentName: null },
-            hold: isAgent ?
-                {
-                    agentId: v.uid,
-                    agentName: v.name,
-                    startedAt: now,
-                    until: new Date(now.getTime() + settings.holdDays * logic_1.DAY_MS),
-                    status: "active",
-                    endedAt: null,
-                    endReason: null,
-                } :
-                null,
+            hold: null,
             formerAgentIds: [],
             assignedTo: v.kind === "caller" ? by : null,
             stage: "new",
@@ -161,18 +191,26 @@ async function insertLead(deps, v, f, settings, now, opts = {}) {
             createdAt: now,
             updatedAt: now,
         };
-        tx.set(ref, lead);
-        const entry = {
-            leadId: ref.id,
-            ownerType: lead.owner.type,
-            agentId: lead.owner.agentId,
-            formerAgentIds: [],
-        };
-        keys.forEach((k) => tx.set(db.doc(`leadIndex/${k}`), entry));
+        let partners = 0;
+        snaps.forEach((snap, i) => {
+            const was = snap.exists ? snap.data() : null;
+            const agents = (0, logic_1.agentsOf)(was);
+            if (isAgent)
+                agents[v.uid] = ref.id;
+            // The phone number's partners are the ones counted on each lead.
+            if (i === 0 && isAgent)
+                partners = countPartners(tx, db, agents, ref.id);
+            // The first lead on a number is its main lead; later partners only join the map.
+            const entry = was ?
+                { ...was, formerAgentIds: was.formerAgentIds || [], agents } :
+                { leadId: ref.id, ownerType: lead.owner.type, agentId: lead.owner.agentId, formerAgentIds: [], agents };
+            tx.set(db.doc(`leadIndex/${keys[i]}`), entry);
+        });
+        tx.set(ref, isAgent ? { ...lead, partners } : lead);
         if (dayRef)
             tx.set(dayRef, { added: added + 1, day });
         const createdText = (_c = opts.createdText) !== null && _c !== void 0 ? _c : `Added by ${v.name}.`;
-        activity(tx, ref, by, now, "created", isAgent ? `${createdText} Held for ${settings.holdDays} days.` : createdText);
+        activity(tx, ref, by, now, "created", createdText);
         if (f.note)
             activity(tx, ref, by, now, "note", f.note);
         if (f.followUpAt) {
@@ -185,9 +223,12 @@ async function insertLead(deps, v, f, settings, now, opts = {}) {
                 by,
             });
         }
+        const others = isAgent ? Math.max(0, ...snaps.map((x) => Object.keys((0, logic_1.agentsOf)(x.exists ? x.data() : null)).length)) : 0;
         return {
             leadId: ref.id,
-            holdUntil: lead.hold ? lead.hold.until.toISOString() : null,
+            holdUntil: null,
+            /** Other partners who already had this number. */
+            others,
             addedToday: isAgent ? added + 1 : null,
         };
     });
@@ -200,8 +241,8 @@ const IMPORT_PARALLEL = 5;
 /**
  * Bulk add from a spreadsheet. `dryRun` checks every row without writing (the
  * preview); otherwise each good row is added through the same transaction as a
- * single add, so duplicates, holds and the partner's 50-a-day cap all still apply.
- * Partners import as their own held leads; Sellar admins import Sellar leads
+ * single add, so duplicates and the partner's 50-a-day cap all still apply.
+ * Partners import as their own leads; Sellar admins import Sellar leads
  * (source "Import"). Callers can't import.
  */
 async function importLeads(deps, v, input) {
@@ -259,12 +300,18 @@ async function importLeads(deps, v, input) {
         // Pass 2: look every number up at once, then hand out the day's cap in file order.
         const hits = await Promise.all(good.map(async ({ keys }) => {
             const snaps = await Promise.all(keys.map((k) => db.doc(`leadIndex/${k}`).get()));
-            const hit = snaps.find((x) => x.exists);
-            if (!hit)
-                return null;
-            const entry = hit.data();
-            const ls = await db.doc(`crmLeads/${entry.leadId}`).get();
-            return (0, logic_1.classifyNumber)(entry, ls.exists ? ls.data() : null, v);
+            for (const hit of snaps) {
+                if (!hit.exists)
+                    continue;
+                const entry = hit.data();
+                const ls = await db.doc(`crmLeads/${entry.leadId}`).get();
+                const check = (0, logic_1.classifyNumber)(entry, ls.exists ? ls.data() : null, v);
+                if (!(isAgent && check.status === "free"))
+                    return check;
+            }
+            if (isAgent && keys[0] && (await shopWithPhone(db, keys[0].slice(3))))
+                return CUSTOMER;
+            return null;
         }));
         good.forEach(({ i }, n) => {
             const check = hits[n];
@@ -326,25 +373,42 @@ async function updateLead(deps, v, input) {
     const settings = await settingsOf(deps);
     const now = deps.now();
     return db.runTransaction(async (tx) => {
+        var _a;
         const { ref, lead } = await readLead(tx, db, input.leadId);
         requireEdit(lead, v);
         const { patch, changes, stageChange, newGstin } = (0, logic_1.parsePatch)(input, lead, settings);
+        let gstEntry = null;
         if (newGstin) {
             const gs = await tx.get(db.doc(`leadIndex/gst_${newGstin}`));
-            if (gs.exists && gs.data().leadId !== ref.id) {
-                throw new logic_1.CrmError("already-exists", "Another lead already has this GSTIN.", { field: "gstin" });
+            gstEntry = gs.exists ? gs.data() : null;
+            if (gstEntry && gstEntry.leadId !== ref.id) {
+                const main = await tx.get(db.doc(`crmLeads/${gstEntry.leadId}`));
+                const ml = main.exists ? main.data() : null;
+                const mine = lead.owner.type === "agent" && lead.owner.agentId ?
+                    (0, logic_1.agentsOf)(gstEntry)[lead.owner.agentId] :
+                    undefined;
+                // Another partner's lead may share the GSTIN; a signed-up shop, Sellar's lead or your other lead can't.
+                if (((_a = ml === null || ml === void 0 ? void 0 : ml.system) === null || _a === void 0 ? void 0 : _a.signedUpAt) || lead.owner.type !== "agent" || (mine && mine !== ref.id)) {
+                    throw new logic_1.CrmError("already-exists", "Another lead already has this GSTIN.", { field: "gstin" });
+                }
             }
         }
         if (!changes.length && !stageChange)
             return { changed: false };
         tx.update(ref, { ...patch, updatedAt: now });
         if (newGstin) {
-            tx.set(db.doc(`leadIndex/gst_${newGstin}`), {
-                leadId: ref.id,
-                ownerType: lead.owner.type,
-                agentId: lead.owner.agentId,
-                formerAgentIds: lead.formerAgentIds,
-            });
+            const agents = (0, logic_1.agentsOf)(gstEntry);
+            if (lead.owner.type === "agent" && lead.owner.agentId)
+                agents[lead.owner.agentId] = ref.id;
+            tx.set(db.doc(`leadIndex/gst_${newGstin}`), gstEntry ?
+                { ...gstEntry, agents } :
+                {
+                    leadId: ref.id,
+                    ownerType: lead.owner.type,
+                    agentId: lead.owner.agentId,
+                    formerAgentIds: [],
+                    agents,
+                });
         }
         const by = person(v);
         if (stageChange) {
@@ -492,18 +556,31 @@ async function saveTask(deps, v, input) {
     });
 }
 exports.saveTask = saveTask;
-// ─── Hold release: partner removes, admin releases, nightly lapse ──
-async function releaseInTx(tx, db, ref, lead, by, now, status, reason, text) {
+// ─── A partner's lead moves to Sellar ─────────────────────────
+/**
+ * Moves a partner's lead to Sellar inside a transaction: the lead, every index entry on
+ * its number, and a timeline line. `sent` marks a partner's own "Send to Sellar" (the
+ * reward if it pays within 12 months is worked out by saathi/shops.ts).
+ */
+async function releaseInTx(tx, db, ref, lead, by, now, status, reason, text, sent = null) {
     const keys = (0, logic_1.indexKeys)(lead.phone10, lead.gstin);
     const snaps = await Promise.all(keys.map((k) => tx.get(db.doc(`leadIndex/${k}`))));
-    const { leadPatch, indexPatch } = (0, logic_1.releaseChanges)(lead, snaps[0].exists ? snaps[0].data() : null, now, status, reason);
-    tx.update(ref, leadPatch);
-    snaps.forEach((s) => {
-        if (s.exists)
-            tx.update(s.ref, indexPatch);
+    const { leadPatch, indexPatches } = (0, logic_1.releaseChanges)(lead, ref.id, snaps.map((s) => (s.exists ? s.data() : null)), now, status, reason, sent);
+    tx.update(ref, { ...leadPatch, partners: 0 });
+    snaps.forEach((s, i) => {
+        const patch = indexPatches[i];
+        if (s.exists && patch)
+            tx.update(s.ref, patch);
+        if (i === 0 && (patch === null || patch === void 0 ? void 0 : patch.agents))
+            countPartners(tx, db, patch.agents, ref.id);
     });
-    activity(tx, ref, by, now, "hold", text);
+    activity(tx, ref, by, now, sent ? "owner" : "hold", text);
 }
+exports.releaseInTx = releaseInTx;
+/**
+ * An admin moves a partner's lead to Sellar. Partners use "Send to Sellar"
+ * (saathiHandOverShop), which also sets up their reward.
+ */
 async function releaseLead(deps, v, input) {
     const { db } = deps;
     const now = deps.now();
@@ -511,55 +588,30 @@ async function releaseLead(deps, v, input) {
     if (!reason)
         throw new logic_1.CrmError("invalid-argument", "Say why.", { field: "reason" });
     if (v.kind === "caller")
-        throw new logic_1.CrmError("permission-denied", "Only Sellar admins can release a hold.");
+        throw new logic_1.CrmError("permission-denied", "Only Sellar admins can do this.");
     return db.runTransaction(async (tx) => {
-        var _a, _b, _c;
+        var _a;
         const { ref, lead } = await readLead(tx, db, input.leadId);
         if (v.kind === "agent") {
             if (lead.owner.agentId !== v.uid)
                 throw new logic_1.CrmError("permission-denied", "This lead isn't yours.");
-            if (((_a = lead.hold) === null || _a === void 0 ? void 0 : _a.status) !== "active") {
-                throw new logic_1.CrmError("failed-precondition", "Only leads you're holding can be removed.");
+            if ((_a = lead.system) === null || _a === void 0 ? void 0 : _a.signedUpAt) {
+                throw new logic_1.CrmError("failed-precondition", "This shop has signed up, so it can't be removed.");
             }
         }
+        const from = lead.owner.type === "agent" ? lead.owner.agentName : "partner";
         const text = v.kind === "agent" ?
             `Removed by ${v.name}: ${reason}. Moved to Sellar's leads.` :
-            `Hold released by ${v.name} from ${(_c = (_b = lead.hold) === null || _b === void 0 ? void 0 : _b.agentName) !== null && _c !== void 0 ? _c : "partner"}: ${reason}.`;
+            `Moved to Sellar by ${v.name} from ${from}: ${reason}.`;
         await releaseInTx(tx, db, ref, lead, person(v), now, "released", reason, text);
         return { ok: true };
     });
 }
 exports.releaseLead = releaseLead;
-/** Nightly: every hold past its end moves to Sellar's pool. */
-async function lapseHolds(deps, max = 2000) {
-    const { db } = deps;
-    const now = deps.now();
-    let done = 0;
-    for (;;) {
-        const q = await db
-            .collection("crmLeads")
-            .where("hold.status", "==", "active")
-            .where("hold.until", "<=", now)
-            .limit(100)
-            .get();
-        if (q.empty)
-            break;
-        for (const d of q.docs) {
-            await db.runTransaction(async (tx) => {
-                var _a, _b;
-                const s = await tx.get(d.ref);
-                const lead = s.data();
-                const until = (0, logic_1.asDate)((_a = lead.hold) === null || _a === void 0 ? void 0 : _a.until);
-                if (((_b = lead.hold) === null || _b === void 0 ? void 0 : _b.status) !== "active" || !until || until > now)
-                    return;
-                await releaseInTx(tx, db, d.ref, lead, SYSTEM, now, "lapsed", "Hold ended", `${lead.hold.agentName}'s hold ended without a sign-up. Moved to Sellar's leads.`);
-            });
-            done++;
-        }
-        if (done >= max || q.size < 100)
-            break;
-    }
-    return done;
+/** Old 15-day holds no longer run out: a partner keeps his leads. Kept so old callers still work. */
+async function lapseHolds(deps) {
+    void deps;
+    return 0;
 }
 exports.lapseHolds = lapseHolds;
 // ─── Admin: assign, change owner ───────────────────────────────
@@ -615,36 +667,53 @@ async function loadPartner(db, uid) {
     return { id: a.id, name: ((_a = a.data()) === null || _a === void 0 ? void 0 : _a.name) || "Partner" };
 }
 /**
- * Hands a lead to a partner inside a transaction: they own it with a fresh hold,
- * it leaves any caller's queue, and it shows as "From Sellar" until they work it.
+ * Hands a lead to a partner inside a transaction: he owns it, it leaves any caller's
+ * queue, and it shows as "From Sellar" until he works it. A sale from it pays the
+ * Sellar-lead rate (saathi/engine.ts).
  */
-function giveInTx(tx, ref, lead, snaps, agent, by, now, holdDays) {
-    var _a;
-    const former = lead.formerAgentIds.filter((x) => x !== agent.id);
+function giveInTx(tx, db, ref, lead, snaps, agent, by, now) {
     const prev = lead.owner.type === "agent" && lead.owner.agentId ? lead.owner.agentId : null;
-    const formerNext = prev && !former.includes(prev) ? [...former, prev] : former;
+    const former = lead.formerAgentIds.filter((x) => x !== agent.id);
+    const formerNext = prev && prev !== agent.id && !former.includes(prev) ? [...former, prev] : former;
+    let partners = 1;
+    snaps.forEach((s, i) => {
+        if (!s.exists)
+            return;
+        const entry = s.data();
+        const agents = (0, logic_1.agentsOf)(entry);
+        if (prev && agents[prev] === ref.id)
+            delete agents[prev];
+        agents[agent.id] = ref.id;
+        if (i === 0)
+            partners = countPartners(tx, db, agents, ref.id);
+        tx.update(s.ref, {
+            agents,
+            ...(entry.leadId === ref.id ? { ownerType: "agent", agentId: agent.id } : {}),
+        });
+    });
     tx.update(ref, {
         owner: { type: "agent", agentId: agent.id, agentName: agent.name },
-        hold: {
-            agentId: agent.id,
-            agentName: agent.name,
-            startedAt: now,
-            until: new Date(now.getTime() + holdDays * logic_1.DAY_MS),
-            status: ((_a = lead.system) === null || _a === void 0 ? void 0 : _a.signedUpAt) ? "signed_up" : "active",
-            endedAt: null,
-            endReason: null,
-        },
+        hold: lead.hold ?
+            { ...lead.hold, status: "released", endedAt: now, endReason: "Given to another partner" } :
+            null,
         formerAgentIds: formerNext,
+        sentToSellar: null,
         assignedTo: null,
         given: { at: now, by, worked: false },
+        partners,
         updatedAt: now,
     });
-    snaps.forEach((s) => s.exists && tx.update(s.ref, { ownerType: "agent", agentId: agent.id, formerAgentIds: formerNext }));
 }
-/** Bulk: gives Sellar's open leads to one partner. Partners' leads and signed-up shops are skipped. */
+/** True when the partner already has his own lead on this number (giving him Sellar's would make two). */
+function hasOwnLead(snaps, agentId, leadId) {
+    return snaps.some((s) => {
+        const mine = s.exists ? (0, logic_1.agentsOf)(s.data())[agentId] : undefined;
+        return !!mine && mine !== leadId;
+    });
+}
+/** Bulk: gives Sellar's open leads to one partner. Partners' leads, signed-up shops and numbers he has are skipped. */
 async function giveToPartner(deps, v, ids, partnerUid) {
     const { db } = deps;
-    const settings = await settingsOf(deps);
     const now = deps.now();
     const agent = await loadPartner(db, partnerUid);
     const by = person(v);
@@ -660,8 +729,12 @@ async function giveToPartner(deps, v, ids, partnerUid) {
             }
             const keys = (0, logic_1.indexKeys)(lead.phone10, lead.gstin);
             const snaps = await Promise.all(keys.map((k) => tx.get(db.doc(`leadIndex/${k}`))));
-            giveInTx(tx, ref, lead, snaps, agent, by, now, settings.holdDays);
-            activity(tx, ref, by, now, "owner", `Given to ${agent.name} by ${v.name}. Held for them for ${settings.holdDays} days.`);
+            if (hasOwnLead(snaps, agent.id, ref.id)) {
+                skipped++;
+                return;
+            }
+            giveInTx(tx, db, ref, lead, snaps, agent, by, now);
+            activity(tx, ref, by, now, "owner", `Given to ${agent.name} by ${v.name}.`);
             updated++;
         });
     }
@@ -670,7 +743,6 @@ async function giveToPartner(deps, v, ids, partnerUid) {
 async function changeOwner(deps, v, input) {
     requireAdmin(v);
     const { db } = deps;
-    const settings = await settingsOf(deps);
     const now = deps.now();
     const reason = typeof input.reason === "string" ? input.reason.trim().slice(0, 200) : "";
     if (!reason)
@@ -685,7 +757,6 @@ async function changeOwner(deps, v, input) {
     const agent = to ? await loadPartner(db, to) : null;
     const agentName = (agent === null || agent === void 0 ? void 0 : agent.name) || "";
     return db.runTransaction(async (tx) => {
-        var _a;
         const { ref, lead } = await readLead(tx, db, input.leadId);
         const keys = (0, logic_1.indexKeys)(lead.phone10, lead.gstin);
         const snaps = await Promise.all(keys.map((k) => tx.get(db.doc(`leadIndex/${k}`))));
@@ -695,18 +766,17 @@ async function changeOwner(deps, v, input) {
             if (lead.owner.type === "sellar") {
                 throw new logic_1.CrmError("failed-precondition", "This lead is already Sellar's.");
             }
-            if (((_a = lead.hold) === null || _a === void 0 ? void 0 : _a.status) === "active") {
-                await releaseInTx(tx, db, ref, lead, by, now, "released", reason, `Owner changed from ${from} to Sellar by ${v.name}: ${reason}.`);
-                return { ok: true };
-            }
-            tx.update(ref, { owner: { type: "sellar", agentId: null, agentName: null }, updatedAt: now });
-            snaps.forEach((s) => s.exists && tx.update(s.ref, { ownerType: "sellar", agentId: null }));
+            await releaseInTx(tx, db, ref, lead, by, now, "released", reason, `Owner changed from ${from} to Sellar by ${v.name}: ${reason}.`);
+            return { ok: true };
         }
         else if (agent) {
             if (lead.owner.agentId === agent.id) {
                 throw new logic_1.CrmError("failed-precondition", `This lead is already ${agentName}'s.`);
             }
-            giveInTx(tx, ref, lead, snaps, agent, by, now, settings.holdDays);
+            if (hasOwnLead(snaps, agent.id, ref.id)) {
+                throw new logic_1.CrmError("failed-precondition", `${agentName} already has his own lead on this number.`);
+            }
+            giveInTx(tx, db, ref, lead, snaps, agent, by, now);
         }
         activity(tx, ref, by, now, "owner", `Owner changed from ${from} to ${to ? agentName : "Sellar"} by ${v.name}: ${reason}.`, { reason });
         return { ok: true };
@@ -724,18 +794,24 @@ async function myReleased(deps, v) {
         .get();
     return {
         leads: q.docs.map((d) => {
-            var _a, _b, _c, _d, _e, _f, _g, _h;
+            var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o;
             const l = d.data();
-            const mine = ((_a = l.hold) === null || _a === void 0 ? void 0 : _a.agentId) === v.uid;
+            const sent = ((_a = l.sentToSellar) === null || _a === void 0 ? void 0 : _a.agentId) === v.uid ? l.sentToSellar : null;
+            const mine = ((_b = l.hold) === null || _b === void 0 ? void 0 : _b.agentId) === v.uid;
             return {
                 id: d.id,
                 businessName: l.businessName,
                 name: l.name,
                 phone10: l.phone10,
                 city: l.city,
-                endedAt: mine ? ((_d = (_c = (0, logic_1.asDate)((_b = l.hold) === null || _b === void 0 ? void 0 : _b.endedAt)) === null || _c === void 0 ? void 0 : _c.toISOString()) !== null && _d !== void 0 ? _d : null) : null,
-                status: mine ? ((_f = (_e = l.hold) === null || _e === void 0 ? void 0 : _e.status) !== null && _f !== void 0 ? _f : "released") : "released",
-                reason: mine ? ((_h = (_g = l.hold) === null || _g === void 0 ? void 0 : _g.endReason) !== null && _h !== void 0 ? _h : null) : null,
+                endedAt: sent ?
+                    ((_d = (_c = (0, logic_1.asDate)(sent.at)) === null || _c === void 0 ? void 0 : _c.toISOString()) !== null && _d !== void 0 ? _d : null) :
+                    mine ? ((_g = (_f = (0, logic_1.asDate)((_e = l.hold) === null || _e === void 0 ? void 0 : _e.endedAt)) === null || _f === void 0 ? void 0 : _f.toISOString()) !== null && _g !== void 0 ? _g : null) : null,
+                status: sent ? "sent" : mine ? ((_j = (_h = l.hold) === null || _h === void 0 ? void 0 : _h.status) !== null && _j !== void 0 ? _j : "released") : "released",
+                reason: sent ? "Sent to Sellar" : mine ? ((_l = (_k = l.hold) === null || _k === void 0 ? void 0 : _k.endReason) !== null && _l !== void 0 ? _l : null) : null,
+                /** Signed up or paid since, so the partner can see whether his reward is on its way. */
+                signedUp: !!((_m = l.system) === null || _m === void 0 ? void 0 : _m.signedUpAt),
+                paid: !!((_o = l.system) === null || _o === void 0 ? void 0 : _o.paidAt),
             };
         }),
     };
@@ -750,7 +826,7 @@ async function ingest(deps, src) {
     if (!phone10)
         return { skipped: "no valid phone" };
     return db.runTransaction(async (tx) => {
-        var _a, _b, _c, _d, _e, _f, _g;
+        var _a, _b, _c, _d, _e, _f;
         const seenRef = db.doc(`crmSourceSeen/${src.key}`);
         const idxRef = db.doc(`leadIndex/ph_${phone10}`);
         const [seen, idx] = await Promise.all([tx.get(seenRef), tx.get(idxRef)]);
@@ -766,7 +842,9 @@ async function ingest(deps, src) {
                 patch.lastActivityAt = src.at;
                 patch.lastActivityType = "system";
             }
-            if (src.signedUp) {
+            // A partner's lead is marked signed up only by the sign-up code (saathi/shops.ts
+            // assignShopOwner): the shop may have used another partner's code.
+            if (src.signedUp && lead.owner.type !== "agent") {
                 const was = lead.system;
                 patch.system = {
                     companyId: (_a = was === null || was === void 0 ? void 0 : was.companyId) !== null && _a !== void 0 ? _a : src.signedUp.companyId,
@@ -775,9 +853,6 @@ async function ingest(deps, src) {
                     paidAt: (_d = was === null || was === void 0 ? void 0 : was.paidAt) !== null && _d !== void 0 ? _d : src.signedUp.paidAt,
                     plan: (_e = was === null || was === void 0 ? void 0 : was.plan) !== null && _e !== void 0 ? _e : src.signedUp.plan,
                 };
-                // A partner's lead that signs up stays his; the hold no longer runs out.
-                if (((_f = lead.hold) === null || _f === void 0 ? void 0 : _f.status) === "active")
-                    patch["hold.status"] = "signed_up";
                 // A sign-up lead made from step one only had the person's name.
                 const placeholder = !lead.businessName || lead.businessName === lead.name || lead.businessName === phone10;
                 if (placeholder && src.businessName && src.businessName !== src.name) {
@@ -825,7 +900,7 @@ async function ingest(deps, src) {
             lastActivityType: "created",
             firstResponseAt: null,
             lostReason: null,
-            system: (_g = src.signedUp) !== null && _g !== void 0 ? _g : null,
+            system: (_f = src.signedUp) !== null && _f !== void 0 ? _f : null,
             createdBy: src.by,
             createdAt: src.at,
             updatedAt: now,

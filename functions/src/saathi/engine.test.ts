@@ -57,10 +57,14 @@ describe("the monthly line", () => {
         expect(total(computeLines(sale(), shop(), ctx({lineUsed: 15000}), cfg))).toBe(2499);
     });
 
-    it("splits a sale that crosses the line, taking the 500 only on the part above", () => {
-        // 1,000 under at 50% = 500; 1,999 over pays 1,999 − 500 × 1,999/2,999.
-        expect(lineCommission(2999, 14000, 15000, cfg)).toBe(2165.72);
-        expect(total(computeLines(sale(), shop(), ctx({lineUsed: 14000}), cfg))).toBe(2165.72);
+    it("splits a sale that crosses the line, taking the whole 500 off the part above", () => {
+        // 1,000 under at 50% = 500; 1,999 over pays 1,999 − 500 = 1,499.
+        expect(lineCommission(2999, 14000, 15000, cfg)).toBe(1999);
+        expect(total(computeLines(sale(), shop(), ctx({lineUsed: 14000}), cfg))).toBe(1999);
+        // Fix list no. 5: a 2,999 sale, then 13,996 Enterprise. 12,001 × 50% + (1,995 − 500).
+        expect(lineCommission(13996, 2999, 15000, cfg)).toBe(7495.5);
+        // A part above the line smaller than 500 pays nothing for that part: 2,500 × 50%, then 499 − 500 → 0.
+        expect(lineCommission(2999, 12500, 15000, cfg)).toBe(1250);
     });
 
     it("gives agencies a 30,000 line", () => {
@@ -209,9 +213,55 @@ describe("recruits and referral partners", () => {
     });
 });
 
+describe("Sellar leads", () => {
+    it("pay 50% of the price, outside the line, split 75 / 25", () => {
+        const r = computeLines(sale(), shop({sellarLead: true}), ctx({lineUsed: 14000}), cfg);
+        expect(r.resolvedAs).toBe("sellar_lead");
+        expect(total(r)).toBe(1499.5);
+        expect(r.lines.map((l) => [l.portion, l.amount])).toEqual([["main", 1124.63], ["bonus", 374.87]]);
+        expect(r.lines[1].bonusCondition).toBe("renewal");
+        expect(r).toMatchObject({lineAdd: 0, ownSale: true});
+    });
+
+    it("pay 50% on 3 years too, the bonus after 12 months active", () => {
+        const r = computeLines(sale({term: "3y", base: 4999}), shop({sellarLead: true}), ctx(), cfg);
+        expect(total(r)).toBe(2499.5);
+        expect(r.lines[1].bonusCondition).toBe("shopActive");
+    });
+
+    it("pay the usual rate on a renewal, and Calci stays flat", () => {
+        const renewal = computeLines(sale(), shop({sellarLead: true, everPaidBefore: true}), ctx(), cfg);
+        expect(renewal.resolvedAs).toBe("renewal");
+        expect(total(computeLines(sale({planId: "pos_basic", base: 999}), shop({sellarLead: true}), ctx(), cfg))).toBe(200);
+    });
+});
+
+describe("Send to Sellar", () => {
+    const sentAt = new Date("2026-06-01T10:00:00+05:30");
+    const sellarShop = (x: Partial<EngineShop> = {}) => shop({handover: {agentId: "amit", status: "active", at: sentAt}, ...x});
+
+    it("pays the partner 1,000 when Sellar sells it within 12 months, 200 on Calci", () => {
+        const r = computeLines(sale(), sellarShop(), ctx({owner: null}), cfg);
+        expect(r.resolvedAs).toBe("handover");
+        expect(r.lines).toEqual([expect.objectContaining({agentId: "amit", amount: 1000, portion: "full"})]);
+        expect(total(computeLines(sale({planId: "pos_basic", base: 999}), sellarShop(), ctx({owner: null}), cfg))).toBe(200);
+    });
+
+    it("pays nothing after 12 months, on add-ons, renewals, or to a partner who left", () => {
+        const late = sale({paidAt: addMonths(sentAt, 13)});
+        expect(computeLines(late, sellarShop(), ctx({owner: null}), cfg).resolvedAs).toBe("none");
+        expect(computeLines(sale({kind: "addon", planId: null, addon: "design"}), sellarShop(), ctx({owner: null}), cfg).resolvedAs).toBe("none");
+        expect(computeLines(sale(), sellarShop({everPaidBefore: true}), ctx({owner: null}), cfg).resolvedAs).toBe("none");
+        const gone = shop({handover: {agentId: "amit", status: "removed", at: sentAt}});
+        expect(computeLines(sale(), gone, ctx({owner: null}), cfg).resolvedAs).toBe("none");
+    });
+});
+
 describe("rule versions", () => {
     it("uses the 2027 prices for sales from 1 January", () => {
-        expect(pickVersion(BUILT_IN, new Date("2026-12-31T23:00:00+05:30")).prices["1y"].enterprise).toBe(7999);
+        // Version 1 charges what the plans page shows (plans.json).
+        expect(pickVersion(BUILT_IN, new Date("2026-12-31T23:00:00+05:30")).prices["1y"].enterprise).toBe(4999);
+        expect(pickVersion(BUILT_IN, new Date("2026-12-31T23:00:00+05:30")).prices["1y"].catalogue_pro).toBe(3999);
         expect(pickVersion(BUILT_IN, new Date("2027-01-01T00:00:01+05:30")).prices["1y"].enterprise).toBe(4999);
     });
 });

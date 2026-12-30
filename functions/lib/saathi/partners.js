@@ -155,12 +155,14 @@ async function submitKyc(deps, uid, input) {
         bad("pan", "Upload a photo of your PAN card.");
     if (!files.aadhaarFront || !files.aadhaarBack)
         bad("aadhaar", "Upload both sides of your Aadhaar card.");
+    if (!files.agreement)
+        bad("agreement", "Upload the partner agreement, signed by you.");
     const p = await (0, common_1.readPartner)(deps.db, uid);
     if (!p)
         throw new types_1.SaathiError("not-found", "Partner not found.");
     if (p.kycStatus === "verified")
         throw new types_1.SaathiError("failed-precondition", "Your KYC is already checked.");
-    await deps.db.doc(`agents/${uid}`).set({ kyc: { status: "submitted", files, submittedAt: deps.now(), note: null, agreementByEmail: !files.agreement } }, { merge: true });
+    await deps.db.doc(`agents/${uid}`).set({ kyc: { status: "submitted", files, submittedAt: deps.now(), note: null, agreementByEmail: false } }, { merge: true });
     return { status: "submitted" };
 }
 exports.submitKyc = submitKyc;

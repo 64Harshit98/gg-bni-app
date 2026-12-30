@@ -8,7 +8,7 @@ import { crmApi } from '../../lib/crm/api';
 import { PLAN_META, STAGE_META, boardStage, dueState, money, moneyShort } from '../../lib/crm/format';
 import { OPEN_STAGES, type BoardStage, type Lead, type Stage } from '../../lib/crm/types';
 import { stageTotals } from '../../lib/crm/views';
-import { Avatar, Dialog, HoldChip, NextStep, TempBadge, cx } from './ui';
+import { Avatar, Dialog, LeadChip, NextStep, TempBadge, cx } from './ui';
 
 type Toast = (text: string, tone?: 'ok' | 'err') => void;
 
@@ -95,7 +95,7 @@ export default function LeadsBoard({ leads: live, stages, hrefOf, canMove, toast
                     {t.count}{limit ? ` / ${limit}` : ''}
                   </span>
                 </div>
-                <div className="text-xs tabular-nums text-slate-500">{t.stage === 'signed_up' ? 'Reserved' : moneyShort(t.value)}</div>
+                <div className="text-xs tabular-nums text-slate-500">{t.stage === 'signed_up' ? 'Not paid yet' : moneyShort(t.value)}</div>
               </div>
             );
           })}
@@ -183,7 +183,7 @@ function Card({ lead, draggable, href, onDragStart, onDragEnd, onMoveKey, showAs
           <p className="truncate text-sm font-semibold text-slate-900">{lead.businessName}</p>
           <p className="truncate text-xs text-slate-500">{[lead.name, lead.city].filter(Boolean).join(', ')}</p>
         </div>
-        {saving ? <span className="shrink-0 text-[11px] text-slate-500">Saving…</span> : <HoldChip lead={lead} />}
+        {saving ? <span className="shrink-0 text-[11px] text-slate-500">Saving…</span> : <LeadChip lead={lead} />}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <TempBadge t={lead.temperature} />

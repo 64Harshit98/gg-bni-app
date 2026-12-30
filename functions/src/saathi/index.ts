@@ -22,7 +22,10 @@ const db = admin.firestore();
 const deps: Deps = {db, now: () => new Date()};
 
 // Keep in step with SUPER_ADMIN_UIDS in functions/lib/index.js and src/constants/superAdmin.ts.
-const SUPER_ADMIN_UIDS = ["6vwZ1HRqX7VSnh5KP4JW0TKeuZm2", "1AKioGfop8PmHhry6uXOz8Rw6qT2"];
+const SUPER_ADMIN_UIDS = [
+    "6vwZ1HRqX7VSnh5KP4JW0TKeuZm2",
+    "1AKioGfop8PmHhry6uXOz8Rw6qT2",
+];
 
 const authPort: partners.AuthPort = {
     createUser: async (
@@ -105,6 +108,8 @@ export const saathiUpdatePayoutDetails = partnerCall((uid, d) => payouts.updateP
 export const saathiAttachGstInvoice = partnerCall((uid, d) => payouts.attachGstInvoice(deps, uid, d));
 export const saathiSubmitKyc = partnerCall((uid, d) => partners.submitKyc(deps, uid, d));
 export const saathiSetGst = partnerCall((uid, d) => partners.setPartnerGst(deps, uid, d));
+/** An unpaid shop whose days to pay are over goes to Sellar; the partner earns a flat amount if Sellar sells it. */
+export const saathiHandOverShop = partnerCall((uid, d) => shops.handOverShop(deps, uid, d));
 
 // ─── Shops ───
 export const saathiUpgradeQuote = call(async (_c, d, req) => {

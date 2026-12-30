@@ -13,11 +13,11 @@ import { ArrowDown, ArrowUp, ChevronDown, Columns3, Lock, Redo2, Undo2 } from 'l
 import { crmApi } from '../../lib/crm/api';
 import {
   MET_AT_LABEL, OWNER_COLOR, PLAN_META, SOURCE_LABEL, STAGE_META, TEMP_META, agoText, boardStage, dueState,
-  holdDaysLeft, isOpen, money, phoneDisplay, whenText,
+  isOpen, money, othersOn, phoneDisplay, whenText,
 } from '../../lib/crm/format';
 import { EDIT, applyPatch, beforeOf, pasteValues, realChanges, undoable, type Choice, type Patch } from '../../lib/crm/gridEdit';
 import type { Lead } from '../../lib/crm/types';
-import { holdInfo, TempBadge, cx, useDismiss } from './ui';
+import { LeadChip, leadChipInfo, TempBadge, cx, useDismiss } from './ui';
 
 type Toast = (text: string, tone?: 'ok' | 'err') => void;
 
@@ -78,12 +78,12 @@ export const COLS: Record<string, Col> = {
     sort: (l) => l.followUpAt?.getTime() ?? Infinity,
     fill: (l) => (isOpen(l) && dueState(l) === 'overdue' ? '#fcd9dd' : undefined),
   },
+  // Key kept as "hold" so saved column choices still work.
   hold: {
-    key: 'hold', label: 'Hold', width: 112, lockWhy: () => 'Sellar sets holds: 15 days from when the lead was added',
-    text: (l) => holdInfo(l)?.text || '',
-    render: (l) => { const h = holdInfo(l); return h ? <span className={cx('inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-xs font-medium', h.cls)}><Lock size={10} aria-hidden />{h.text}</span> : null; },
-    sort: (l) => holdDaysLeft(l) ?? 999,
-    fill: (l) => ((holdDaysLeft(l) ?? 99) <= 3 ? '#fde4b4' : undefined),
+    key: 'hold', label: 'Status', width: 140, lockWhy: () => 'Updates by itself: other partners with this number, sign-up and payment',
+    text: (l) => leadChipInfo(l)?.text || '',
+    render: (l) => <LeadChip lead={l} />,
+    sort: (l) => (l.system?.paidAt ? 0 : l.system?.signedUpAt ? 1 : 2 + (99 - othersOn(l)) / 100),
   },
   last: {
     key: 'last', label: 'Last touch', width: 112, lockWhy: () => 'Updates by itself when you log a call or note',
@@ -106,7 +106,7 @@ export const COLS: Record<string, Col> = {
     text: (l) => phoneDisplay(l.phone10), sort: (l) => l.phone10,
   },
   owner: {
-    key: 'owner', label: 'Held by', width: 130, lockWhy: () => 'Change who holds it from the lead panel',
+    key: 'owner', label: 'Owner', width: 130, lockWhy: () => 'Change the owner from the lead panel',
     text: (l) => (l.owner.type === 'agent' ? l.owner.agentName || 'Partner' : 'Sellar'),
     render: (l) => l.owner.type === 'agent'
       ? <OwnerTag kind="agent" name={l.owner.agentName || 'Partner'} />
@@ -436,7 +436,7 @@ export default function LeadsGrid({ leads, columns, storageKey, hrefOf, canEdit,
   const totals = useMemo(() => ({
     value: rows.reduce((s, l) => s + (isOpen(l) ? l.expectedValue : 0), 0),
     overdue: rows.filter((l) => isOpen(l) && dueState(l) === 'overdue').length,
-    ending: rows.filter((l) => (holdDaysLeft(l) ?? 99) <= 3).length,
+    shared: rows.filter((l) => isOpen(l) && othersOn(l) > 0).length,
     hot: rows.filter((l) => isOpen(l) && l.temperature === 'hot').length,
   }), [rows]);
 
@@ -611,7 +611,7 @@ export default function LeadsGrid({ leads, columns, storageKey, hrefOf, canEdit,
                   const v = cl.key === 'lead' ? `${rows.length} ${rows.length === 1 ? 'lead' : 'leads'}`
                     : cl.key === 'value' ? money(totals.value)
                       : cl.key === 'next' && totals.overdue ? `${totals.overdue} overdue`
-                        : cl.key === 'hold' && totals.ending ? `${totals.ending} ending`
+                        : cl.key === 'hold' && totals.shared ? `${totals.shared} shared`
                           : cl.key === 'temperature' && totals.hot ? `${totals.hot} hot` : '';
                   return (
                     <td key={cl.key} className={cx('sticky bottom-0 z-20 h-9 border-r border-t border-line bg-sunken px-2 text-xs font-semibold text-slate-700', i === 0 && 'z-30', cl.align === 'right' && 'text-right tabular-nums')}

@@ -33,6 +33,8 @@ export type LineType =
     | "offer"
     | "recruit"
     | "referral"
+    | "handover"
+    | "sellar_lead"
     | "reversal"
     | "opening_balance"
     | "gst_recovery"
@@ -77,7 +79,16 @@ export interface SaathiConfig {
     addons: {inventory: number; design: number; whatsappOfficial: Record<string, number>};
     recruit: {flat: number; months: number};
     referralFlat: number;
+    /** Paid once to the partner who sent a lead or unpaid shop to Sellar, when Sellar sells it. */
+    handoverFlat: number;
+    /** The same, when what Sellar sells is Calci. */
+    handoverCalci: number;
+    /** The sale must come within this many months of the send. */
+    handoverMonths: number;
+    /** A sale from a lead Sellar gave the partner: this share of the price, split 75 / 25. */
+    sellarLeadRate: number;
     renewalRates: Record<TierName, number>;
+    /** No longer used: shops aren't reserved any more (the sign-up code decides the owner for life). */
     reservationDays: number;
     payout: {min: number; autoAbove: number; firstSaleDays: number};
     gstRate: number;
@@ -91,7 +102,7 @@ export interface Owner {
     agentName: string | null;
     code: string | null;
     /** How the owner was decided. */
-    source: "code" | "lead" | "admin" | "migration" | "payment_code" | "none";
+    source: "code" | "lead" | "admin" | "migration" | "payment_code" | "handover" | "none";
     assignedAt: Date;
     /** A code typed at sign-up that didn't apply (the number was Sellar's or another partner's). */
     codeIgnored?: string | null;
@@ -121,6 +132,10 @@ export interface ShopSaathi {
     matchedCustomerId: string | null;
     /** Referral-partner flat already paid for this shop. */
     referralPaid?: boolean;
+    /** The partner sent this lead or unpaid shop to Sellar; Sellar's first sale pays him handoverFlat. */
+    handover?: {agentId: string; agentName: string; at: Date; paid: boolean} | null;
+    /** The owner got this shop as a lead from Sellar: new sales pay sellarLeadRate. */
+    sellarLead?: boolean;
 }
 
 export interface Sale {

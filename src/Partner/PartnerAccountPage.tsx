@@ -8,6 +8,7 @@ import { ROUTES } from '../constants/routes.constants';
 import { db } from '../lib/Firebase';
 import { SaathiCallError, setPartnerGst, submitKyc } from '../lib/saathi/api';
 import { uploadPartnerFile } from '../lib/saathi/upload';
+import { PARTNER_AGREEMENT_URL } from '../constants/saathi';
 import { Avatar, Btn, Dialog, ErrorState, SkeletonRows, cx, inputCls, labelCls, useToast } from '../Pages/Crm/ui';
 import { partnerLogOut, usePartnerOutlet, type AgentRecord, type KycStatus } from './partnerData';
 import { TierMedal } from './TierParts';
@@ -147,7 +148,7 @@ const KYC_FILES: { key: KycKey; label: string; hint: string; optional?: boolean 
   { key: 'pan', label: 'PAN card', hint: 'Photo of the front' },
   { key: 'aadhaarFront', label: 'Aadhaar, front', hint: 'With your photo' },
   { key: 'aadhaarBack', label: 'Aadhaar, back', hint: 'With your address' },
-  { key: 'agreement', label: 'Signed partner agreement', hint: 'Or email it to Sellar', optional: true },
+  { key: 'agreement', label: 'Signed partner agreement', hint: 'Download it below, sign every page, upload a photo or PDF' },
 ];
 
 /** KYC: upload to partnerKyc/{uid}/…, then saathiSubmitKyc. Payouts wait for Sellar's check. */
@@ -161,6 +162,7 @@ function KycCard({ uid, a, toast }: { uid: string; a: AgentRecord; toast: Toast 
   const send = async () => {
     if (!files.pan) return setErr('Add a photo of your PAN card.');
     if (!files.aadhaarFront || !files.aadhaarBack) return setErr('Add both sides of your Aadhaar card.');
+    if (!files.agreement) return setErr('Add the partner agreement, signed by you.');
     setBusy(true); setErr('');
     try {
       const paths: Partial<Record<KycKey, string>> = {};
@@ -168,7 +170,7 @@ function KycCard({ uid, a, toast }: { uid: string; a: AgentRecord; toast: Toast 
         const file = files[f.key];
         if (file) paths[f.key] = await uploadPartnerFile('partnerKyc', uid, f.key, file);
       }
-      await submitKyc({ pan: paths.pan!, aadhaarFront: paths.aadhaarFront!, aadhaarBack: paths.aadhaarBack!, agreement: paths.agreement });
+      await submitKyc({ pan: paths.pan!, aadhaarFront: paths.aadhaarFront!, aadhaarBack: paths.aadhaarBack!, agreement: paths.agreement! });
       setFiles({});
       toast('KYC sent. Sellar checks it within 2 working days.');
     } catch (e) { setErr((e as Error).message); }
@@ -196,7 +198,10 @@ function KycCard({ uid, a, toast }: { uid: string; a: AgentRecord; toast: Toast 
       {a.kyc.status === 'verified' && <p className="mt-2 text-sm text-slate-600">Your documents are checked. Payouts are open.</p>}
       {canUpload && (
         <>
-          <p className="mt-2 text-sm text-slate-600">Sellar needs these before your first payout. Clear photos or PDFs, under 8 MB each.</p>
+          <p className="mt-2 text-sm text-slate-600">
+            Sellar needs all four before your first payout. Clear photos or PDFs, under 8 MB each.{' '}
+            <a href={PARTNER_AGREEMENT_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 hover:underline">Download the partner agreement</a>
+          </p>
           <ul className="mt-3 grid gap-2 sm:grid-cols-2">
             {KYC_FILES.map((f) => (
               <FilePick key={f.key} id={`kyc-${f.key}`} label={f.label} hint={f.hint} optional={f.optional} file={files[f.key]}

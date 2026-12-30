@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Check, CheckCircle2, ChevronDown, ExternalLink, MessageCircle, Phone, PartyPopper } from 'lucide-react';
 import { ROUTES } from '../constants/routes.constants';
-import { agoText, boardStage, holdDaysLeft, payDaysLeft, phoneDisplay, telLink, timeOf, waLink, whenText } from '../lib/crm/format';
+import { agoText, boardStage, daysSinceSignup, othersOn, phoneDisplay, telLink, timeOf, waLink, whenText } from '../lib/crm/format';
 import { useActivities } from '../lib/crm/hooks';
 import type { Lead } from '../lib/crm/types';
 import { todayPlan, type TodayGroup } from '../lib/crm/views';
@@ -22,14 +22,13 @@ function reason(l: Lead, g: TodayGroup, now: Date): string {
     case 'overdue': return `${step}, was due ${whenText(l.followUpAt, now).replace(/^Yesterday/, 'yesterday')}`;
     case 'today': return `${step}, ${l.followUpAt ? timeOf(l.followUpAt) : 'today'}`;
     case 'given': return `Given to you by Sellar ${agoText(l.given?.at ?? null, now)}`;
-    case 'new': return `Added ${agoText(l.createdAt, now)}, not called yet`;
-    case 'ending': {
-      const d = holdDaysLeft(l, now) ?? 0;
-      return d === 0 ? 'Your hold ends today' : `Your hold ends in ${d} ${d === 1 ? 'day' : 'days'}`;
+    case 'new': {
+      const others = othersOn(l);
+      return `Added ${agoText(l.createdAt, now)}, not called yet${others ? `. ${others} other ${others === 1 ? 'partner has' : 'partners have'} it too` : ''}`;
     }
     case 'pay': {
-      const d = payDaysLeft(l, now) ?? 0;
-      return `Signed up, ${d} ${d === 1 ? 'day' : 'days'} left to pay`;
+      const d = daysSinceSignup(l, now) ?? 0;
+      return `Signed up ${d === 0 ? 'today' : `${d} ${d === 1 ? 'day' : 'days'} ago`}, not paid yet`;
     }
   }
 }

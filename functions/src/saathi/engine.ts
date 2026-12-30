@@ -1,10 +1,13 @@
 // The Saathi commission engine: one paid sale in, ledger lines out. Pure, so every
 // rule in the tech list has a test (engine.test.ts). The first matching rule wins:
-//   no owner / removed partner → nothing
+//   no owner (Sellar's shop) → nothing, unless a partner sent it to Sellar: if it pays
+//     within 12 months he gets 1,000 once (200 on Calci)
+//   removed partner → nothing
 //   add-on → owner gets inventory 75%, design 25%, WhatsApp own number 500/700/800
 //   Calci → 200 (1-year) or 600 (3-year), all at once
 //   offer shop (999 / 1,499 until 31 Dec) → 50%, all at once
 //   renewal (ever paid, or matches an old customer) → tier rate, locked while dormant
+//   Sellar lead (Sellar gave the partner the lead) → 50%, 1 or 3 years, outside the line, 75 / 25
 //   upgrade → new plan's commission minus what was already paid for this period
 //   3-year → flat 2,500 / 4,000 / 5,000, outside the line
 //   new 1-year → the monthly line (50% under it, price minus 500 above it)
@@ -43,6 +46,10 @@ export interface EngineShop {
     matchedCustomer: boolean;
     isOfferShop: boolean;
     referralPaid: boolean;
+    /** The partner who sent this unpaid shop to Sellar, if his reward isn't paid yet. */
+    handover?: {agentId: string; status: PartnerStatus; at: Date | null} | null;
+    /** The owner got this shop as a lead from Sellar ("Give to partner"). */
+    sellarLead?: boolean;
 }
 
 export interface EngineOwner {
@@ -102,9 +109,11 @@ export function lineCommission(base: number, used: number, lineAmount: number, c
     const room = Math.max(0, lineAmount - used);
     const under = Math.min(base, room);
     const over = base - under;
-    // A sale that crosses the line takes the 500 cut only on its part above it.
-    const overPay = over > 0 ? over - cfg.line.overCut * (over / base) : 0;
-    return round2(under * cfg.line.underRate + Math.max(0, overPay));
+    // The part above the line pays its price minus the whole 500, also when the sale
+    // crosses the line (Final Plan, the Ravi example): 2,999 then 13,996 pays
+    // 12,001 × 50% + (1,995 − 500) = 7,495.50.
+    const overPay = over > 0 ? Math.max(0, over - cfg.line.overCut) : 0;
+    return round2(under * cfg.line.underRate + overPay);
 }
 
 function full(agentId: string, type: LineType, basis: number, amount: number, ctx: EngineCtx, note: string): LineDraft {
@@ -134,7 +143,8 @@ function split(
     locked = false,
 ): LineDraft[] {
     if (amount <= 0) return [];
-    if (!cfg.splitTypes.includes(type)) {
+    // Sellar-lead sales always split 75 / 25, also under a saved version from before they existed.
+    if (!cfg.splitTypes.includes(type) && type !== "sellar_lead") {
         const l = full(agentId, type, basis, amount, ctx, note);
         return [locked ? {...l, status: "locked"} : l];
     }
@@ -183,7 +193,7 @@ const isCalci = (p: PlanId | null) => p === "pos_basic";
 
 export function computeLines(sale: EngineSale, shop: EngineShop, ctx: EngineCtx, cfg: SaathiConfig): EngineResult {
     const owner = ctx.owner;
-    if (!owner) return none("Sellar's own shop");
+    if (!owner) return handoverFlat(sale, shop, ctx, cfg) ?? none("Sellar's own shop");
     if (owner.status === "removed") return none("The partner has left");
     const base = Math.max(0, sale.base);
     const lineAmount = owner.kind === "agency" ? cfg.line.agency : cfg.line.agent;
@@ -207,7 +217,8 @@ export function computeLines(sale: EngineSale, shop: EngineShop, ctx: EngineCtx,
 
     const result = primary(sale, shop, ctx, cfg, owner, base, lineAmount);
     // ── Recruit share: 250 on each new sale in the recruit's first 12 months ──
-    const recruitSale = result.resolvedAs === "new_sale" || result.resolvedAs === "three_year";
+    const recruitSale = result.resolvedAs === "new_sale" || result.resolvedAs === "three_year" ||
+        result.resolvedAs === "sellar_lead";
     const inWindow = !ctx.ownerFirstSaleAt || sale.paidAt < addMonths(ctx.ownerFirstSaleAt, cfg.recruit.months);
     if (recruitSale && ctx.recruiter && ctx.recruiter.active && inWindow && cfg.recruit.flat > 0) {
         result.lines.push(full(ctx.recruiter.id, "recruit", base, cfg.recruit.flat, ctx, "Your recruit's sale"));
@@ -270,6 +281,20 @@ function primary(
             lineAdd: 0,
             ownSale: false,
             reason: locked ? "Renewal, locked: no own sale last month" : "Renewal",
+        };
+    }
+
+    // ── Sellar lead: 50% of the price, 1 or 3 years, outside the line, split 75 / 25 ──
+    if (shop.sellarLead && sale.kind === "new" && cfg.sellarLeadRate > 0) {
+        if (referral) return referralFlat(owner, shop, base, ctx, cfg);
+        const bonus = sale.term === "3y" ? activeBonus(sale) : renewalBonus(sale, cfg);
+        const amount = round2(base * cfg.sellarLeadRate);
+        return {
+            resolvedAs: "sellar_lead",
+            lines: split(owner.id, "sellar_lead", base, amount, ctx, cfg, bonus, "Sellar lead"),
+            lineAdd: 0,
+            ownSale: true,
+            reason: "Sale from a Sellar lead",
         };
     }
 
@@ -339,6 +364,35 @@ function referralFlat(
         lineAdd: 0,
         ownSale: false,
         reason: "Referral partner",
+    };
+}
+
+/**
+ * Sellar sells a lead or unpaid shop a partner sent to Sellar: he gets a flat amount
+ * (less on Calci), once, on the shop's first plan sale, if it comes within
+ * handoverMonths of the send. Not on add-ons or a renewal of an old customer.
+ */
+function handoverFlat(
+    sale: EngineSale,
+    shop: EngineShop,
+    ctx: EngineCtx,
+    cfg: SaathiConfig,
+): EngineResult | null {
+    const h = shop.handover;
+    if (!h || h.status === "removed") return null;
+    if (sale.kind === "addon" || !sale.planId) return null;
+    if (shop.everPaidBefore || shop.matchedCustomer) return null;
+    if (h.at && cfg.handoverMonths > 0 && sale.paidAt > addMonths(h.at, cfg.handoverMonths)) return null;
+    const amount = isCalci(sale.planId) ? cfg.handoverCalci : cfg.handoverFlat;
+    if (!(amount > 0)) return null;
+    return {
+        resolvedAs: "handover",
+        lines: [
+            full(h.agentId, "handover", Math.max(0, sale.base), amount, ctx, "Shop you sent to Sellar"),
+        ],
+        lineAdd: 0,
+        ownSale: false,
+        reason: "Handed over, sold by Sellar",
     };
 }
 

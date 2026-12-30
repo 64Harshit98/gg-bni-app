@@ -183,7 +183,11 @@ export interface ModalInvoice {
     createdAt: Date;
     dueAmount?: number;
     partyNumber?: string;
-    items?: any[];
+      items?: any[];
+    editSplits?: Record<string, number>; // present = Edit Settle mode
+    editDate?: string;
+    chequeNumber?: string;
+    chequeDate?: string;
 }
 
 interface PaymentModalProps {
@@ -196,13 +200,15 @@ interface PaymentModalProps {
     isDebitNote?: boolean;
     theme?: PaymentTheme; // 'pos' (blue, default) | 'catalogue' (orange)
     /** Online orders: offer "Loyalty Points" as a method. Omit to hide it. */
-    loyalty?: { balance: number; maxPoints: number; maxValue: number; pointValue: number };
+      loyalty?: { balance: number; maxPoints: number; maxValue: number; pointValue: number };
+    onSaveEdit?: (invoice: ModalInvoice, splits: Record<string, number>, paymentDate: string, chequeNumber?: string, chequeDate?: string) => Promise<void>;
 }
 
 const LOYALTY_METHOD = 'Loyalty Points';
 
-export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, invoice, onSubmit, availableCredit = 0, isDebitNote = false, theme = 'pos', loyalty }) => {
+export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, invoice, onSubmit, availableCredit = 0, isDebitNote = false, theme = 'pos', loyalty, onSaveEdit }) => {
     const t = PAYMENT_THEME_STYLES[theme];
+    const isEdit = !!invoice?.editSplits;
     // method value -> amount typed (string, so the input can be empty / partial)
     const [splits, setSplits] = useState<Record<string, string>>({});
     const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().split('T')[0]);
@@ -237,7 +243,13 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
             setError('');
             setChequeNumber('');
             setChequeDate('');
-            setPaymentDate(new Date().toISOString().split('T')[0]); // Reset to today when modal opens
+                      setPaymentDate(new Date().toISOString().split('T')[0]); // Reset to today when modal opens
+            if (invoice.editSplits) {
+                setSplits(Object.fromEntries(Object.entries(invoice.editSplits).map(([k, v]) => [k, v.toFixed(2)])));
+                setPaymentDate(invoice.editDate || new Date().toISOString().split('T')[0]);
+                setChequeNumber(invoice.chequeNumber || '');
+                setChequeDate(invoice.chequeDate || '');
+            }
         }
     }, [invoice]);
 
@@ -312,7 +324,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
             .map(m => ({ method: m, amount: round2(amountOf(m)) }))
             .filter(en => en.amount > 0);
 
-        if (entries.length === 0) {
+              if (entries.length === 0 && !isEdit) {
             setError('Please enter a valid amount.');
             return;
         }
@@ -352,8 +364,27 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
             return;
         }
 
-        setIsSubmitting(true);
+               setIsSubmitting(true);
         setError('');
+
+        if (isEdit && onSaveEdit) {
+            try {
+                await onSaveEdit(
+                    invoice,
+                    Object.fromEntries(entries.map(en => [en.method, en.amount])),
+                    getCombinedDateTime(paymentDate),
+                    hasPdc ? chequeNumber : undefined,
+                    hasPdc ? chequeDate : undefined,
+                );
+                onClose();
+            } catch (err) {
+                setError(err instanceof Error ? err.message : 'Could not save changes.');
+            } finally {
+                setIsSubmitting(false);
+            }
+            return;
+        }
+
         const done: string[] = [];
         try {
             const combinedDateTime = getCombinedDateTime(paymentDate);
@@ -399,7 +430,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
                         <FiCheck size={16} />
                     </span>
                     <div className="min-w-0 flex-1">
-                        <h2 className="text-[15px] font-semibold leading-snug text-[#0f172b]">Settle payment</h2>
+                        <h2 className="text-[15px] font-semibold leading-snug text-[#0f172b]">{isEdit ? 'Edit settlement' : 'Settle payment'}</h2>
                         <p className="truncate text-xs text-[#5b6b86]">For {invoice.partyName}</p>
                     </div>
                     <button type="button" onClick={onClose} aria-label="Close" className="grid h-9 w-9 place-items-center rounded-sm text-[#45556c] hover:bg-[#f5f7ff] hover:text-[#0f172b]">
@@ -412,7 +443,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
                         {/* Amount due + payment date side by side */}
                         <div className="grid grid-cols-2 gap-2">
                             <div className="min-w-0">
-                                <span className={LABEL_CLS}>Amount due</span>
+                                <span className={LABEL_CLS}>{isEdit ? 'Bill amount to settle' : 'Amount due'}</span>
                                 <div className="flex h-10 items-center justify-end rounded-sm border border-[#dfe6fb] bg-[#f5f7ff] px-3">
                                     <span className="truncate text-lg font-semibold tracking-tight text-[#0f172b] tabular-nums">
                                         ₹{(invoice.dueAmount ?? 0).toLocaleString('en-IN')}
@@ -597,7 +628,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, inv
                             className={`inline-flex h-10 items-center gap-2 rounded-sm px-4 text-sm font-medium text-white disabled:opacity-50 ${t.primaryBtn}`}
                         >
                             <FiCheck size={16} />
-                            {isSubmitting ? 'Processing...' : 'Submit payment'}
+                            {isSubmitting ? 'Processing...' : isEdit ? 'Save changes' : 'Submit payment'}
                         </button>
                     </div>
                 </form>

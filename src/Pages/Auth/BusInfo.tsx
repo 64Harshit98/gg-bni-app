@@ -32,6 +32,7 @@ import {
   Field,
   FormSection,
   FormSections,
+  IconChip,
   PANEL_MUTED,
   SelectInput,
   SupportLink,
@@ -194,6 +195,9 @@ const BusinessInfoPage: React.FC = () => {
   const [pinStatus, setPinStatus] = useState<PinStatus>('idle');
   const [showBills, setShowBills] = useState(false); // phone: bill slideshow opened
   const [referralStatus, setReferralStatus] = useState<ReferralStatus>('idle');
+  const [showReferral, setShowReferral] = useState(false);
+  // Invalid code ka error kabhi collapsed section mein chhupa na rahe
+  const referralOpen = showReferral || referralStatus === 'invalid';
   const [referralError, setReferralError] = useState(''); // the server's reason, when it refused the code
   const [emailTaken, setEmailTaken] = useState(false);
   const pinLookup = useRef<AbortController | null>(null);
@@ -356,6 +360,7 @@ const BusinessInfoPage: React.FC = () => {
   const handleClearData = () => {
     setFormData(EMPTY_FORM);
     setReferralCode('');
+    setShowReferral(false);
     setErrors({});
     setError(null);
     setPinStatus('idle');
@@ -412,105 +417,105 @@ const BusinessInfoPage: React.FC = () => {
     if (finalReferralCode && check?.referralValid === false) {
       setReferralStatus('invalid');
       setIsSubmitting(false);
-      document.getElementById('referralCode')?.focus();
+      window.setTimeout(() => document.getElementById('referralCode')?.focus());
       return;
     }
 
     const register = async (token: string | null) => {
-    setShowLoadingScreen(true);
+      setShowLoadingScreen(true);
 
-    try {
-      const businessInfoPayload = {
-        businessName: formData.businessName,
-        businessType: finalBusinessType,
-        businessCategory: finalBusinessCategory,
-        gstType: formData.gstType,
-        gstin: finalGstin,
-        streetAddress: formData.streetAddress,
-        city: formData.city,
-        state: formData.state,
-        postalCode: formData.postalCode,
-        fullAddress: `${formData.streetAddress}, ${formData.city}, ${formData.state} - ${formData.postalCode}`,
-        createdAt: new Date(),
-      };
+      try {
+        const businessInfoPayload = {
+          businessName: formData.businessName,
+          businessType: finalBusinessType,
+          businessCategory: finalBusinessCategory,
+          gstType: formData.gstType,
+          gstin: finalGstin,
+          streetAddress: formData.streetAddress,
+          city: formData.city,
+          state: formData.state,
+          postalCode: formData.postalCode,
+          fullAddress: `${formData.streetAddress}, ${formData.city}, ${formData.state} - ${formData.postalCode}`,
+          createdAt: new Date(),
+        };
 
-      // The plan is set by the server: every new shop gets the full Enterprise
-      // plan for 3 days, then moves to the free plan by itself.
+        // The plan is set by the server: every new shop gets the full Enterprise
+        // plan for 3 days, then moves to the free plan by itself.
 
-      let mappedGstScheme = 'none';
-      let mappedTaxType = 'exclusive';
+        let mappedGstScheme = 'none';
+        let mappedTaxType = 'exclusive';
 
-      if (formData.gstType === 'Composite') {
-        mappedGstScheme = 'composition';
-      } else if (formData.gstType.startsWith('Regular')) {
-        mappedGstScheme = 'regular';
-        mappedTaxType = formData.gstType === 'Regular-Inclusive' ? 'inclusive' : 'exclusive';
+        if (formData.gstType === 'Composite') {
+          mappedGstScheme = 'composition';
+        } else if (formData.gstType.startsWith('Regular')) {
+          mappedGstScheme = 'regular';
+          mappedTaxType = formData.gstType === 'Regular-Inclusive' ? 'inclusive' : 'exclusive';
+        }
+
+        const salesSettingsPayload = {
+          gstScheme: mappedGstScheme,
+          gstin: finalGstin,
+          taxType: mappedTaxType,
+        };
+
+        const catalogueSalesSettingsPayload = {
+          gstScheme: mappedGstScheme,
+          taxType: mappedTaxType,
+        };
+
+        // Just pass the raw string code down the pipeline!
+        await registerUserWithDetails(
+          previousData.fullName,
+          previousData.phoneNumber,
+          previousData.email,
+          previousData.password,
+          ROLES.OWNER,
+          businessInfoPayload,
+          null,
+          salesSettingsPayload,
+          catalogueSalesSettingsPayload,
+          [],
+          finalReferralCode,
+          token,
+        );
+
+        const currentUid = auth.currentUser?.uid;
+        await saveLeadProgress(previousData.email, {
+          status: 'Trial Plan',
+          currentStep: 'Completed',
+          userId: currentUid,
+          convertedAt: new Date(),
+          plan: 'Enterprise Trial (3 days, then free)',
+        });
+
+        setAwaitingAuth(true);
+      } catch (err) {
+        console.error('Registration failed:', err);
+        // Back to the form with everything still filled in; the draft is only cleared once signed in.
+        setIsSubmitting(false);
+        setShowLoadingScreen(false);
+        if (err instanceof SignupError && err.field === 'email') {
+          setEmailTaken(true);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else if (err instanceof SignupError && err.field === 'gstin') {
+          setErrors((prev) => ({ ...prev, gstin: err.message }));
+          window.setTimeout(() => document.getElementById('gstin')?.focus());
+        } else if (err instanceof SignupError && err.field === 'phone') {
+          // Number not verified (or taken): the next Finish setup asks for a new WhatsApp code.
+          const saved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '{}');
+          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({ ...saved, otpToken: null }));
+          setOtpToken(null);
+          setError(err.message);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else if (err instanceof SignupError && err.field === 'referral') {
+          setReferralError(err.message);
+          setReferralStatus('invalid');
+          window.setTimeout(() => document.getElementById('referralCode')?.focus());
+        } else {
+          setError((err as Error)?.message || "We couldn't finish setting up. Check your internet and tap Finish setup again.");
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
       }
-
-      const salesSettingsPayload = {
-        gstScheme: mappedGstScheme,
-        gstin: finalGstin,
-        taxType: mappedTaxType,
-      };
-
-      const catalogueSalesSettingsPayload = {
-        gstScheme: mappedGstScheme,
-        taxType: mappedTaxType,
-      };
-
-      // Just pass the raw string code down the pipeline!
-      await registerUserWithDetails(
-        previousData.fullName,
-        previousData.phoneNumber,
-        previousData.email,
-        previousData.password,
-        ROLES.OWNER,
-        businessInfoPayload,
-        null,
-        salesSettingsPayload,
-        catalogueSalesSettingsPayload,
-        [],
-        finalReferralCode,
-        token,
-      );
-
-      const currentUid = auth.currentUser?.uid;
-      await saveLeadProgress(previousData.email, {
-        status: 'Trial Plan',
-        currentStep: 'Completed',
-        userId: currentUid,
-        convertedAt: new Date(),
-        plan: 'Enterprise Trial (3 days, then free)',
-      });
-
-      setAwaitingAuth(true);
-    } catch (err) {
-      console.error('Registration failed:', err);
-      // Back to the form with everything still filled in; the draft is only cleared once signed in.
-      setIsSubmitting(false);
-      setShowLoadingScreen(false);
-      if (err instanceof SignupError && err.field === 'email') {
-        setEmailTaken(true);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      } else if (err instanceof SignupError && err.field === 'gstin') {
-        setErrors((prev) => ({ ...prev, gstin: err.message }));
-        window.setTimeout(() => document.getElementById('gstin')?.focus());
-      } else if (err instanceof SignupError && err.field === 'phone') {
-        // Number not verified (or taken): the next Finish setup asks for a new WhatsApp code.
-        const saved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '{}');
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({ ...saved, otpToken: null }));
-        setOtpToken(null);
-        setError(err.message);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      } else if (err instanceof SignupError && err.field === 'referral') {
-        setReferralError(err.message);
-        setReferralStatus('invalid');
-        window.setTimeout(() => document.getElementById('referralCode')?.focus());
-      } else {
-        setError((err as Error)?.message || "We couldn't finish setting up. Check your internet and tap Finish setup again.");
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-    }
     };
 
     // With a partner's code, prove the number first (unless it was proved a moment ago).
@@ -714,9 +719,8 @@ const BusinessInfoPage: React.FC = () => {
                     return (
                       <label
                         key={kind}
-                        className={`relative flex min-h-12 cursor-pointer items-center gap-3 rounded-sm border px-3.5 py-2.5 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-blue-600 sm:min-h-[54px] sm:flex-col sm:items-start sm:gap-0.5 ${
-                          on ? 'border-blue-600 bg-blue-50 shadow-[inset_0_0_0_1px_#155dfc]' : `bg-[#f8faff] hover:border-blue-600 ${errors.gstType ? 'border-red-700' : 'border-slate-400'}`
-                        }`}
+                        className={`relative flex min-h-12 cursor-pointer items-center gap-3 rounded-sm border px-3.5 py-2.5 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-blue-600 sm:min-h-[54px] sm:flex-col sm:items-start sm:gap-0.5 ${on ? 'border-blue-600 bg-blue-50 shadow-[inset_0_0_0_1px_#155dfc]' : `bg-[#f8faff] hover:border-blue-600 ${errors.gstType ? 'border-red-700' : 'border-slate-400'}`
+                          }`}
                       >
                         <input
                           id={`gst-${kind}`}
@@ -731,9 +735,8 @@ const BusinessInfoPage: React.FC = () => {
                         />
                         <span
                           aria-hidden="true"
-                          className={`grid size-5 shrink-0 place-items-center rounded-full border-[1.5px] sm:absolute sm:right-2.5 sm:top-2.5 sm:size-[18px] ${
-                            on ? 'border-blue-600 bg-blue-600 text-white sm:border-0' : 'border-slate-400 bg-white sm:hidden'
-                          }`}
+                          className={`grid size-5 shrink-0 place-items-center rounded-full border-[1.5px] sm:absolute sm:right-2.5 sm:top-2.5 sm:size-[18px] ${on ? 'border-blue-600 bg-blue-600 text-white sm:border-0' : 'border-slate-400 bg-white sm:hidden'
+                            }`}
                         >
                           {on && <Check size={12} strokeWidth={3} className="max-sm:hidden" />}
                           {on && <span className="size-2.5 rounded-full bg-white sm:hidden" />}
@@ -767,9 +770,8 @@ const BusinessInfoPage: React.FC = () => {
                       return (
                         <label
                           key={value}
-                          className={`relative flex h-10 cursor-pointer items-center justify-center rounded-[4px] px-3.5 text-sm font-medium has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-blue-600 sm:h-8 sm:text-[13px] ${
-                            on ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(21,48,140,0.12)]' : 'text-slate-600'
-                          }`}
+                          className={`relative flex h-10 cursor-pointer items-center justify-center rounded-[4px] px-3.5 text-sm font-medium has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-blue-600 sm:h-8 sm:text-[13px] ${on ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(21,48,140,0.12)]' : 'text-slate-600'
+                            }`}
                         >
                           <input type="radio" name="taxType" checked={on} onChange={() => handleChange('gstType', value)} className="sr-only" />
                           {label}
@@ -841,28 +843,44 @@ const BusinessInfoPage: React.FC = () => {
               </div>
             </FormSection>
 
-            <FormSection id="bus-referral" icon={Gift} tone="pink" title="Referred by a partner?" note="Optional. Enter their code if you have one.">
-              <Field
-                label="Partner code"
-                htmlFor="referralCode"
-                optional
-                error={referralStatus === 'invalid' ? referralError || REFERRAL_INVALID : undefined}
-                help={referralNote(referralStatus, partner)}
-                className="sm:max-w-[300px]"
+            <section aria-labelledby="bus-referral" className="flex flex-col gap-3 max-lg:rounded-sm max-lg:border max-lg:border-line max-lg:bg-white max-lg:p-4 max-lg:shadow-card lg:border-t lg:border-line lg:pt-4">
+              <button
+                type="button"
+                onClick={() => setShowReferral((s) => !s)}
+                aria-expanded={referralOpen}
+                disabled={referralStatus === 'invalid'}
+                className="flex w-full items-center gap-3 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
               >
-                <TextInput
-                  type="text"
-                  name="partner-code"
-                  autoComplete="off"
-                  spellCheck={false}
-                  autoCapitalize="characters"
-                  placeholder="Partner's code…"
-                  value={referralCode}
-                  onChange={(e) => setReferralCode(e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 12))}
-                  className="uppercase tracking-[0.04em] placeholder:normal-case placeholder:tracking-normal"
-                />
-              </Field>
-            </FormSection>
+                <IconChip icon={Gift} tone="pink" size="sm" />
+                <span className="flex-1">
+                  <span id="bus-referral" className="block text-sm font-semibold leading-5">Referred by a partner?</span>
+                  <span className="block text-xs leading-4 text-slate-500">
+                    {referralCode ? `Code: ${referralCode}` : 'Optional'}
+                  </span>
+                </span>
+                <ChevronDown size={16} strokeWidth={1.75} aria-hidden="true" className={`shrink-0 text-slate-500 transition-transform ${referralOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {referralOpen && (
+                <Field
+                  label="Referral code"
+                  htmlFor="referralCode"
+                  optional
+                  error={referralStatus === 'invalid' ? referralError || REFERRAL_INVALID : undefined}
+                  help={REFERRAL_NOTES[referralStatus]}
+                  className="sm:max-w-[300px]"
+                >
+                  <TextInput
+                    type="text"
+                    autoComplete="off"
+                    placeholder="Partner's code"
+                    value={referralCode}
+                    onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                    className="uppercase tracking-[0.04em] placeholder:normal-case placeholder:tracking-normal"
+                  />
+                </Field>
+              )}
+            </section>
           </FormSections>
 
           <button type="button" onClick={handleClearData} className={`${authBtn.ghost} self-center sm:hidden`}>

@@ -55,7 +55,7 @@ import { useAuth } from '../../context/auth-context';
 import BackButton from '../../Components/BackButton';
 import PartyLoyaltyCard from '../../Components/PartyLoyaltyCard';
 import { useSalesSettings } from '../../context/SettingsContext';
-import { State, PLANS } from '../../enums';
+import { State, PLANS, Permissions } from '../../enums';
 import { normalizePlan } from '../../context/Plan';
 import { Modal } from '../../constants/Modal';
 import { useInvoiceCommunication } from '../Journal/hooks'
@@ -64,7 +64,7 @@ import type { Invoice } from '../Journal/journal.types';
 import { resolveCompanyLogoBase64 } from '../../Catalogue/hooks/useCompanyLogo';
 import sellarLogo from '../../assets/sellar-logo.png';
 import { AddPartyModal } from '../../Components/AddPartyModal';
-
+import { loadEditSettlement, saveEditedSettlement, type SettleCollection } from '../../lib/editSettlement';
 interface BulkOpeningBalanceRow {
     partyName: string;
     partyNumber: string;
@@ -174,7 +174,8 @@ const PartyLedger: React.FC = () => {
         selectedPartyName, setSelectedPartyName,
         selectedPartyLedger,
         updateTransactionLocally,
-        updateOpeningBalanceLocally,
+              updateOpeningBalanceLocally,
+        refreshLedger,
         addOpeningBalance,
         addBulkOpeningBalances,
         deleteParty,
@@ -190,7 +191,7 @@ const PartyLedger: React.FC = () => {
     const [sendingReminderFor, setSendingReminderFor] = useState<string | null>(null);
 
     // Bill action sheet (WhatsApp / Download / Print / QR), same as the Transactions page
-    const { currentUser } = useAuth();
+     const { currentUser, hasPermission } = useAuth();
     const { salesSettings } = useSalesSettings();
     const [actionModal, setActionModal] = useState<{ message: string; type: State } | null>(null);
     const [isPosBasicPlan, setIsPosBasicPlan] = useState(false);
@@ -1195,6 +1196,39 @@ const PartyLedger: React.FC = () => {
         });
         await loadAvailableCredit(txn.partyNumber, txn.type === 'purchase');
         setIsPaymentModalOpen(true);
+    };
+
+    const openEditSettle = async (party: PartySummary, txn: LedgerTxn) => {
+        if (!companyId) return;
+        const collectionName: SettleCollection = txn.isOpeningBalance ? 'openingBalances' : txn.type === 'sale' ? 'sales' : 'purchases';
+        try {
+            const info = await loadEditSettlement(companyId, collectionName, txn.id);
+            await loadAvailableCredit(txn.partyNumber, txn.type === 'purchase');
+            setAvailableCredit((v) => v + info.usedCredit); // already used amount stays usable
+            setSelectedInvoiceForPayment({
+                id: txn.id, type: txn.type, collectionName,
+                partyName: party.partyName, partyNumber: txn.partyNumber,
+                dueAmount: info.total, editSplits: info.splits, editDate: info.date,
+                chequeNumber: info.chequeNumber, chequeDate: info.chequeDate,
+            });
+            setIsPaymentModalOpen(true);
+        } catch (e: any) {
+            showToast(e.message || 'Could not load payments.', 'error');
+        }
+    };
+
+    const handleSaveEdit = async (invoice: any, splits: Record<string, number>, paymentDate: string, chequeNumber?: string, chequeDate?: string) => {
+        if (!companyId) throw new Error('Company ID not found.');
+        const { creditDelta } = await saveEditedSettlement({
+            companyId, collectionName: invoice.collectionName, docId: invoice.id,
+            splits, paymentDate, chequeNumber, chequeDate, aliases,
+            userId: (currentUser as any)?.uid ?? '', adjustDueBalance: true,
+        });
+        const apply = (v: number | null) => (v === null ? v : v - creditDelta);
+        if (invoice.type === 'purchase') setPartyDebit(apply);
+        else setPartyCredit(apply);
+        refreshLedger();
+        showToast('Settlement updated.');
     };
 
     // Every due of one direction at once — what they owe you, or (if nothing) what you owe them.
@@ -2278,7 +2312,8 @@ const PartyLedger: React.FC = () => {
                 invoice={selectedInvoiceForPayment}
                 onSubmit={selectedInvoiceForPayment?.isSettleAll ? handleSettleAllPayment : handleSettlePayment}
                 availableCredit={availableCredit}
-                isDebitNote={selectedInvoiceForPayment?.type === 'purchase'}
+                              isDebitNote={selectedInvoiceForPayment?.type === 'purchase'}
+                onSaveEdit={handleSaveEdit}
             />
             {/* Hidden file input shared by every "Upload Excel" trigger */}
             <input type="file" ref={bulkFileInputRef} onChange={handleBulkFileSelected} className="hidden" accept=".xlsx, .xls" />
@@ -2311,7 +2346,8 @@ const PartyLedger: React.FC = () => {
             const time = new Date(t.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
             // This bill's payments + returns, already in date order (from billGroups)
             const lines = billGroups.find((g) => g.key === t.id)?.lines || [];
-            const returned = returnedOf(t);
+                     const returned = returnedOf(t);
+            const canEdit = paid > 0 && !advance && hasPermission(Permissions.EditTransactions);
             return (
                 <DetailPanel
                     open
@@ -2321,8 +2357,13 @@ const PartyLedger: React.FC = () => {
                         ? <span className="rounded-sm bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-700">Unpaid</span>
                         : undefined}
                     subtitle={`${formatFullDate(t.createdAt)}, ${time} · ${t.isOpeningBalance ? 'Opening balance' : purchase ? 'Purchase' : 'Sale'}`}
-                    footer={(canSettle || (!t.isOpeningBalance && !purchase && companyId)) ? (
+                                    footer={(canSettle || canEdit || (!t.isOpeningBalance && !purchase && companyId)) ? (
                         <div className="flex gap-2">
+                            {canEdit && (
+                                <button type="button" onClick={() => { setExpandedBillId(null); openEditSettle(party, t); }} className="inline-flex flex-1 items-center justify-center rounded-sm border border-slate-300 bg-white px-3 py-2.5 text-sm font-medium text-slate-700">
+                                    Edit Settle
+                                </button>
+                            )}
                             {canSettle && (
                                 <button onClick={() => { setExpandedBillId(null); openSettleForTxn(party, t); }} className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-sm bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">
                                     <Check size={15} /> Settle {inr(t.dueAmount)}

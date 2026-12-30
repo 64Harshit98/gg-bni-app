@@ -53,7 +53,7 @@ import { db } from '../../lib/Firebase';
 import { useAuth } from '../../context/auth-context';
 import { useCatalogueData } from '../../context/CatalogueDataContext';
 import { Modal } from '../../constants/Modal';
-import { State } from '../../enums';
+import { State, Permissions } from '../../enums';
 import { OrderActionSheet, PrintSubMenuModal, QrCodeModal } from '../Orders/components';
 import { useOrderCommunication } from '../Orders/hooks';
 import type { Order } from '../Orders/orders.types';
@@ -64,7 +64,7 @@ import BackButton from '../../Components/BackButton';
 import { resolveCompanyLogoBase64 } from '../../Catalogue/hooks/useCompanyLogo';
 import sellarLogo from '../../assets/sellar-logo.png';
 import { AddPartyModal } from '../../Components/AddPartyModal';
-
+import { loadEditSettlement, saveEditedSettlement, type SettleCollection } from '../../lib/editSettlement';
 /*
   Catalogue palette (SELLAR artifact `.cat`): primary #c2410c = orange-700, accent #f97316 = orange-500,
   soft #ffedd5 = orange-100, canvas #fff5ec, warning #a16207 = yellow-700 (never reads as brand).
@@ -144,6 +144,7 @@ const CataloguePartyLedger: React.FC = () => {
         selectedPartyLedger,
         updateTransactionLocally,
         updateOpeningBalanceLocally,
+        refreshLedger,
         addOpeningBalance,
         addBulkOpeningBalances,
         deleteParty,
@@ -157,7 +158,7 @@ const CataloguePartyLedger: React.FC = () => {
     const [sendingReminderFor, setSendingReminderFor] = useState<string | null>(null);
 
     // Bill action sheet (WhatsApp / Download / Print / QR), same as the Orders page
-    const { currentUser } = useAuth();
+    const { currentUser, hasPermission } = useAuth();
     const { items: catalogueItems } = useCatalogueData();
     const [actionModal, setActionModal] = useState<{ message: string; type: State } | null>(null);
     const [companyInfo, setCompanyInfo] = useState<any>(null);
@@ -892,6 +893,36 @@ const CataloguePartyLedger: React.FC = () => {
         });
         await loadAvailableCredit(party.partyNumber);
         setIsPaymentModalOpen(true);
+    };
+
+    const openEditSettle = async (party: PartySummary, txn: LedgerTransaction) => {
+        if (!companyId) return;
+        const collectionName: SettleCollection = txn.isOpeningBalance ? 'openingBalances' : 'Orders';
+        try {
+            const info = await loadEditSettlement(companyId, collectionName, txn.id);
+            await loadAvailableCredit(party.partyNumber);
+            setAvailableCredit((v) => v + info.usedCredit);
+            setSelectedInvoiceForPayment({
+                id: txn.id, type: 'sale', collectionName,
+                partyName: party.partyName, partyNumber: party.partyNumber,
+                dueAmount: info.total, editSplits: info.splits, editDate: info.date,
+                chequeNumber: info.chequeNumber, chequeDate: info.chequeDate,
+            });
+            setIsPaymentModalOpen(true);
+        } catch (e: any) {
+            showToast(e.message || 'Could not load payments.', 'error');
+        }
+    };
+
+    const handleSaveEdit = async (invoice: any, splits: Record<string, number>, paymentDate: string, chequeNumber?: string, chequeDate?: string) => {
+        if (!companyId) throw new Error('Company ID not found.');
+        await saveEditedSettlement({
+            companyId, collectionName: invoice.collectionName, docId: invoice.id,
+            splits, paymentDate, chequeNumber, chequeDate, aliases,
+            userId: (currentUser as any)?.uid ?? '',
+        });
+        refreshLedger();
+        showToast('Settlement updated.');
     };
 
     const openSettleAll = async (party: PartySummary) => {
@@ -1929,6 +1960,7 @@ const CataloguePartyLedger: React.FC = () => {
                 availableCredit={availableCredit}
                 onSubmit={selectedInvoiceForPayment?.isSettleAll ? handleSettleAllPayment : handleSettlePayment}
                 theme="catalogue"
+                onSaveEdit={handleSaveEdit}
             />
             {/* Hidden file input shared by every "Upload Excel" trigger */}
             <input type="file" ref={bulkFileInputRef} onChange={handleBulkFileSelected} className="hidden" accept=".xlsx, .xls" />
@@ -1960,6 +1992,7 @@ const CataloguePartyLedger: React.FC = () => {
             // This order's payments + returns, already in date order (from billGroups)
             const lines = billGroups.find((g) => g.key === t.id)?.lines || [];
             const returned = returnedOf(t);
+          const canEdit = paid > 0 && !advance && hasPermission(Permissions.EditTransactions);
             return (
                 <DetailPanel
                     open
@@ -1969,8 +2002,17 @@ const CataloguePartyLedger: React.FC = () => {
                         ? <span className="rounded-sm bg-yellow-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-yellow-700">Unpaid</span>
                         : undefined}
                     subtitle={`${formatFullDate(t.createdAt)}, ${time} · ${t.isOpeningBalance ? 'Opening balance' : 'Order'}`}
-                    footer={(canSettle || !t.isOpeningBalance) ? (
+                    footer={(canSettle || canEdit || !t.isOpeningBalance) ? (
                         <div className="flex gap-2">
+                            {canEdit && (
+                                <button
+                                    type="button"
+                                    onClick={() => { setExpandedBillId(null); openEditSettle(party, t); }}
+                                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-sm border border-slate-300 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 hover:border-orange-300"
+                                >
+                                    <Pencil size={15} /> Edit Settle
+                                </button>
+                            )}
                             {canSettle && (
                                 <button onClick={() => { setExpandedBillId(null); openSettleForTxn(party, t); }} className={`inline-flex flex-1 items-center justify-center gap-1.5 px-4 py-2.5 text-sm ${primaryBtn}`}>
                                     <Check size={15} /> Settle {inr(t.dueAmount)}

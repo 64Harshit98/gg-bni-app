@@ -128,7 +128,7 @@ const SettingItem = ({ title, desc, tint, icon, to, onClick, value: liveValue, v
 
 /* ---------- Group (overline on mobile / heading on desktop) ---------- */
 const Group = ({ title, children }: { title: string; children: React.ReactNode }) => (
-  <section className="mb-5 md:mb-6">
+  <section className="mb-5 md:mb-6 has-[>div:empty]:hidden">
     <h2
       className="m-0 mb-2 text-[11px] leading-4 font-semibold tracking-[.08em] uppercase text-[#5b6b86]
                  md:mb-3 md:text-base md:leading-6 md:normal-case md:tracking-normal md:text-[#0f172b]"
@@ -433,14 +433,16 @@ const Masters = () => {
                   </ShowWrapper>
                 )}
                 {match(K.barcode) && (
-                  <PlanLock permission={Permissions.ManageBarcodeSetting}><SettingItem
-                    to={ROUTES.BARCODE_SETTING}
-                    tint="blue"
-                    icon={ICONS.barcode}
-                    title="Barcode / Label Setting"
-                    value={barcodeValue}
-                    desc="Label size, format and what prints on it"
-                  /></PlanLock>
+                  <ShowWrapper requiredPermission={Permissions.ManageBarcodeSetting}>
+                    <SettingItem
+                      to={ROUTES.BARCODE_SETTING}
+                      tint="blue"
+                      icon={ICONS.barcode}
+                      title="Barcode / Label Setting"
+                      value={barcodeValue}
+                      desc="Label size, format and what prints on it"
+                    />
+                  </ShowWrapper>
                 )}
               </Group>
             )}
@@ -458,13 +460,15 @@ const Masters = () => {
                   /></PlanLock>
                 )}
                 {match(K.perm) && (
-                  <PlanLock permission={Permissions.SetPermissions}><SettingItem
-                    to={ROUTES.PERMSETTING}
-                    tint="green"
-                    icon={ICONS.permission}
-                    title="Permission Setting"
-                    desc="What each role can see and change"
-                  /></PlanLock>
+                  <ShowWrapper requiredPermission={Permissions.SetPermissions}>
+                    <SettingItem
+                      to={ROUTES.PERMSETTING}
+                      tint="green"
+                      icon={ICONS.permission}
+                      title="Permission Setting"
+                      desc="What each role can see and change"
+                    />
+                  </ShowWrapper>
                 )}
               </Group>
             )}
@@ -490,7 +494,7 @@ const Masters = () => {
                   tint="blue"
                   icon={ICONS.setup}
                   title="Company Setup"
-                                    desc="Import sales, purchases and expenses, or reset company data"
+                  desc="Import sales, purchases and expenses, or reset company data"
                 />
               </Group>
             )}

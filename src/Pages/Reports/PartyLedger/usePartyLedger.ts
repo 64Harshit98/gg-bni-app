@@ -1167,7 +1167,16 @@ export default function usePartyLedger() {
         isLoading, authLoading, error,
         companyId: currentUser?.companyId,
         updateTransactionLocally,
-        updateOpeningBalanceLocally,
+               updateOpeningBalanceLocally,
+        refreshLedger: () => {
+            const companyId = currentUser?.companyId;
+            if (!companyId) return;
+            clearSalesReportCache(companyId);
+            clearPurchaseReportCache(companyId);
+            clearOpeningBalanceCache(companyId);
+            setAppliedFilters((f) => (f ? { ...f } : f));
+            setReloadKey((k) => k + 1);
+        },
         addOpeningBalance,
         openingBalances,
         addBulkOpeningBalances,

@@ -919,6 +919,13 @@ export default function useCataloguePartyLedger() {
     companyId,
     updateTransactionLocally,
     updateOpeningBalanceLocally,
+    refreshLedger: () => {
+      if (!companyId) return;
+      clearCatalogueOrdersRangeCache(companyId);
+      clearOpeningBalanceCache(companyId);
+      setAppliedFilters((f) => (f ? { ...f } : f));
+      setReloadKey((k) => k + 1);
+    },
     addOpeningBalance,
     openingBalances,
     addBulkOpeningBalances,

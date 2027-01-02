@@ -103,6 +103,7 @@ vi.mock('firebase/firestore', () => ({
     return {
       delete: (ref: any) => writes.push(() => fake.server[ref.name].delete(ref.id)),
       set: (ref: any, data: any) => writes.push(() => fake.server[ref.name].set(ref.id, data)),
+      update: (ref: any, data: any) => writes.push(() => fake.server[ref.name].set(ref.id, { ...fake.server[ref.name].get(ref.id), ...data })),
       commit: async () => { writes.forEach((w) => w()); fake.notify(); },
     };
   },
@@ -442,5 +443,44 @@ describe('item count check', () => {
     const reopened = await open();
     expect(reopened.ids()).toEqual(ids.slice(0, 2));
     reopened.close();
+  });
+});
+
+describe('many item changes at once', () => {
+  it('saves a burst of snapshots in a pass or two, not one full rewrite each', async () => {
+    ['a', 'b', 'c'].forEach(putOnServer);
+    const opened = await open();
+    const before = opened.seen.length;
+
+    // 50 snapshots in a row, as a bulk write's batches raise them
+    for (let n = 0; n < 50; n++) {
+      fake.server.items.set('a', { name: `a${n}`, isDeleted: false, updatedAt: stamp() });
+      later();
+      fake.notify();
+    }
+    await settle();
+    await settle();
+
+    expect(opened.seen.length - before).toBeLessThanOrEqual(2);
+    const last = opened.seen[opened.seen.length - 1];
+    expect(last.find((i) => i.id === 'a')?.name).toBe('a49');
+    expect(fake.idb.get(ITEMS_KEY).find((i: Item) => i.id === 'a').name).toBe('a49');
+    opened.close();
+  });
+
+  it('writes a bulk update in batches and the listener brings every item back', async () => {
+    const ids = Array.from({ length: 900 }, (_, k) => `i${k}`);
+    ids.forEach((id) => fake.server.items.set(id, { name: id, isDeleted: false, isListed: false, updatedAt: stamp() }));
+    later();
+    const opened = await open();
+
+    const result = await getFirestoreOperations(COMPANY).bulkUpdateItems(ids.map((id) => ({ id, patch: { isListed: true } })));
+    await settle();
+    await settle();
+
+    expect(result.committed).toHaveLength(900);
+    const last = opened.seen[opened.seen.length - 1];
+    expect(last.filter((i) => i.isListed).length).toBe(900);
+    opened.close();
   });
 });

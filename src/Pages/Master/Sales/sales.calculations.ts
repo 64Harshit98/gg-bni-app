@@ -1,6 +1,7 @@
 import type { SalesItem } from './sales.types';
 import { discountBaseOf, savedDiscountFields } from './sales.discountBase';
 import { resolveLineTaxType } from '../../../constants/models';
+import { splitItemDiscount } from '../../../lib/itemDiscountSplit';
 
 // ─────────────────────────────────────────────────────────────────────────
 // This file holds THREE separate, independently-called calculation
@@ -323,17 +324,8 @@ export const calculatePdfItemDiscounts = (item: any): PdfItemDiscounts => {
     const d1Pct = Number(item.discount || item.discountPercentage) || 0;
     const d2Pct = Number(item.discount2) || 0;
 
-    const priceAfterD1 = basePrice * (1 - d1Pct / 100);
-    const priceAfterD2 = priceAfterD1 * (1 - d2Pct / 100);
-
-    const discount1Amount = (basePrice - priceAfterD1) * qty;
-    let discount2Amount = (priceAfterD1 - priceAfterD2) * qty;
-
-    // Agar discount2 % missing hai, actual amount se back-calculate karo
-    if (d2Pct === 0 && itemAmount > 0) {
-        const totalDiscountAmt = (basePrice * qty) - itemAmount;
-        discount2Amount = Math.max(0, totalDiscountAmt - discount1Amount);
-    }
+    // Exact ₹ split: the saved % is rounded, so MRP × % alone can be paise off (700.02)
+    const { discount1Amount, discount2Amount } = splitItemDiscount(basePrice, qty, d1Pct, d2Pct, itemAmount);
 
     let absoluteDiscount = (basePrice * qty) - itemAmount;
     if (absoluteDiscount < 0) absoluteDiscount = 0;

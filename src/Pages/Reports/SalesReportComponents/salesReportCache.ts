@@ -1,6 +1,8 @@
 import { Timestamp, type QueryDocumentSnapshot } from 'firebase/firestore';
 import { createRangeCache, toPlain } from '../reportRangeCache';
 import type { ReturnEntry, SaleRecord } from './salesReport.utils';
+import { keptPaymentMethods } from '../../../lib/changeReturned';
+import { cashRefundOfReturn } from '../../../lib/cashRefund';
 
 // Sales report data, cached per date range — see reportRangeCache.ts.
 
@@ -30,6 +32,7 @@ export const mapReturnHistory = (raw: any): ReturnEntry[] =>
       amount: items.reduce((s: number, i: { amount: number }) => s + i.amount, 0),
       items,
       exchangedItems,
+      cashRefunded: cashRefundOfReturn(h),
     };
   });
 
@@ -41,7 +44,8 @@ const mapSale = (snap: QueryDocumentSnapshot): SaleRecord => {
     partyNumber: data.partyNumber || '',
     invoiceNumber: data.invoiceNumber || 'N/A',
     totalAmount: data.totalAmount || 0,
-    paymentMethods: data.paymentMethods || {},
+    // Money kept: change handed back is off (older bills saved the amount handed over)
+    paymentMethods: keptPaymentMethods(data),
     dueAmount: Number(data.dueAmount) || 0,
     salesmanId: data.salesmanId || '',
     salesmanName: data.salesmanName || '',
@@ -56,7 +60,7 @@ const mapSale = (snap: QueryDocumentSnapshot): SaleRecord => {
 };
 
 const salesCache = createRangeCache<SaleRecord>({
-  name: 'salesReportCacheV4', // V4: records now carry itemPointsTotal
+  name: 'salesReportCacheV5', // V5: paymentMethods are net of change handed back
   collectionName: 'sales',
   mapDoc: mapSale,
 });

@@ -418,9 +418,9 @@ export const SharedItemGroupPage: React.FC<SharedItemGroupProps> = ({ routes, th
 
       if (itemsToUpdate.length > 0) {
         showSuccessMessage(`Syncing... Linking ${itemsToUpdate.length} item(s) to groups.`);
-        for (const update of itemsToUpdate) {
-          await dbOperations.updateItem(update.itemId, { itemGroupId: update.newGroupId });
-        }
+        // Batched: a large catalogue would otherwise raise a snapshot per item.
+        // A failed one stays as it was and gets linked again on the next load.
+        await dbOperations.bulkUpdateItems(itemsToUpdate.map(u => ({ id: u.itemId, patch: { itemGroupId: u.newGroupId } })));
       }
 
       setAllItems(allItems);
@@ -646,11 +646,13 @@ export const SharedItemGroupPage: React.FC<SharedItemGroupProps> = ({ routes, th
   const handleMoveItems = async (itemIds: string[], targetGroupId: string | null) => {
     if (!dbOperations || itemIds.length === 0) return;
     const targetName = targetGroupId ? (groupIdToName.get(targetGroupId) ?? 'group') : 'Uncategorized';
-    for (const id of itemIds) {
-      await dbOperations.updateItem(id, {
-        itemGroupId: targetGroupId ?? '',
-        itemGroupIds: targetGroupId ? [targetGroupId] : [],
-      });
+    const { failed } = await dbOperations.bulkUpdateItems(itemIds.map(id => ({
+      id,
+      patch: { itemGroupId: targetGroupId ?? '', itemGroupIds: targetGroupId ? [targetGroupId] : [] },
+    })));
+    if (failed.length) {
+      await fetchAndSyncGroups();
+      throw new Error(`${failed.length} of ${itemIds.length} item(s) couldn't be moved. Check your internet and try again.`);
     }
     await fetchAndSyncGroups(); // refreshes allItems, counts, stock values
     showSuccessMessage(`Moved ${itemIds.length} item(s) to "${targetName}".`);
@@ -662,9 +664,8 @@ export const SharedItemGroupPage: React.FC<SharedItemGroupProps> = ({ routes, th
       const allItems = await dbOperations.syncItems();
       const itemsToUncategorize = allItems.filter(i => i.itemGroupId === groupToDelete.id);
 
-      for (const item of itemsToUncategorize) {
-        await dbOperations.updateItem(item.id!, { itemGroupId: "" });
-      }
+      const { failed } = await dbOperations.bulkUpdateItems(itemsToUncategorize.map(item => ({ id: item.id!, patch: { itemGroupId: "" } })));
+      if (failed.length) throw new Error(`${failed.length} item(s) couldn't be moved out of this group. Check your internet and try again.`);
       await dbOperations.deleteItemGroupIfUnused(groupToDelete);
 
       showSuccessMessage(`Group deleted. ${itemsToUncategorize.length} items moved to Uncategorized.`);
@@ -728,7 +729,7 @@ export const SharedItemGroupPage: React.FC<SharedItemGroupProps> = ({ routes, th
     try {
       setLoading(true);
       const items = await dbOperations.syncItems();
-      let moved = 0;
+      const moves: { id: string; patch: Record<string, string | string[]> }[] = [];
 
       for (const item of items) {
         if (!item.id) continue;
@@ -740,11 +741,13 @@ export const SharedItemGroupPage: React.FC<SharedItemGroupProps> = ({ routes, th
           const mapped: string[] = item.itemGroupIds.map((id: string) => (dupIds.has(id) ? keepId : id));
           updates.itemGroupIds = mapped.filter((id, index, self) => self.indexOf(id) === index);
         }
-        if (Object.keys(updates).length > 0) {
-          await dbOperations.updateItem(item.id, updates);
-          moved++;
-        }
+        if (Object.keys(updates).length > 0) moves.push({ id: item.id, patch: updates });
       }
+
+      const { committed, failed } = await dbOperations.bulkUpdateItems(moves);
+      // The duplicates still have items in them: keep them rather than leave those items pointing nowhere
+      if (failed.length) throw new Error(`${failed.length} item(s) couldn't be moved. Check your internet and try again.`);
+      const moved = committed.length;
 
       for (const dup of duplicates) {
         await dbOperations.deleteItemGroupIfUnused(dup);

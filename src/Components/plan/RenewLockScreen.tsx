@@ -6,7 +6,7 @@ import { ShieldCheck } from 'lucide-react';
 import { db } from '../../lib/Firebase';
 import { logoutUser } from '../../lib/AuthOperations';
 import { ROUTES } from '../../constants/routes.constants';
-import { PAID_PLANS, getPlanInfo } from '../../constants/planCatalog';
+import { OFFER_ENDS_AT, PAID_PLANS, getPlanInfo, offerFor, priceFor } from '../../constants/planCatalog';
 import { usePlanTone } from '../../lib/catalogueArea';
 
 interface Props {
@@ -37,6 +37,10 @@ const RenewLockScreen = ({ companyId, pack }: Props) => {
     }, [companyId]);
 
     const plan = getPlanInfo(pack) ?? PAID_PLANS[0];
+    const yearOffer = offerFor(plan, '1y');
+    const threeYearOffer = offerFor(plan, '3y');
+    const anyOffer = threeYearOffer ?? yearOffer;
+    const offerEnds = OFFER_ENDS_AT?.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
 
     const openExport = () => {
         // Tell the shop's agent (or Sellar's team) to call; never blocks the export.
@@ -58,8 +62,16 @@ const RenewLockScreen = ({ companyId, pack }: Props) => {
 
                 <button onClick={() => navigate(`${ROUTES.SUBSCRIPTION_PAGE}`)}
                     className={`mt-5 grid w-full gap-0.5 rounded-sm px-4 py-3 text-white ${cat ? 'bg-[#c2410c] hover:bg-[#9a3412]' : 'bg-[#155dfc] hover:bg-[#1447e6]'}`}>
-                    <span className="text-base font-semibold">Renew for 3 years · ₹{n(plan.prices['3y'])}</span>
-                    <span className="text-xs text-white/80">or 1 year for ₹{n(plan.prices['1y'])} · plus GST</span>
+                    <span className="text-base font-semibold">
+                        Renew for 3 years · ₹{n(priceFor(plan, '3y'))}
+                        {threeYearOffer && <s className="ml-1.5 text-sm font-normal text-white/70">₹{n(threeYearOffer.was)}</s>}
+                    </span>
+                    <span className="text-xs text-white/80">
+                        or 1 year for ₹{n(priceFor(plan, '1y'))}
+                        {yearOffer && <s className="ml-1 text-white/60">₹{n(yearOffer.was)}</s>}
+                        {anyOffer && ` · ${anyOffer.percentOff}% off till ${offerEnds}`}
+                        {' · plus GST'}
+                    </span>
                 </button>
 
                 <div className="mt-4 flex items-center justify-center gap-4 text-xs">

@@ -37,6 +37,7 @@ import {
 } from '../../../../lib/quickAddItems';
 import { rememberScanAliases } from '../../../../lib/scanAliases';
 import { notify, inr } from '../../../../lib/notify';
+import { trimHistoryToPaymentMethods, type BillPayment } from '../../../../lib/billPayments';
 
 // Moved verbatim from Purchase.tsx (was a module-level helper above the
 // component, L34-38). Removes all undefined values from an object before
@@ -700,7 +701,14 @@ export const usePurchasePayment = ({
                 });
 
                 const editedDate = getParsedInvoiceDate();
-                const updatedPurchaseData: Partial<PurchaseDocumentData> = {
+
+                // The edit replaces paymentMethods. Keep paymentHistory and dueAmount in step with it,
+                // or the Party Ledger shows the bill as paid (from the history) and due (from paymentMethods) at once.
+                const newPaymentMethods = completionData.paymentDetails || {};
+                const oldHistory = (purchaseDoc.data().paymentHistory || []) as BillPayment[];
+                const trimmedHistory = trimHistoryToPaymentMethods(oldHistory, newPaymentMethods);
+
+                const updatedPurchaseData: Partial<PurchaseDocumentData> & { paymentHistory?: BillPayment[]; dueAmount?: number } = {
                     partyName: completionData.partyName.trim(),
                     partyNumber: completionData.partyNumber.trim(),
                     partyAddress: completionData.partyAddress || '',
@@ -720,7 +728,9 @@ export const usePurchasePayment = ({
                     narration: completionData.narration || '',
                     transportDetails: completionData.transportDetails,
                     totalAmount: finalTotalAmount,
-                    paymentMethods: completionData.paymentDetails,
+                    paymentMethods: newPaymentMethods,
+                    dueAmount: Math.max(0, Number(newPaymentMethods.due) || 0),
+                    ...(trimmedHistory !== oldHistory ? { paymentHistory: trimmedHistory } : {}),
                     updatedAt: serverTimestamp(),
                     createdAt: editedDate,
                     ...(completionData.dueDate ? { dueDate: completionData.dueDate } : {}),

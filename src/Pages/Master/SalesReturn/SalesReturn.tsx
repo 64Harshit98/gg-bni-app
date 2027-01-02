@@ -273,6 +273,10 @@ const SalesReturnPage: React.FC = () => {
   const balanceTone = finalBalance >= 0 ? 'bg-[#e9faef] text-[#008236]' : 'bg-[#ffeef0] text-[#d5000c]';
   // Amount on the balance panel: what actually goes back, else the full balance
   const shownBalance = finalBalance > 0 && refundable > 0 ? refundable : finalBalance;
+  // The balance is rounded to the rupee (like the saved bill); show the paise it drops,
+  // so Net return value − new items value adds up to it.
+  const balanceRoundOff = Math.round((finalBalance - (totalReturnValue - totalExchangeValue)) * 100) / 100;
+  const roundOffText = `${balanceRoundOff > 0 ? '+' : '−'} ₹${fmt(Math.abs(balanceRoundOff), 2)}`;
   // Credit / refund choice only when some paid money actually goes back
   const showBalanceSelect = modeOfReturn === 'Exchange' && finalBalance > 0 && refundable > 0;
   const balanceNote = finalBalance > 0 && refundable <= 0
@@ -642,6 +646,11 @@ const SalesReturnPage: React.FC = () => {
                           <p>Exchange Value</p><p className="font-semibold tabular-nums text-[#155dfc]">₹{fmt(totalExchangeValue, 2)}</p>
                         </div>
                       )}
+                      {Math.abs(balanceRoundOff) >= 0.01 && (
+                        <div className="flex items-center justify-between text-xs text-[#45556c]">
+                          <p>Round off</p><p className="tabular-nums">{roundOffText}</p>
+                        </div>
+                      )}
                     </div>
 
                     <div className={`flex items-center justify-between gap-3 rounded-sm px-3.5 py-3 ${balanceTone}`}>
@@ -698,6 +707,12 @@ const SalesReturnPage: React.FC = () => {
                     <div className="flex justify-between text-[#45556c]">
                       <span>Less: new items value</span>
                       <span className="tabular-nums text-[#155dfc]">- ₹{fmt(totalExchangeValue, 2)}</span>
+                    </div>
+                  )}
+                  {Math.abs(balanceRoundOff) >= 0.01 && (
+                    <div className="flex justify-between text-[#45556c]">
+                      <span>Round off</span>
+                      <span className="tabular-nums">{roundOffText}</span>
                     </div>
                   )}
                 </div>

@@ -88,7 +88,10 @@ export interface SalesInvoice {
     subtotal?: number;
     discount?: number;
     manualDiscount?: number;
+    /** Change handed back to the customer. */
     revDiscount?: number;
+    /** paymentMethods hold the money kept (change already off). Older bills hold the money handed over. */
+    paymentsNetOfChange?: boolean;
     roundOff?: number;
     taxableAmount?: number;
     taxAmount?: number;

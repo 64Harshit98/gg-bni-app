@@ -867,15 +867,18 @@ const BusinessInfoPage: React.FC = () => {
                   htmlFor="referralCode"
                   optional
                   error={referralStatus === 'invalid' ? referralError || REFERRAL_INVALID : undefined}
-                  help={REFERRAL_NOTES[referralStatus]}
+                  help={referralNote(referralStatus, partner)}
                   className="sm:max-w-[300px]"
                 >
                   <TextInput
                     type="text"
+                    name="partner-code"
                     autoComplete="off"
+                    spellCheck={false}
+                    autoCapitalize="characters"
                     placeholder="Partner's code"
                     value={referralCode}
-                    onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                    onChange={(e) => setReferralCode(e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 12))}
                     className="uppercase tracking-[0.04em] placeholder:normal-case placeholder:tracking-normal"
                   />
                 </Field>

@@ -1,4 +1,5 @@
 import type { Invoice } from './journal.types';
+import { keptPaymentMethods } from '../../lib/changeReturned';
 
 // ─── UI helpers (display only), shared by the bill list and the bill detail ──
 export const fmt = (n: number) =>
@@ -30,8 +31,9 @@ export const fmtCompact = (n: number) => {
       return fmt(num);
 };
 
+// Money kept per method: change handed back is already off (old bills saved the amount handed over)
 export const getActiveModes = (invoice: Invoice) =>
-  Object.entries(invoice.paymentMethods || {}).filter(([key, value]) => key !== 'due' && Number(value) > 0);
+  Object.entries(keptPaymentMethods(invoice)).filter(([key, value]) => key !== 'due' && Number(value) > 0);
 
 export const modeLabel = (mode: string) => (mode === 'upi' ? 'UPI' : mode.replace(/_/g, ' '));
 

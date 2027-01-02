@@ -127,6 +127,23 @@ const partyKey = (party: Pick<PartySummary, 'partyNumber' | 'partyName'>) =>
 
 const inr = (n: number) => `₹${Math.round(Math.abs(n)).toLocaleString('en-IN')}`;
 
+// A sale line as charged: the price after item discount, not the MRP.
+// Bill lines keep it in effectiveUnitPrice; lines added by an exchange keep it in
+// unitPrice / _effectiveUnitPrice (and may have no MRP at all, which used to show ₹0).
+const saleDetailItem = (raw: Record<string, unknown>, name: string, quantity: number) => {
+    const num = (v: unknown) => Number(v) || 0;
+    const lineTotal = num(raw.finalPrice) || num(raw.amount);
+    const unit = num(raw.effectiveUnitPrice) || num(raw._effectiveUnitPrice) || num(raw.unitPrice)
+        || (lineTotal && quantity ? lineTotal / quantity : 0) || num(raw.mrp);
+    const mrp = num(raw.mrp);
+    const notes: string[] = [];
+    if (mrp - unit > 0.01) notes.push(`was ₹${mrp.toLocaleString('en-IN', { maximumFractionDigits: 2 })} · ₹${((mrp - unit) * quantity).toLocaleString('en-IN', { maximumFractionDigits: 2 })} off`);
+    const amount = lineTotal || unit * quantity;
+    // Tax-exclusive bills store the line with GST added, so it is more than qty × price
+    if (amount - unit * quantity > 0.5) notes.push('incl. GST');
+    return { name, quantity, unitPrice: unit, amount, note: notes.join(' · ') || undefined };
+};
+
 /* ---------- STATEMENT PDF HELPERS (same look as Sales Report PDF) ---------- */
 type RGB = [number, number, number];
 const PDF_RADIUS = 0.5; // ≈ Tailwind rounded-sm
@@ -856,7 +873,7 @@ const PartyLedger: React.FC = () => {
                     const sfDoc = await transaction.get(obRef);
                     if (!sfDoc.exists()) throw new Error('Opening balance record not found.');
                     const data = sfDoc.data();
-                    const currentDue = data.dueAmount ?? data.amount ?? 0;
+                    const currentDue = Number(data.dueAmount ?? data.amount ?? 0) || 0;
                     if (amount > currentDue) throw new Error(`Amount (₹${amount}) exceeds due (₹${currentDue}).`);
 
                     // Merged numbers: credit note whole group se kata hai. Reads pehle write se pehle hone chahiye, isliye yahin.
@@ -957,7 +974,8 @@ const PartyLedger: React.FC = () => {
 
                 // ✅ Safely get current due amount from multiple sources
                 const currentPaymentMethods = data.paymentMethods || {};
-                const currentDue = currentPaymentMethods.due || data.dueAmount || 0;
+                // `??`, not `||`: a due of 0 means paid, and must not fall through to an old dueAmount
+                const currentDue = Number(currentPaymentMethods.due ?? data.dueAmount ?? 0) || 0;
 
                 // ✅ Prevent overpayment
                 if (amount > currentDue) {
@@ -1282,8 +1300,12 @@ const PartyLedger: React.FC = () => {
         /** Return / exchange / credit note issued against a sale bill. Info only: effect is 0. */
         isReturn?: boolean;
         amount?: number;
-        /** Exchange only: the new items the customer took, e.g. "Rice × 2". */
+        /** Exchange only: the new items the customer took, e.g. "Rice × 2 (₹120)". */
         exchangedText?: string;
+        /** Exchange only: value of the new items the customer took. */
+        exchangedAmount?: number;
+        /** Cash handed back to the customer by this return. */
+        cashRefunded?: number;
         txn: LedgerTxn;
     }
 
@@ -1310,8 +1332,11 @@ const PartyLedger: React.FC = () => {
             if (!t.isOpeningBalance && !purchase) {
                 (t.returnHistory || []).forEach((r, i) => {
                     const isExchange = r.modeOfReturn.trim().toLowerCase().startsWith('exchange');
-                    const itemsText = r.items.map((it) => `${it.name} × ${it.quantity}`).join(', ');
-                    const exchangedText = (r.exchangedItems || []).map((it) => `${it.name} × ${it.quantity}`).join(', ');
+                    const withPrice = (it: { name: string; quantity: number; amount: number }) =>
+                        `${it.name} × ${it.quantity}${it.amount > 0 ? ` (${inr(it.amount)})` : ''}`;
+                    const itemsText = r.items.map(withPrice).join(', ');
+                    const exchangedText = (r.exchangedItems || []).map(withPrice).join(', ');
+                    const exchangedAmount = (r.exchangedItems || []).reduce((s, it) => s + (Number(it.amount) || 0), 0);
                     entries.push({
                         key: `r-${t.id}-${i}`,
                         date: r.returnedAt || t.createdAt,
@@ -1323,6 +1348,8 @@ const PartyLedger: React.FC = () => {
                         isReturn: true,
                         amount: r.amount,
                         exchangedText: exchangedText || undefined,
+                        exchangedAmount: exchangedAmount > 0 ? exchangedAmount : undefined,
+                        cashRefunded: r.cashRefunded || undefined,
                         txn: t,
                     });
                 });
@@ -1447,6 +1474,23 @@ const PartyLedger: React.FC = () => {
         return () => { cancelled = true; };
     }, [selectedPartyLedger?.partyNumber, companyId, aliases]);
 
+    const timeOf = (ms: number) => new Date(ms).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+
+    // Exchange: "Returned ₹1,584 · Took ₹2,100 · Customer paid ₹516 more"
+    // Plain return refunded in cash: "₹1,584 refunded in cash"
+    const returnSummary = (l: StatementEntry) => {
+        if (!l.isReturn) return null;
+        if (!l.exchangedAmount) return l.cashRefunded ? `${inr(l.cashRefunded)} refunded in cash` : null;
+        const returned = l.amount || 0;
+        const diff = l.exchangedAmount - returned;
+        const diffText = Math.abs(diff) < 0.5
+            ? 'even exchange'
+            : diff > 0
+                ? `customer paid ${inr(diff)} more`
+                : `${inr(diff)} back to customer`;
+        return `Returned ${inr(returned)} · Took ${inr(l.exchangedAmount)} · ${diffText}`;
+    };
+
     // Small lines under an order: "PAID ₹650 CASH 04 Dec" / "RETURN ₹250 CREDIT NOTE 04 Dec"
     const groupLines = (g: (typeof billGroups)[number]) =>
         g.lines.length > 0 && (
@@ -1458,11 +1502,12 @@ const PartyLedger: React.FC = () => {
                         </span>
                         <span className="font-medium text-slate-800">{inr(l.isReturn ? l.amount || 0 : l.effect)}</span>
                         {l.mode && <span className="rounded-sm bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">{l.mode}</span>}
-                        <span className="text-slate-400">{formatDayMonth(l.date)}</span>
+                        <span className="text-slate-400">{formatDayMonth(l.date)}{l.isReturn && `, ${timeOf(l.date)}`}</span>
                         {l.isReturn && (
                             <span className="basis-full text-slate-500">
                                 Returned: {l.sub.replace(/^against [^·]*·?\s*/, '')}
                                 {l.exchangedText && <span className="block">Exchanged for: {l.exchangedText}</span>}
+                                {returnSummary(l) && <span className="block font-medium text-slate-700">{returnSummary(l)}</span>}
                             </span>
                         )}
                     </li>
@@ -1850,7 +1895,6 @@ const PartyLedger: React.FC = () => {
             setInvoiceToPrint({
                 ...data,
                 id: t.id,
-                createdAt: t.createdAt, // millis; the raw doc has a Firestore Timestamp, which the bill can't parse
                 type: 'Credit', // Journal uses 'Credit' for sale bills
                 invoiceNumber: data.invoiceNumber ?? t.invoiceNumber,
                 partyName: data.partyName || party.partyName,
@@ -1861,6 +1905,8 @@ const PartyLedger: React.FC = () => {
                 items: data.items || t.items || [],
                 paymentMethods: data.paymentMethods || t.paymentMethods || {},
                 paymentHistory: data.paymentHistory || t.paymentHistory || [],
+                // A Date like the Journal's: the raw doc holds a Firestore Timestamp, which printed "Invalid Date"
+                createdAt: new Date(t.createdAt),
                 time: new Date(t.createdAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }),
             } as unknown as Invoice);
         } catch (err) {
@@ -2411,8 +2457,13 @@ const PartyLedger: React.FC = () => {
                             <DetailItems
                                 items={(t.items || []).map((item) => {
                                     const raw = item as unknown as Record<string, unknown>;
-                                    const unit = Number(purchase ? raw.purchasePrice : raw.mrp) || Number(raw.mrp) || 0;
-                                    return { name: String(raw.name ?? ''), quantity: Number(raw.quantity) || 0, unitPrice: unit };
+                                    const name = String(raw.name ?? '');
+                                    const quantity = Number(raw.quantity) || 0;
+                                    if (purchase) {
+                                        const unit = Number(raw.purchasePrice) || Number(raw.mrp) || 0;
+                                        return { name, quantity, unitPrice: unit };
+                                    }
+                                    return saleDetailItem(raw, name, quantity);
                                 })}
                             />
                         </DetailSection>
@@ -2433,14 +2484,16 @@ const PartyLedger: React.FC = () => {
                                                 {l.mode && <span className="rounded-sm bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">{l.mode}</span>}
                                             </div>
                                             <p className="mt-1 text-xs text-slate-500">
-                                                {formatFullDate(l.date)}
-                                                {!l.isReturn && `, ${new Date(l.date).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}`}
+                                                {formatFullDate(l.date)}, {timeOf(l.date)}
                                             </p>
                                             {l.isReturn && l.sub.replace(/^against [^·]*·?\s*/, '') && (
                                                 <p className="text-xs text-slate-500">Returned: {l.sub.replace(/^against [^·]*·?\s*/, '')}</p>
                                             )}
                                             {l.exchangedText && (
                                                 <p className="text-xs text-slate-500">Exchanged for: {l.exchangedText}</p>
+                                            )}
+                                            {returnSummary(l) && (
+                                                <p className="text-xs font-medium text-slate-700">{returnSummary(l)}</p>
                                             )}
                                         </div>
                                         <span className={`shrink-0 font-semibold ${l.isReturn ? 'text-amber-700' : 'text-green-700'}`}>

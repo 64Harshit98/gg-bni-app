@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../lib/Firebase';
+import { getItemWriteQueue } from '../lib/ItemsFirebase';
 import { useDatabase, useShopUser } from './auth-context';
 import { Role, type User } from '../Role/permission';
 import type { Item, ItemGroup } from '../constants/models';
@@ -29,8 +30,21 @@ export const CatalogueDataProvider: React.FC<{ children: ReactNode }> = ({ child
     const dbOperations = useDatabase();
     const companyId = currentUser?.companyId;
 
-    const [items, setItems] = useState<Item[]>([]);
+    // What the listener last sent; `items` below is this with unconfirmed writes laid over it
+    const [listenedItems, setListenedItems] = useState<Item[]>([]);
     const [itemsLoading, setItemsLoading] = useState(true);
+
+    // Item writes still on their way (bulkUpdateItems) show on every page at
+    // once, and drop back off if they fail. See lib/itemWriteQueue.ts.
+    const writeQueue = useMemo(() => (companyId ? getItemWriteQueue(companyId) : null), [companyId]);
+    const [writesVersion, setWritesVersion] = useState(0);
+    useEffect(() => writeQueue?.subscribe(() => setWritesVersion((v) => v + 1)), [writeQueue]);
+    const items = useMemo(
+        () => (writeQueue ? writeQueue.overlay(listenedItems) : listenedItems),
+        // writesVersion: the queue's own state changed
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [listenedItems, writeQueue, writesVersion],
+    );
 
     const [workers, setWorkers] = useState<User[]>([]);
     const [workersLoading, setWorkersLoading] = useState(true);
@@ -50,8 +64,11 @@ export const CatalogueDataProvider: React.FC<{ children: ReactNode }> = ({ child
             return;
         }
         setItemsLoading(true);
+        const queue = getItemWriteQueue(companyId);
         const unsubscribe = dbOperations.listenToItems((liveItems: Item[]) => {
-            setItems(liveItems);
+            // Confirmed writes this list now carries stop being laid over it
+            queue.reconcile(liveItems);
+            setListenedItems(liveItems);
             setItemsLoading(false);
         });
         return () => unsubscribe();

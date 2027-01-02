@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PAID_PLANS, perDay, planOrderId, withGst } from './planCatalog';
+import { PAID_PLANS, offerFor, perDay, planOrderId, priceFor, withGst } from './planCatalog';
 import { istMonthKey, previousMonthKey } from '../lib/usageMonth';
 
 describe('plan catalogue', () => {
@@ -18,6 +18,27 @@ describe('plan catalogue', () => {
             ['Catalogue', 3999, 7999],
             ['Calci', 999, 2499],
         ]);
+    });
+
+    it('charges the year-end offer until 31 Dec IST, then list prices', () => {
+        const before = new Date('2026-12-31T23:59:00+05:30');
+        const after = new Date('2027-01-01T00:00:00+05:30');
+        const at = (when: Date) => PAID_PLANS.map(p => [p.name, priceFor(p, '1y', when), priceFor(p, '3y', when)]);
+        expect(at(before)).toEqual([
+            ['POS', 1499, 2499],
+            ['Enterprise', 2499, 4999],
+            ['Catalogue', 1999, 3999],
+            ['Calci', 999, 1249],
+        ]);
+        expect(at(after)).toEqual([
+            ['POS', 2999, 4999],
+            ['Enterprise', 4999, 9999],
+            ['Catalogue', 3999, 7999],
+            ['Calci', 999, 2499],
+        ]);
+        expect(offerFor(PAID_PLANS[0], '1y', before)).toEqual({ was: 2999, now: 1499, percentOff: 50 });
+        expect(offerFor(PAID_PLANS[0], '3y', before)).toEqual({ was: 4999, now: 2499, percentOff: 50 });
+        expect(offerFor(PAID_PLANS[0], '1y', after)).toBeNull();
     });
 
     it('builds payment ids and GST totals', () => {

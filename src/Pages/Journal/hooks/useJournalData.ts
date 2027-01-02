@@ -11,6 +11,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../../lib/Firebase';
 import { formatDate } from '../../../lib/format';
+import { changeReturnedOf, keptPaymentMethods, PAYMENTS_NET_FLAG } from '../../../lib/changeReturned';
 import type { Invoice } from '../journal.types';
 import { loadJournalCache, saveJournalCache } from '../journalCache';
 
@@ -151,14 +152,15 @@ export const useJournalData = (
           };
         });
 
-        const calculatedTotal = Object.values(paymentMethods).reduce(
+        const changeReturned = changeReturnedOf(data);
+        const paymentsNetOfChange = data[PAYMENTS_NET_FLAG] === true;
+        // Money kept (change already off), whichever way the bill was saved
+        const fallbackAmount = Object.values(keptPaymentMethods(data)).reduce(
           (sum: number, value: any) => sum + (typeof value === 'number' ? value : 0),
           0
         );
         const returnHistory = data.returnHistory || [];
         const savedAmount = Number(data.totalAmount) || 0;
-        const changeReturned = Number(data.revDiscount) || 0;
-        const fallbackAmount = calculatedTotal - changeReturned;
         // Poora return ho chuka bill: totalAmount 0 hi sahi hai, paymentMethods fallback mat lagao
         const isFullyReturned = savedAmount === 0 && returnHistory.length > 0;
         const correctDisplayAmount = savedAmount > 0 || isFullyReturned ? savedAmount : fallbackAmount;
@@ -185,6 +187,8 @@ export const useJournalData = (
           items: items,
           returnedItemsSnapshot: data.returnedItemsSnapshot || [],
           paymentMethods: paymentMethods,
+          changeReturned,
+          paymentsNetOfChange,
           paymentHistory: data.paymentHistory || [],
           taxType: data.taxType || '',
           gstScheme: data.gstScheme || '',

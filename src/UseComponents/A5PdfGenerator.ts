@@ -124,7 +124,10 @@ export const generateA5Invoice = async (
     const billQr = printAsEstimate ? null : await makeBillUpiQr({
         upiId: data.upiId,
         payeeName: data.companyName,
-        amount: qrPayAmount(data.due, data.finalAmount, data.advance),
+        // Old returned bills can carry paise in their due; ask for whole rupees like the printed total
+        amount: data.returned
+            ? Math.max(0, Math.round(qrPayAmount(data.due, data.finalAmount, data.advance)))
+            : qrPayAmount(data.due, data.finalAmount, data.advance),
         billNumber: data.invoice?.number,
     });
     // ================= DRAW PAGE HELPER =================
@@ -569,6 +572,7 @@ export const generateA5Invoice = async (
             recompute: isExplicitEstimate,
             // catalogue orders take the discount off after tax, never inside the lines
             discountInLinesByDefault: allRowsSaved && (data as any).isCatalogue !== true,
+            roundSaved: !!data.returned,
         });
 
         // Item points earned on this bill (lines already reflect returns). Never on a real estimate.

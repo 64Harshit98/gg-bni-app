@@ -20,6 +20,40 @@ import {
 import { del, get, set, update } from 'idb-keyval';
 import type { Item, ItemGroup } from '../constants/models';
 import { Role, type User } from '../Role/permission';
+import { createWriteQueue, type ItemUpdate, type WriteProgress, type WriteQueue, type WriteResult } from './itemWriteQueue';
+
+// One write queue per company for the whole session, not per getFirestoreOperations
+// call: that object is rebuilt on every auth token refresh, and a bulk write
+// still running has to keep going and stay on screen across it.
+const itemWriteQueues = new Map<string, WriteQueue>();
+
+export const getItemWriteQueue = (companyId: string): WriteQueue => {
+  let queue = itemWriteQueues.get(companyId);
+  if (!queue) {
+    const itemsRef = collection(doc(db, 'companies', companyId), 'items');
+    queue = createWriteQueue({
+      commit: async (updates) => {
+        const batch = writeBatch(db);
+        updates.forEach(({ id, patch }) =>
+          batch.update(doc(itemsRef, id), { ...patch, updatedAt: serverTimestamp() }));
+        await batch.commit();
+      },
+    });
+    itemWriteQueues.set(companyId, queue);
+  }
+  return queue;
+};
+
+// Firestore here keeps unsent writes in memory only: closing the tab mid-way
+// loses them, so the browser asks first while any are waiting.
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', (event) => {
+    if ([...itemWriteQueues.values()].some((q) => q.pendingCount() > 0)) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+}
 
 // A Firestore Timestamp in memory, a plain { seconds } once it has been through IndexedDB
 const toMillis = (value: any): number => value?.toMillis?.() ?? (value?.seconds ?? 0) * 1000;
@@ -220,44 +254,78 @@ export const getFirestoreOperations = (companyId: string) => {
 
       const listenForItems = (syncTime?: SyncTime) => {
         const myGeneration = ++generation;
+        const isCurrent = () => !cancelled && myGeneration === generation;
         // A full download has nothing to check against yet
         let countChecked = !syncTime;
+
+        // Snapshots can come far faster than they can be saved: a bulk write's
+        // batches, a big sale. Each used to rewrite the whole cached list and
+        // re-render every page, all of them at once, which froze a tab on a
+        // large catalogue. Changes now pile up here (latest version of each
+        // item) and one pass at a time saves everything that came in meanwhile.
+        const pending = new Map<string, { id: string; data: () => DocumentData }>();
+        // docs of the newest snapshot the server confirmed and the sync time hasn't used yet
+        let confirmedDocs: { data: () => DocumentData; metadata: { hasPendingWrites: boolean } }[] | null = null;
+        let draining = false;
+
+        const saveChanged = async (changed: { id: string; data: () => DocumentData }[]) => {
+          if (cacheFailed) return showWithoutCache(changed);
+          try {
+            show(await mergeIntoCache(changed));
+          } catch (e) {
+            cacheFailed = true;
+            console.error(`Couldn't save ${changed.length} items on this device (${(e as Error)?.name}); showing them unsaved`, e);
+            showWithoutCache(changed);
+          }
+        };
+
+        const drain = async () => {
+          if (draining) return;
+          draining = true;
+          try {
+            while (isCurrent()) {
+              if (pending.size) {
+                const changed = [...pending.values()];
+                pending.clear();
+                await saveChanged(changed);
+                // What came in meanwhile is saved before the sync time moves past it
+                continue;
+              }
+
+              const confirmed = confirmedDocs;
+              confirmedDocs = null;
+              if (!confirmed || cacheFailed) return;
+              await advanceSyncTime(confirmed);
+              if (pending.size || confirmedDocs) continue;
+
+              if (countChecked) return;
+              countChecked = true;
+              if (!(await cacheIsShort())) continue;
+              if (!isCurrent()) return;
+
+              // Drop the sync time first, so a download cut short starts over next
+              // time. Retire this listener before that, so its snapshots still
+              // being handled can't write the sync time back.
+              generation++;
+              unsubscribeItems();
+              await del(TIME_KEY);
+              if (!cancelled) listenForItems();
+              return;
+            }
+          } finally {
+            draining = false;
+          }
+        };
 
         // includeMetadataChanges: without it, a cache-only first result that the
         // server then confirms unchanged raises no second snapshot, and the
         // sync time and count check below would never get a confirmed one.
-        unsubscribeItems = onSnapshot(itemsChangedSince(syncTime), { includeMetadataChanges: true }, async (snapshot) => {
+        unsubscribeItems = onSnapshot(itemsChangedSince(syncTime), { includeMetadataChanges: true }, (snapshot) => {
           // docChanges, not docs: a snapshot carries the whole result, which is
           // every item while downloading them all, on each later change too.
-          const changed = snapshot.docChanges().filter(c => c.type !== 'removed').map(c => c.doc);
-          if (changed.length) {
-            if (cacheFailed) {
-              showWithoutCache(changed);
-            } else {
-              try {
-                show(await mergeIntoCache(changed));
-              } catch (e) {
-                cacheFailed = true;
-                console.error(`Couldn't save ${changed.length} items on this device (${(e as Error)?.name}); showing them unsaved`, e);
-                showWithoutCache(changed);
-              }
-            }
-          }
-
-          if (snapshot.metadata.fromCache || cacheFailed || cancelled || myGeneration !== generation) return;
-          await advanceSyncTime(snapshot.docs);
-
-          if (countChecked) return;
-          countChecked = true;
-          if (!(await cacheIsShort()) || cancelled || myGeneration !== generation) return;
-
-          // Drop the sync time first, so a download cut short starts over next
-          // time. Retire this listener before that, so its snapshots still
-          // being handled can't write the sync time back.
-          generation++;
-          unsubscribeItems();
-          await del(TIME_KEY);
-          if (!cancelled) listenForItems();
+          snapshot.docChanges().forEach(c => { if (c.type !== 'removed') pending.set(c.doc.id, c.doc); });
+          if (!snapshot.metadata.fromCache) confirmedDocs = snapshot.docs;
+          void drain();
         }, (error) => {
           console.error("Live Sync Error:", error);
         });
@@ -361,6 +429,14 @@ export const getFirestoreOperations = (companyId: string) => {
         updatedAt: serverTimestamp()
       });
     },
+
+    // For changing many items at once: batched, merged and shown at once on
+    // every page (see itemWriteQueue.ts). Resolves when all are written; the
+    // ones that couldn't be come back in `failed`, already put back on screen.
+    bulkUpdateItems: (
+      updates: { id: string; patch: Partial<Omit<Item, 'id' | 'createdAt' | 'companyId'>> }[],
+      onProgress?: (progress: WriteProgress) => void
+    ): Promise<WriteResult> => getItemWriteQueue(companyId).enqueue(updates as ItemUpdate[], onProgress),
 
     deleteItem: async (id: string): Promise<void> => {
       const docRef = doc(itemRef, id);

@@ -522,6 +522,8 @@ export const useSalesPayment = ({
                 taxType: finalTaxType,
                 totalAmount: finalInvoiceTotal,
                 paymentMethods: completionData.paymentDetails,
+                // The drawer saves the money kept (change already off); tells readers not to take it off again
+                paymentsNetOfChange: true,
                 partyName: completionData.partyName,
                 partyNumber: completionData.partyNumber,
                 partyAddress: completionData.partyAddress || '',

@@ -46,7 +46,12 @@ export interface Invoice {
   /** YYYY-MM-DD by which the due is expected (optional). */
   dueDate?: string;
   items?: InvoiceItem[];
+  /** As saved. Use keptPaymentMethods (lib/changeReturned) to show or add these up. */
   paymentMethods?: DocumentData;
+  /** Change handed back to the customer (the bill doc's revDiscount). */
+  changeReturned?: number;
+  /** True when paymentMethods already has the change taken off (newer bills). */
+  paymentsNetOfChange?: boolean;
   paymentHistory?: any[];
   returnHistory?: DocumentData[];
   returnedItemsSnapshot?: any[];
@@ -160,6 +165,10 @@ export interface PdfData {
   paymentBreakdown?: { label: string; amount: number }[];
   /** Return ke baad is bill par kitna credit note issue hua */
   creditNoteIssued?: number;
+  /** Bill return / exchange se badla gaya hai: PDF iska total rupee me round karta hai */
+  returned?: boolean;
+  /** Return par customer ko cash me wapas diya gaya amount (A4 bill par alag row) */
+  cashRefunded?: number;
   loyalty?: import('../../UseComponents/loyaltyBillLine').BillLoyalty | null;
   isEstimate?: boolean;
   bankDetails: {

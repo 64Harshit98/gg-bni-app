@@ -36,6 +36,8 @@ export interface ReturnEntry {
   items: { name: string; quantity: number; amount: number }[];
   /** New items the customer took in an exchange (empty for plain returns). */
   exchangedItems?: { name: string; quantity: number; amount: number }[];
+  /** Cash handed back to the customer by this return (0 for credit notes / due-only returns). */
+  cashRefunded?: number;
 }
 
 export interface SaleRecord {

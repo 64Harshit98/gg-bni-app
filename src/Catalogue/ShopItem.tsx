@@ -3,6 +3,7 @@ import { Plus, Send, Pin, Download, Loader2, ArrowLeft, ChevronDown, Pencil, Loc
 import type { CatalogueSalesSettings } from '../Catalogue/Settings/CatalogueSalesSetting';
 import { ROUTES, productPageBuilderPath } from '../constants/routes.constants';
 import { useAuth, useDatabase } from '../context/auth-context';
+import type { WriteProgress } from '../lib/itemWriteQueue';
 import { useCatalogueData } from '../context/CatalogueDataContext';
 import type { Item, ItemGroup } from '../constants/models';
 import { ItemEditDrawer } from '../Components/ItemDrawer';
@@ -228,6 +229,9 @@ const MyShop: React.FC = () => {
     const [pendingLiveState, setPendingLiveState] = useState<boolean | null>(null);
     // Free plan: shown when a toggle would go past the live-product limit
     const [liveLimitNote, setLiveLimitNote] = useState<string | null>(null);
+    // "Make all live" still being written; the switch and products already show the result
+    const [bulkProgress, setBulkProgress] = useState<WriteProgress | null>(null);
+    const [writeError, setWriteError] = useState<string | null>(null);
     const [pdfLocked, setPdfLocked] = useState(false);
     const [showUncategorizedWarning, setShowUncategorizedWarning] = useState(false);
     const [pinnedIds, setPinnedIds] = useState<Set<string>>(new Set());
@@ -499,33 +503,36 @@ const MyShop: React.FC = () => {
                 return allIds.includes(activeCat);
             });
 
+            // Only the ones not already that way need a write
+            let itemsToUpdate = inCategory.filter(item => (item.isListed === true) !== newState);
             // Free plan: only as many as the live limit has room for.
-            let itemsToUpdate = inCategory;
             if (newState) {
-                const toList = inCategory.filter(item => item.isListed !== true);
                 const slots = freeLiveSlotsLeft(currentUser?.plan, allItems);
-                if (toList.length > slots) {
-                    itemsToUpdate = toList.slice(0, slots);
+                if (itemsToUpdate.length > slots) {
+                    itemsToUpdate = itemsToUpdate.slice(0, slots);
                     setLiveLimitNote(slots > 0
                         ? `${slots} more product${slots === 1 ? ' is' : 's are'} live now. ${LIVE_LIMIT_MESSAGE}`
                         : LIVE_LIMIT_MESSAGE);
                     setIsAllLive(false);
                 }
             }
-            const updateIds = new Set(itemsToUpdate.map(item => item.id));
+            if (itemsToUpdate.length === 0) return;
 
-            const updates = itemsToUpdate.map(item =>
-                dbOperations.updateItem(item.id!, { isListed: newState })
+            // Queued and sent in batches; the products show the change at once
+            // through the shared item list, and any that fail go back.
+            setWriteError(null);
+            setBulkProgress({ done: 0, total: itemsToUpdate.length, failed: 0 });
+            const { failed } = await dbOperations.bulkUpdateItems(
+                itemsToUpdate.map(item => ({ id: item.id!, patch: { isListed: newState } })),
+                setBulkProgress,
             );
-
-            await Promise.all(updates);
-
-            setAllItems(prev =>
-                prev.map(item => updateIds.has(item.id) ? { ...item, isListed: newState } : item)
-            );
+            if (failed.length) {
+                setWriteError(`${failed.length} product${failed.length === 1 ? '' : 's'} couldn’t be ${newState ? 'made live' : 'hidden'}. Check your internet and try again.`);
+            }
         } catch (err) {
             console.error("Bulk toggle failed:", err);
         } finally {
+            setBulkProgress(null);
             setPendingLiveState(null);
         }
     };
@@ -783,14 +790,18 @@ const MyShop: React.FC = () => {
             return;
         }
         try {
-            await dbOperations.updateItem(itemId, { isListed: newState });
+            // Through the write queue: the switch flips at once, and goes back if the write fails
+            const { failed } = await dbOperations.bulkUpdateItems([{ id: itemId, patch: { isListed: newState } }]);
+            if (failed.length) {
+                setWriteError(`Couldn’t ${newState ? 'make this product live' : 'hide this product'}. Check your internet and try again.`);
+                return;
+            }
             const updatedItem = allItems.find(i => i.id === itemId);
 
             if (updatedItem && companyId) {
                 const isNowInStock = (updatedItem.stock || 0) > 0;
                 await syncNotifyStock(companyId, updatedItem.id!, isNowInStock);
             }
-            setAllItems(prev => prev.map(item => item.id === itemId ? { ...item, isListed: newState } as Item : item));
         } catch (err) {
             console.error("Failed to update listed status:", err);
         }
@@ -857,11 +868,25 @@ const MyShop: React.FC = () => {
                             <p className="text-xs leading-[18px] text-slate-500">
                                 {isUncategorized
                                     ? 'Products without a category can’t go live. Edit a product and give it a category first.'
+                                    : bulkProgress ? `Saving ${bulkProgress.done.toLocaleString('en-IN')} of ${bulkProgress.total.toLocaleString('en-IN')} products… you can keep working.`
                                     : isAllLive ? 'Customers can see and order all of them. Turn off to hide this whole category.' : 'Turn on to show every product in this category on your store.'}
                             </p>
+                            {bulkProgress && (
+                                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label="Saving products"
+                                    aria-valuemin={0} aria-valuemax={bulkProgress.total} aria-valuenow={bulkProgress.done}>
+                                    <div className="h-full bg-sf-primary transition-[width]" style={{ width: `${(bulkProgress.done / bulkProgress.total) * 100}%` }} />
+                                </div>
+                            )}
+                            {writeError && (
+                                <p role="alert" className="mt-1 text-xs text-red-600">
+                                    {writeError}{' '}
+                                    <button type="button" onClick={() => setWriteError(null)} className="font-medium underline">Dismiss</button>
+                                </p>
+                            )}
                         </div>
                         <button type="button" role="switch" aria-checked={isAllLive} aria-label="Live all products in this category" onClick={handleToggleAllLive}
-                            className={cx('relative h-6 w-11 shrink-0 rounded-sm transition-colors', isAllLive ? 'bg-sf-primary' : 'bg-sf-control', isUncategorized && 'opacity-45')}>
+                            disabled={!!bulkProgress}
+                            className={cx('relative h-6 w-11 shrink-0 rounded-sm transition-colors disabled:opacity-70', isAllLive ? 'bg-sf-primary' : 'bg-sf-control', isUncategorized && 'opacity-45')}>
                             <span className={cx('absolute top-[3px] size-[18px] rounded-[2px] bg-white shadow-sm transition-transform', isAllLive ? 'left-[23px]' : 'left-[3px]')} />
                         </button>
                     </div>

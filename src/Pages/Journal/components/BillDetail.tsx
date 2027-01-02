@@ -8,6 +8,9 @@ import { Permissions } from '../../../enums/permissions.enum';
 import { formatDayTime } from '../../../lib/format';
 import { splitAddOns } from '../../../UseComponents/addOnText';
 import { creditNoteIssuedOf } from '../../../lib/creditNote';
+import { computeBillBreakdown } from '../../../lib/billBreakdown';
+import { changeReturnedOf } from '../../../lib/changeReturned';
+import { sumExpenses } from '../../../UseComponents/billTotals';
 import type { Invoice } from '../journal.types';
 import {
   BADGE,
@@ -106,6 +109,22 @@ export const BillDetail: React.FC<BillDetailProps> = ({
 
   // Credit note issued after returns: same helper the PDF uses, so both always show the same figure
   const creditNoteAmount = isSale ? creditNoteIssuedOf(invoice) : 0;
+
+  // Line amounts + discount / tax / expense / round-off rows that add up to the saved total.
+  // POS sales save lines with the bill discount already inside; those lines are shown
+  // before the discount so it isn't taken off twice (see lib/billBreakdown.ts).
+  const breakdown = computeBillBreakdown({
+    items: invoice.items || [],
+    billDiscount: invoice.manualDiscount || 0,
+    taxAmount: invoice.taxAmount || 0,
+    expensesTotal: sumExpenses(invoice.expenses, invoice.extraExpenseAmount),
+    savedTotal: invoice.amount,
+    discountMayBeInLines: isSale,
+  });
+
+  // Change handed back: the payment rows show the money kept, this line shows what was handed over
+  const changeReturned = changeReturnedOf(invoice);
+  const amountReceived = activeModes.reduce((s, [, v]) => s + (Number(v) || 0), 0) + changeReturned;
 
   const query = itemQuery.trim().toLowerCase();
   const matchesQuery = (name?: string) => !query || (name || '').toLowerCase().includes(query);
@@ -403,12 +422,16 @@ export const BillDetail: React.FC<BillDetailProps> = ({
         </ItemsHeader>
 
         {visibleItems.map(({ item, index }) => {
+          // Per-unit price as saved: only the fallback for an old return record with no amount
           const netUnitPrice =
             item.taxableAmount && item.quantity > 0
               ? item.taxableAmount / item.quantity
               : item.effectiveUnitPrice
                 ? item.effectiveUnitPrice
                 : (item.quantity > 0 ? (item.finalPrice / item.quantity) : 0);
+          // What the row shows: before the bill discount when the discount was spread into the lines
+          const shownRate = breakdown.unitRates[index] ?? netUnitPrice;
+          const shownAmount = breakdown.lineAmounts[index] ?? netUnitPrice * item.quantity;
 
           // --- Collect ALL returned qty for this item across all return entries ---
           // Same-item exchanges re-add a line with the SAME id as the one that
@@ -439,7 +462,7 @@ export const BillDetail: React.FC<BillDetailProps> = ({
 
           const { baseName, addOnList } = splitAddOns(item);
           const showBase = addOnList.length > 0 && addOnList.every((a) => a.price !== undefined);
-          const basePrice = netUnitPrice - addOnList.reduce((s, a) => s + (Number(a.price) || 0), 0);
+          const basePrice = shownRate - addOnList.reduce((s, a) => s + (Number(a.price) || 0), 0);
 
           return (
             <React.Fragment key={index}>
@@ -470,8 +493,8 @@ export const BillDetail: React.FC<BillDetailProps> = ({
                     {remainingQty}
                     {(item as any).unit ? ` ${(item as any).unit}` : ''}
                   </p>
-                  <p className="text-right tabular-nums whitespace-nowrap" title={fmt(netUnitPrice)}>{fmtCompact(netUnitPrice)}</p>
-                  <p className="text-right tabular-nums font-medium whitespace-nowrap" title={fmt(netUnitPrice * remainingQty)}>{fmtCompact(netUnitPrice * remainingQty)}</p>
+                  <p className="text-right tabular-nums whitespace-nowrap" title={fmt(shownRate)}>{fmtCompact(shownRate)}</p>
+                  <p className="text-right tabular-nums font-medium whitespace-nowrap" title={fmt(shownAmount)}>{fmtCompact(shownAmount)}</p>
                 </div>
               )}
 
@@ -505,12 +528,25 @@ export const BillDetail: React.FC<BillDetailProps> = ({
 
       {/* Totals */}
       <dl className={`grid grid-cols-[1fr_auto] gap-x-2 gap-y-0.5 ${GUTTER} pb-4 pt-3 text-sm`}>
-        {invoice.manualDiscount && invoice.manualDiscount > 0 ? (
+        {breakdown.billDiscount > 0 ? (
           <>
             <dt className="text-[#45556c]">Bill discount</dt>
-            <dd className="text-right tabular-nums text-[#d5000c]" title={fmt(invoice.manualDiscount)}>- {fmtCompact(invoice.manualDiscount)}</dd>
+            <dd className="text-right tabular-nums text-[#d5000c]" title={fmt(breakdown.billDiscount)}>- {fmtCompact(breakdown.billDiscount)}</dd>
+            {breakdown.enteredDiscount !== null && (
+              // The cashier's discount came off the price with GST; the row is its taxable part
+              <div className="col-span-2 -mt-0.5 text-xs text-[#5b6b86] tabular-nums">
+                {fmtCompact(breakdown.enteredDiscount)} entered, incl. {fmtCompact(breakdown.enteredDiscount - breakdown.billDiscount)} GST
+              </div>
+            )}
           </>
         ) : null}
+
+        {breakdown.taxableValue !== null && (
+          <>
+            <dt className="text-[#45556c]">Taxable value</dt>
+            <dd className="text-right tabular-nums" title={fmt(breakdown.taxableValue)}>{fmtCompact(breakdown.taxableValue)}</dd>
+          </>
+        )}
 
         {invoice.taxAmount && invoice.taxAmount > 0 ? (
           <>
@@ -533,6 +569,15 @@ export const BillDetail: React.FC<BillDetailProps> = ({
             <dd className="text-right tabular-nums" title={fmt(invoice.extraExpenseAmount)}>+ {fmtCompact(invoice.extraExpenseAmount)}</dd>
           </>
         ) : null}
+
+        {breakdown.roundOff !== 0 && (
+          <>
+            <dt className="text-[#45556c]">Round off</dt>
+            <dd className="text-right tabular-nums" title={fmt(breakdown.roundOff)}>
+              {breakdown.roundOff > 0 ? '+' : '-'} {fmtCompact(Math.abs(breakdown.roundOff))}
+            </dd>
+          </>
+        )}
 
         <dt className="pt-2 mt-1 border-t border-[#dfe6fb] text-base font-semibold text-[#0f172b]">Total</dt>
         <dd className="pt-2 mt-1 border-t border-[#dfe6fb] text-right text-base font-semibold text-[#0f172b] tabular-nums" title={fmt(invoice.amount)}>{fmtTotal(invoice.amount)}</dd>
@@ -583,6 +628,12 @@ export const BillDetail: React.FC<BillDetailProps> = ({
             ))}
           </React.Fragment>
         ))}
+
+        {changeReturned > 0 && activeModes.length > 0 && (
+          <div className="col-span-2 -mt-0.5 text-xs text-[#5b6b86] tabular-nums">
+            Received {fmtCompact(amountReceived)} · Change returned {fmtCompact(changeReturned)}
+          </div>
+        )}
 
         {invoice.status === 'Unpaid' && dueAmount > 0 && (
           <>

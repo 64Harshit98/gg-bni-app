@@ -10,7 +10,7 @@ import { logoutUser } from '../../lib/AuthOperations';
 import { ROUTES } from '../../constants/routes.constants';
 import { validateCoupon, createIciciOrder } from '../../lib/PaymentOperations';
 import {
-    PAID_PLANS, PLAN_TAX_RATE, getPlanInfo, perDay, planOrderId,
+    OFFER_ENDS_AT, PAID_PLANS, PLAN_TAX_RATE, getPlanInfo, offerFor, perDay, planOrderId, priceFor,
     type PaidPack, type PlanInfo, type PlanTerm,
 } from '../../constants/planCatalog';
 import { isLitePlan } from '../../constants/freePlan';
@@ -138,9 +138,14 @@ const SubscriptionPage: React.FC = () => {
     const isUpgradeTo = (pack: PaidPack, term: PlanTerm) =>
         !isLite && isPlanActive && !!shop?.paid && isUpgrade({ planId: currentPack, term: currentTerm }, { planId: pack, term });
 
-    // Term chosen per plan card; 3 years is the default and the highlighted one.
+    // Term chosen per plan card: 3 years is listed first and selected, unless
+    // only the 1-year term is on offer.
     const [terms, setTerms] = useState<Record<string, PlanTerm>>({});
-    const termOf = (pack: PaidPack): PlanTerm => terms[pack] ?? '3y';
+    const termsOf = (plan: PlanInfo): PlanTerm[] =>
+        offerFor(plan, '1y') && !offerFor(plan, '3y') ? ['1y', '3y'] : ['3y', '1y'];
+    const termOf = (plan: PlanInfo): PlanTerm => terms[plan.pack] ?? termsOf(plan)[0];
+    const bestOffer = Math.max(0, ...PAID_PLANS.flatMap(p => (['1y', '3y'] as PlanTerm[]).map(t => offerFor(p, t)?.percentOff ?? 0)));
+    const offerEnds = OFFER_ENDS_AT?.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
 
     // --- Checkout ---
     const [checkout, setCheckout] = useState<{ plan: PlanInfo; term: PlanTerm } | null>(null);
@@ -156,7 +161,8 @@ const SubscriptionPage: React.FC = () => {
     const [isContactModalOpen, setIsContactModalOpen] = useState(false);
 
     const currentPlanName = getPlanInfo(currentPack)?.name || LEGACY_PLAN_NAMES[currentPack] || currentPack;
-    const checkoutPrice = checkout ? checkout.plan.prices[checkout.term] : 0;
+    const checkoutPrice = checkout ? priceFor(checkout.plan, checkout.term) : 0;
+    const checkoutOffer = checkout ? offerFor(checkout.plan, checkout.term) : null;
     const checkoutPlanId = checkout ? planOrderId(checkout.plan.pack, checkout.term) : '';
     // Upgrade price for a paid shop: the new plan minus the credit for its unused months.
     const [quote, setQuote] = useState<UpgradeQuote | null>(null);
@@ -180,7 +186,7 @@ const SubscriptionPage: React.FC = () => {
     }, [checkout, checkoutPrice, appliedCoupon, quote]);
 
     const openCheckout = (plan: PlanInfo) => {
-        const term = termOf(plan.pack);
+        const term = termOf(plan);
         setCheckout({ plan, term });
         setCouponInput('');
         setCouponError('');
@@ -353,11 +359,20 @@ const SubscriptionPage: React.FC = () => {
 
                 <h2 className="m-0 mt-1 text-base leading-6 font-semibold">{isLite ? 'Upgrade' : 'Plans'}</h2>
 
+                {bestOffer > 0 && (
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-4 py-2.5 rounded-sm bg-[#fde7f3] text-[#a3005a] text-[13px] leading-5">
+                        <span className="inline-flex items-center h-[22px] px-2 rounded-sm bg-[#e6007e] text-white text-[11px] font-bold tracking-[.04em]">{bestOffer}% OFF</span>
+                        <span><b>Year-end offer</b> on all plans{offerEnds ? `, until ${offerEnds}` : ''}. Plus GST.</span>
+                    </div>
+                )}
+
                 {/* Plans, in the agreed order */}
                 <div className="grid gap-3 md:grid-cols-2">
                     {PAID_PLANS.map(plan => {
-                        const term = termOf(plan.pack);
-                        const price = plan.prices[term];
+                        const term = termOf(plan);
+                        const price = priceFor(plan, term);
+                        // "Best value" only when 3 years really costs less a day.
+                        const threeYearsCheaper = perDay(priceFor(plan, '3y'), '3y') < perDay(priceFor(plan, '1y'), '1y');
                         const isCurrent = !isLite && isPlanActive && plan.pack === currentPack;
                         // A trial is bought, not renewed.
                         const renews = isCurrent && !isNeverPaidTrial;
@@ -375,20 +390,29 @@ const SubscriptionPage: React.FC = () => {
                                     <p className="m-0 text-[13px] leading-5 text-[#45556c]">{plan.tagline}</p>
                                 </div>
 
-                                {/* Term choice: 3 years highlighted */}
+                                {/* Term choice: the offer term (or 3 years) first and selected */}
                                 <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={`${plan.name} term`}>
-                                    {(['3y', '1y'] as PlanTerm[]).map(t => {
+                                    {termsOf(plan).map(t => {
                                         const on = term === t;
+                                        const offer = offerFor(plan, t);
+                                        const tPrice = priceFor(plan, t);
                                         return (
                                             <button key={t} type="button" role="radio" aria-checked={on}
                                                 onClick={() => setTerms(prev => ({ ...prev, [plan.pack]: t }))}
                                                 className={`grid gap-0.5 text-left rounded-sm px-3 py-2 transition-colors ${on ? 'border-2 border-[#155dfc] bg-[#e6eeff] px-[11px] py-[7px]' : 'border border-[#7a8aa3] bg-white hover:bg-[#f5f7ff]'}`}>
                                                 <span className="flex items-center justify-between gap-1">
                                                     <span className="text-xs font-semibold text-[#45556c]">{t === '3y' ? '3 years' : '1 year'}</span>
-                                                    {t === '3y' && <span className="text-[10px] font-semibold uppercase tracking-[.06em] text-[#008236]">Best value</span>}
+                                                    {offer ? (
+                                                        <span className="inline-flex items-center h-[18px] px-1.5 rounded-sm bg-[#e6007e] text-white text-[10px] font-bold tracking-[.04em]">{offer.percentOff}% OFF</span>
+                                                    ) : t === '3y' && threeYearsCheaper && (
+                                                        <span className="text-[10px] font-semibold uppercase tracking-[.06em] text-[#008236]">Best value</span>
+                                                    )}
                                                 </span>
-                                                <b className="text-lg leading-6 tabular-nums">{rupees(plan.prices[t])}</b>
-                                                <span className={caption}>about ₹{perDay(plan.prices[t], t)} a day</span>
+                                                <span className="flex items-baseline flex-wrap gap-x-1.5">
+                                                    <b className={`text-lg leading-6 tabular-nums ${offer ? 'text-[#e6007e]' : ''}`}>{rupees(tPrice)}</b>
+                                                    {offer && <s className="text-xs text-[#5b6b86] tabular-nums" aria-label={`was ${rupees(offer.was)}`}>{rupees(offer.was)}</s>}
+                                                </span>
+                                                <span className={caption}>about ₹{perDay(tPrice, t)} a day</span>
                                             </button>
                                         );
                                     })}
@@ -437,8 +461,17 @@ const SubscriptionPage: React.FC = () => {
                         <dl className="grid gap-1.5 m-0 mb-4 p-4 bg-[#f5f7ff] border border-[#dfe6fb] rounded-sm text-sm tabular-nums">
                             <div className="flex justify-between gap-3">
                                 <dt className="text-[#45556c]">Plan price</dt>
-                                <dd className="m-0 text-right">{rupees(quote ? quote.listPrice : checkoutPrice)}</dd>
+                                <dd className="m-0 text-right">
+                                    {checkoutOffer && !quote && <s className="mr-1.5 text-xs text-[#5b6b86]">{rupees(checkoutOffer.was)}</s>}
+                                    {rupees(quote ? quote.listPrice : checkoutPrice)}
+                                </dd>
                             </div>
+                            {checkoutOffer && !quote && (
+                                <div className="flex justify-between gap-3 text-[#e6007e]">
+                                    <dt>Year-end offer</dt>
+                                    <dd className="m-0 text-right">{checkoutOffer.percentOff}% off</dd>
+                                </div>
+                            )}
                             {quote && (
                                 <div className="flex justify-between gap-3 text-[#008236]">
                                     <dt>Credit for unused months</dt>

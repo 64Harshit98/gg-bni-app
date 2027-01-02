@@ -70,4 +70,13 @@ describe('settleBillTotal', () => {
         });
         expect(r.total).toBe(1100);
     });
+
+    it('returned bill saved with paise: saved total rounded, paise go to round off', () => {
+        const input = { linesTotal: 3500, expensesTotal: 0, billDiscount: 300.42, savedTotal: 3199.58, recompute: false, discountInLinesByDefault: false };
+        const r = settleBillTotal({ ...input, roundSaved: true });
+        expect(r.total).toBe(3200);
+        expect(r.roundOff).toBeCloseTo(0.42, 2);
+        // Without the flag the saved total is printed as is
+        expect(settleBillTotal(input).total).toBe(3199.58);
+    });
 });

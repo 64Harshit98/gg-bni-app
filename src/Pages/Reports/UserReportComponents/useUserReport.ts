@@ -9,6 +9,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { db } from '../../../lib/Firebase';
+import { keptPaymentMethods } from '../../../lib/changeReturned';
 import { useAuth } from '../../../context/auth-context';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -200,7 +201,8 @@ export default function useUserReport() {
           return {
             id: d.id,
             totalAmount: data.totalAmount || 0,
-            paymentMethods: data.paymentMethods || {},
+            // Money kept: change handed back is off (older bills saved the amount handed over)
+            paymentMethods: keptPaymentMethods(data),
             createdAt:
               data.createdAt instanceof Timestamp
                 ? data.createdAt.toMillis()

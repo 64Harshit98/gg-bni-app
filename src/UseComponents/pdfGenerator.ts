@@ -11,6 +11,7 @@ import { printPdf } from '../lib/print/pdfPreviewPrint';
 import { splitAddOns, nameWithBase, reserveAddOnSpace, drawAddOnText } from './addOnText';
 import { needsImageText, textToImage, NAME_IMG_W, installUnicodeText } from './textToImage';
 import { loyaltyBillLine, type BillLoyalty } from './loyaltyBillLine';
+import { settleBillTotal, sumExpenses } from './billTotals';
 import { resolveVisibleColumns, normalizeExtras, applyColumnLabels, normalizeLabels, type ColKey, type PdfColumns, type PdfExtras, type PdfColumnLabels } from '../Pages/utils/invcoiceColumns';
 
 export interface InvoiceData {
@@ -69,10 +70,18 @@ export interface InvoiceData {
     roNumber?: string;
   };
   finalAmount?: number;
+  /** Older callers send the saved total under this name. */
+  grandTotal?: number;
+  /** Catalogue orders keep their lines without the bill discount. */
+  isCatalogue?: boolean;
   previousBalance?: number;
   creditNoteBalance?: number;
   creditNoteUsed?: number;
   creditNoteIssued?: number;
+  /** The bill was changed by a return or exchange. Its saved total can have paise (saved before returns rounded), so it is rounded when printed. */
+  returned?: boolean;
+  /** Cash handed back by a return. Printed as its own row; `advance` already includes it (what was paid). */
+  cashRefunded?: number;
   /** Other payment methods used on this bill (Cash, Card, UPI...), without credit note and due. */
   paymentBreakdown?: { label: string; amount: number }[];
   /** Loyalty points on this bill. Set only when Loyalty settings say to print them. */
@@ -96,6 +105,7 @@ export interface InvoiceData {
     discount2Percent?: number;  // NEW
     amount?: number;
     gstAmount?: number;
+    taxAmount?: number;
     imageBase64?: string;
     addOns?: { name: string; price?: number }[];
     addOnLines?: { name: string; price?: number }[];
@@ -267,15 +277,6 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
   const hasZeroMrp = data.items.some(item => !item.listPrice || item.listPrice === 0);
   const priceHeader = hasZeroMrp ? 'Sale Price' : 'MRP';
 
-  const visibleCols: ColKey[] = resolveVisibleColumns(data.pdfColumns, {
-    showTaxColumns, showImages, hasZeroMrp, showPoints,
-    showBillDisc: (Number(data.billDiscount) || 0) > 0,
-  });
-  const nameCol = visibleCols.indexOf('name');
-  const imageCol = visibleCols.indexOf('image');
-
-  const taxBreakdown: Record<string, { taxable: number, cgst: number, sgst: number, igst: number }> = {};
-
   // 1. Calculate proportional scales for Bill Discount
   const totalBillDiscount = Number(data.billDiscount) || 0;
   const sumPostDiscountAmounts = data.items.reduce((sum, item) => {
@@ -284,6 +285,45 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
     let fAmt = Number((item as any).finalPrice || item.amount || (item as any).total || 0);
     return sum + (tAmt > 0 || txAmt > 0 ? tAmt + txAmt : fAmt);
   }, 0);
+
+  // POS Sales saves every line with its share of the bill discount already inside
+  // (taxableAmount/taxAmount). The saved total tells whether this bill is like that.
+  const storedTotalForCheck = Number(data.finalAmount || data.grandTotal || 0);
+  const savedTotalKnown = totalBillDiscount > 0 && storedTotalForCheck > 0;
+  const discountInsideBySavedTotal = savedTotalKnown && settleBillTotal({
+    linesTotal: sumPostDiscountAmounts,
+    expensesTotal: sumExpenses(data.expenses, data.extraExpenseAmount),
+    billDiscount: totalBillDiscount,
+    savedTotal: storedTotalForCheck,
+    recompute: false,
+    discountInLinesByDefault: false,
+  }).discountInLines;
+  const discountInLines = discountInsideBySavedTotal && data.isCatalogue !== true;
+  // Lines without the discount (purchases, lines rebuilt by a return, catalogue): the
+  // discount is taken off once in the totals. Without this, bills whose total is
+  // recomputed from the lines (no-GST scheme, estimates) printed the total before it.
+  const discountOutsideLines = savedTotalKnown && !discountInLines;
+  const linesHaveTax = data.items.some(item => Number(item.taxAmount || item.gstAmount || 0) > 0);
+
+  const colCtx = {
+    showTaxColumns, showImages, hasZeroMrp, showPoints,
+    showBillDisc: totalBillDiscount > 0,
+  };
+  let visibleCols: ColKey[] = resolveVisibleColumns(data.pdfColumns, colCtx);
+  // GST is charged per line on the value after the bill discount, so a GST bill whose
+  // lines carry the discount always shows each line's share, even if the column is off.
+  if (discountInLines && linesHaveTax && !visibleCols.includes('billDisc')) {
+    visibleCols = resolveVisibleColumns({ ...(data.pdfColumns || {}), billDisc: true }, colCtx);
+  }
+  // No GST and no Bill Disc. column: print each line BEFORE the bill discount and the
+  // discount once in the totals, like the bill on screen. Otherwise the discount
+  // would be inside the line amounts with nothing on the bill saying so.
+  const printLinesBeforeBillDisc = discountInLines && !linesHaveTax && !visibleCols.includes('billDisc');
+
+  const nameCol = visibleCols.indexOf('name');
+  const imageCol = visibleCols.indexOf('image');
+
+  const taxBreakdown: Record<string, { taxable: number, cgst: number, sgst: number, igst: number }> = {};
 
   const addOnTexts: string[] = [];
   const nameImgs: ({ dataUrl: string; heightMm: number; widthMm: number } | null)[] = [];
@@ -304,7 +344,11 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
     // Sale rate BEFORE bill discount (finalPrice / amount are pre-bill-discount)
     const grossLine = Number((item as any).finalPrice || item.amount || (item as any).total || 0);
     const netUnitRate = qty > 0 ? taxableAmt / qty : 0;
-    const saleUnitRate = qty > 0 && grossLine > 0 ? grossLine / qty : netUnitRate;
+    // GST-inclusive lines: take the tax out, so Sale Price − Discount − Bill Disc. = Taxable
+    // (otherwise the GST would show up inside the Bill Disc. column).
+    const isInclusive = String((item as any).taxType || safeTaxType).toUpperCase() === 'INCLUSIVE';
+    const preTaxRatio = isInclusive && taxableAmt + taxAmt > 0 ? taxableAmt / (taxableAmt + taxAmt) : 1;
+    const saleUnitRate = qty > 0 && grossLine > 0 ? (grossLine * preTaxRatio) / qty : netUnitRate;
 
     if (mrp === 0 && saleUnitRate > 0) {
       mrp = saleUnitRate;
@@ -337,8 +381,13 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
         ? `${fmtPct((item as any).discount1Percent)}%`
         : `${((disc1Amt + disc2Amt) / units).toFixed(2)}`);
 
-    // 2. Pro-rate the global bill discount across rows
-    let billDisc = sumPostDiscountAmounts > 0 ? (finalAmount / sumPostDiscountAmounts) * totalBillDiscount : 0;
+    // 2. This row's share of the bill discount. When the discount is already inside the
+    // line, the share is what came off its taxable value (sale rate × qty − taxable), so
+    // Sale Price − Discount − Bill Disc. = Subtotal and GST is on the discounted value.
+    // Otherwise pro-rate the entered discount across rows.
+    let billDisc = discountInLines
+      ? saleUnitRate * qty - taxableAmt
+      : (sumPostDiscountAmounts > 0 ? (finalAmount / sumPostDiscountAmounts) * totalBillDiscount : 0);
     if (billDisc < 0) billDisc = 0;
 
     let taxRate = Number(item.taxRate || item.gstPercent || (item as any).tax || 0);
@@ -355,6 +404,11 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
       }
 
       taxAmt = 0;
+    }
+
+    // Line before the bill discount (sale rate × qty); the discount gets its own totals row
+    if (printLinesBeforeBillDisc && qty > 0) {
+      finalAmount = Math.max(finalAmount, Math.round(saleUnitRate * qty * 100) / 100);
     }
 
     totalQty += qty;
@@ -423,8 +477,10 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
   }
 
   // --- STRICT MATH FIX ---
-  // We DO NOT subtract billDiscount here because the items table already factors it in!
-  const pureCalculated = grossTotal + totalExtraExpenses;
+  // The bill discount is subtracted only when the printed lines don't already have it
+  // (lines printed before it, or lines saved without it).
+  const discountInTotalsRow = printLinesBeforeBillDisc || discountOutsideLines;
+  const pureCalculated = grossTotal + totalExtraExpenses - (discountInTotalsRow ? totalBillDiscount : 0);
   const storedInvoiceTotal = Number(data.finalAmount || (data as any).grandTotal || 0);
   let invoiceTotal = storedInvoiceTotal;
 
@@ -433,27 +489,34 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
   const isExemptOrEstimate = isEstimate || safeScheme === 'NONE';
   if (isExemptOrEstimate || !invoiceTotal) {
     invoiceTotal = Math.round(pureCalculated);
+  } else if (data.returned) {
+    // Bills changed by a return before returns were rounded were saved with paise (e.g. 3,698.58)
+    invoiceTotal = Math.round(invoiceTotal);
   }
 
   const rawRoundOff = invoiceTotal - pureCalculated;
   // The bill did not have any discount (in bills created after a return), so the discount amount was included in the round-off.
   // Normal round-off amounts are small, so display it separately only when the amount is <= -1 and matches the discount amount.
-  const discountLeakedIntoRoundOff =
+  const discountLeakedIntoRoundOff = !discountInTotalsRow &&
     totalBillDiscount >= 1 && rawRoundOff <= -1 && Math.abs(rawRoundOff + totalBillDiscount) < 1;
-  const billDiscountRow = discountLeakedIntoRoundOff ? totalBillDiscount : 0;
+  const billDiscountRow = discountInTotalsRow || discountLeakedIntoRoundOff ? totalBillDiscount : 0;
   const roundOffAmt = discountLeakedIntoRoundOff ? rawRoundOff + totalBillDiscount : rawRoundOff;
 
   // Lock the settled amount to a minimum of 0
   let settledAmount = data.due !== undefined ? Number(data.due) : Math.max(0, invoiceTotal - advance);
+  // Same old returned bills: their due can carry the same paise
+  if (data.returned) settledAmount = Math.max(0, Math.round(settledAmount));
 
   // An estimate re-prices the items without GST, so its printed total is lower than the
   // invoice's saved total, and the saved `due` (which includes tax) no longer matches it.
   // Keep only what the customer has actually paid on the invoice and derive the due
   // from the printed total, so Grand Total + Previous Balance = Total Balance Due.
+  // Cash a return handed back: its own row, and part of what was paid (as in `advance`)
+  const cashRefunded = Math.max(0, Number(data.cashRefunded) || 0);
   let paidAmount = advance;
   if (isEstimate) {
     if (storedInvoiceTotal > 0 && data.due !== undefined) {
-      paidAmount = Math.max(0, storedInvoiceTotal - Number(data.due));
+      paidAmount = Math.max(0, storedInvoiceTotal - Number(data.due)) + cashRefunded;
     }
     settledAmount = Math.max(0, invoiceTotal - paidAmount);
   }
@@ -795,6 +858,11 @@ export const generatePdf = async (data: InvoiceData, action: ACTION.DOWNLOAD | A
           paidBlockTop + i * 6 + 4
         );
       });
+    }
+    // Always printed when there is one: Amount Paid includes it, so without it the paid
+    // figure wouldn't add up to the total
+    if (cashRefunded > 0) {
+      addRow('Cash Refunded (Return)', cashRefunded, 6, true, false);
     }
     if (creditNoteIssued > 0) {
       addRow('Credit Note Issued (Return)', creditNoteIssued, 6, true, false);

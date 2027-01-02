@@ -16,6 +16,9 @@ import { loadAliases, resolvePhone, groupPhones, type AliasMap } from '../Custom
 import { formatDateForInput } from '../SalesReportComponents/salesReport.utils';
 import { loyaltyAccountRef, loyaltyLedgerCol } from '../../../lib/loyalty';
 import { PARTY_ADDED_EVENT } from '../../../Components/AddPartyModal';
+import { buildBillPaymentHistory, reconcileBillDue } from '../../../lib/billPayments';
+import { keptPaymentMethods } from '../../../lib/changeReturned';
+import { cashRefundedOf, paymentMethodsBeforeRefunds } from '../../../lib/cashRefund';
 
 export const normalizePartyNumber = (num?: string): string => {
     if (!num) return '';
@@ -133,32 +136,24 @@ const getMasterBalanceField = (partyType: 'Customer' | 'Supplier', balanceType: 
     }
     return 'dueBalance';
 };
-const normMethod = (m: string) => m.toLowerCase().replace(/[\s_]+/g, '');
-
 /**
  * Bill ke saare payments = stored paymentHistory (baad ke settlements)
  * + billing ke time ke payments jo paymentMethods me hain par history me nahi.
  * Method-wise compare hota hai, isliye kuch double count nahi hota.
  */
-const buildPaymentHistory = (data: any, creationMillis: number): PaymentRecord[] => {
-    const history: PaymentRecord[] = [...(data.paymentHistory || [])];
-    Object.entries(data.paymentMethods || {}).forEach(([method, amount]) => {
-        if (method === 'due' || method === 'balance' || typeof amount !== 'number' || amount <= 0) return;
-        const key = normMethod(method);
-        const inHistory = history
-            .filter((h) => normMethod(h.method || '') === key)
-            .reduce((s, h) => s + (Number(h.amount) || 0), 0);
-        const missing = amount - inHistory;
-        if (missing > 0.01) {
-            history.push({
-                amount: parseFloat(missing.toFixed(2)),
-                method,
-                date: new Date(creationMillis).toISOString(),
-                timestamp: creationMillis,
-            });
-        }
-    });
-    return history.sort((a, b) => (a.timestamp || Date.parse(a.date) || 0) - (b.timestamp || Date.parse(b.date) || 0));
+const buildPaymentHistory = (data: any, creationMillis: number): PaymentRecord[] =>
+    buildBillPaymentHistory(data.paymentHistory, data.paymentMethods, creationMillis) as PaymentRecord[];
+
+// Sale bill ka original total: return ke baad totalAmount kam ho jata hai, par
+// paymentMethods ka sum (due ke saath) original bill jitna rehta hai.
+// PartyLedger.tsx ka originalTotalOf bhi yahi karta hai.
+const saleBillTotal = (data: any): number => {
+    const total = Number(data.totalAmount) || 0;
+    if (!(data.returnHistory || []).length) return total;
+    const pmTotal = Object.entries(data.paymentMethods || {})
+        .filter(([k]) => k !== 'balance')
+        .reduce((s, [, v]) => s + (Number(v) || 0), 0);
+    return Math.max(total, pmTotal);
 };
 // Return ke item amounts me se us return ka bill discount minus karo (sirf display)
 const withBillDiscount = (history: any[]) => (history || []).map((h) => {
@@ -240,7 +235,12 @@ export default function usePartyLedger() {
                     getDocs(purchasesQ)
                 ]);
                 const mappedSales = salesSnapshot.docs.map((doc) => {
-                    const data = doc.data();
+                    const raw = doc.data();
+                    // Money kept per method: change handed back is off (older bills saved the amount handed over,
+                    // which made a 6,000 bill paid with 7,700 cash look like a 1,700 advance)
+                    // Cash refunded by a return is added back too: the save takes it off `cash` (below zero when
+                    // the customer paid by UPI/card), which made a settled bill read "you owe" the refund
+                    const data: typeof raw = { ...raw, paymentMethods: paymentMethodsBeforeRefunds(keptPaymentMethods(raw), cashRefundedOf(raw)) };
                     const creationMillis = data.createdAt instanceof Timestamp ? data.createdAt.toMillis() : Date.now();
 
                     // Billing ke time ke payments + baad ke settlements, dono
@@ -252,7 +252,8 @@ export default function usePartyLedger() {
                         partyName: data.partyName || 'N/A',
                         partyNumber: data.partyNumber || '',
                         totalAmount: data.totalAmount || 0,
-                        dueAmount: data.paymentMethods?.due ?? data.dueAmount ?? 0,
+                        // Capped at what the history leaves unpaid, so Settle matches the statement's balance
+                        dueAmount: reconcileBillDue(data.paymentMethods?.due ?? data.dueAmount, saleBillTotal(data), history),
                         paymentHistory: history, // <-- Using the reconstructed history
                         createdAt: creationMillis,
                         type: 'sale' as const,
@@ -266,21 +267,10 @@ export default function usePartyLedger() {
                     const data = doc.data();
                     const creationMillis = data.createdAt instanceof Timestamp ? data.createdAt.toMillis() : Date.now();
 
-                    let history: PaymentRecord[] = data.paymentHistory || [];
-
-                    // RETROACTIVE FIX: If no history exists, build it from initial paymentMethods
-                    if (history.length === 0 && data.paymentMethods) {
-                        Object.entries(data.paymentMethods).forEach(([method, amount]) => {
-                            if (method !== 'due' && method !== 'balance' && typeof amount === 'number' && amount > 0) {
-                                history.push({
-                                    amount: amount,
-                                    method: method,
-                                    date: new Date(creationMillis).toISOString(),
-                                    timestamp: creationMillis
-                                });
-                            }
-                        });
-                    }
+                    // Same as sales: settlements + billing-time payments missing from the history.
+                    // (Pehle sirf khali history par paymentMethods padhte the, to billing ke time
+                    // ka payment baad me settle hue bill par chhoot jata tha.)
+                    const history = buildPaymentHistory(data, creationMillis);
 
                     return {
                         id: doc.id,
@@ -288,7 +278,8 @@ export default function usePartyLedger() {
                         partyName: data.partyName || 'N/A',
                         partyNumber: data.partyNumber || '',
                         totalAmount: data.totalAmount || 0,
-                        dueAmount: data.paymentMethods?.due ?? data.dueAmount ?? 0,
+                        // Capped at what the history leaves unpaid, so Settle matches the statement's balance
+                        dueAmount: reconcileBillDue(data.paymentMethods?.due ?? data.dueAmount, Number(data.totalAmount) || 0, history),
                         paymentHistory: history, // <-- Using the reconstructed history
                         createdAt: creationMillis,
                         type: 'purchase' as const,

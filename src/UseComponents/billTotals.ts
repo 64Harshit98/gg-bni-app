@@ -23,6 +23,8 @@ export interface BillTotalInput {
     recompute: boolean;
     /** What to assume about the discount when the saved total can't tell. */
     discountInLinesByDefault: boolean;
+    /** Round the saved total to the rupee: bills changed by a return were saved with paise before returns rounded. */
+    roundSaved?: boolean;
 }
 
 export interface BillTotal {
@@ -56,6 +58,8 @@ export const settleBillTotal = (input: BillTotalInput): BillTotal => {
     }
 
     const beforeRounding = input.linesTotal + input.expensesTotal - (discountInLines ? 0 : discount);
-    const total = input.recompute || savedTotal <= 0 ? Math.round(beforeRounding) : savedTotal;
+    const total = input.recompute || savedTotal <= 0
+        ? Math.round(beforeRounding)
+        : input.roundSaved ? Math.round(savedTotal) : savedTotal;
     return { total, roundOff: total - beforeRounding, discountInLines };
 };

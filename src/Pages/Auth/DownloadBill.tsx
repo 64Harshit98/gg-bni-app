@@ -4,6 +4,9 @@ import { db } from '../../lib/Firebase';
 import { doc, getDoc } from 'firebase/firestore';
 import { fetchPosPreviousBalance } from '../../lib/partyBalance';
 import { generatePdf } from '../../UseComponents/pdfGenerator';
+import { splitItemDiscount } from '../../lib/itemDiscountSplit';
+import { keptPaymentMethods } from '../../lib/changeReturned';
+import { cashRefundedOf, paymentMethodsBeforeRefunds } from '../../lib/cashRefund';
 import { ACTION, PLANS } from '../../enums';
 import { normalizePlan } from '../../context/Plan';
 import { watermarkSetting } from '../../Components/pdfWatermark';
@@ -111,14 +114,8 @@ const DownloadBill: React.FC = () => {
 
           const d1Pct = Number(item.discount || item.discountPercentage) || 0;
           const d2Pct = Number(item.discount2) || 0;
-          const priceAfterD1 = basePrice * (1 - d1Pct / 100);
-          const priceAfterD2 = priceAfterD1 * (1 - d2Pct / 100);
-          const discount1Amount = (basePrice - priceAfterD1) * qty;
-          let discount2Amount = (priceAfterD1 - priceAfterD2) * qty;
-          if (d2Pct === 0 && itemAmount > 0) {
-            const totalDiscountAmt = basePrice * qty - itemAmount;
-            discount2Amount = Math.max(0, totalDiscountAmt - discount1Amount);
-          }
+          // Exact ₹ split: the saved % is rounded, so MRP × % alone can be paise off (700.02)
+          const { discount1Amount, discount2Amount } = splitItemDiscount(basePrice, qty, d1Pct, d2Pct, itemAmount);
 
           return {
             sno: index + 1,
@@ -157,7 +154,10 @@ const DownloadBill: React.FC = () => {
 
         // 8. Amount paid / balance due (this fixes "Balance Due = full bill amount")
         const pm = invoiceData.paymentMethods || {};
-        const advance = Object.entries(pm)
+        // Money kept: change handed back is not part of what was paid.
+        // Cash a return refunded is added back; it prints on its own row (cashRefunded).
+        const cashRefunded = cashRefundedOf(invoiceData);
+        const advance = Object.entries(paymentMethodsBeforeRefunds(keptPaymentMethods(invoiceData), cashRefunded))
           .filter(([k]) => k !== 'due')
           .reduce((s, [, v]) => s + (Number(v) || 0), 0);
         const due = Number(invoiceData.dueAmount ?? pm.due ?? 0);
@@ -187,6 +187,7 @@ const DownloadBill: React.FC = () => {
           placeOfSupply: invoiceData.placeOfSupply || '',
 
           billDiscount: invoiceData.manualDiscount || 0,
+          returned: (invoiceData.returnHistory || []).length > 0,
           discountDisplayFormat: billSettings?.discountDisplayFormat || 'amount',
           enableDiscount2: salesSettings?.enableDiscount2 || false,
           upiId: billSettings.upiId || '',
@@ -218,6 +219,7 @@ const DownloadBill: React.FC = () => {
           },
 
           advance: advance > 0 ? advance : 0,
+          cashRefunded,
           due,
           previousBalance,
           creditNoteBalance,

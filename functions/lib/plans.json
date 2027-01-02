@@ -1,8 +1,17 @@
 {
-  "_note": "Subscription plans and prices (pre-GST). Two copies must match: functions/lib/plans.json and src/constants/plans.json (checked by src/constants/planCatalog.test.ts).",
+  "_note": "Subscription plans and prices (pre-GST). Two copies must match: functions/lib/plans.json and src/constants/plans.json (checked by src/constants/planCatalog.test.ts). While offer.endsAt is in the future, a term listed in offer.prices is charged at its 'now' price and shown with 'was' struck out; after it, plans[pack].prices apply again.",
   "taxRate": 0.18,
   "order": ["pos_pro", "enterprise", "catalogue_pro", "pos_basic"],
   "termDays": { "1y": 365, "3y": 1095 },
+  "offer": {
+    "endsAt": "2026-12-31T23:59:59+05:30",
+    "prices": {
+      "pos_pro": { "1y": { "was": 2999, "now": 1499 }, "3y": { "was": 4999, "now": 2499 } },
+      "enterprise": { "1y": { "was": 4999, "now": 2499 }, "3y": { "was": 9999, "now": 4999 } },
+      "catalogue_pro": { "1y": { "was": 3999, "now": 1999 }, "3y": { "was": 7999, "now": 3999 } },
+      "pos_basic": { "1y": { "was": 1999, "now": 999 }, "3y": { "was": 2499, "now": 1249 } }
+    }
+  },
   "plans": {
     "pos_pro": {
       "name": "POS",

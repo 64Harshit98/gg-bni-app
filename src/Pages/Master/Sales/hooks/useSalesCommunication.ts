@@ -15,6 +15,7 @@ import { useOptionalLoyaltySettings } from '../../../../context/SettingsContext'
 import { loyaltyForPrint } from '../../../../lib/loyalty';
 import { fetchPosPreviousBalance } from '../../../../lib/partyBalance';
 import { creditNoteUsedOf, creditNoteIssuedOf } from '../../../../lib/creditNote';
+import { cashRefundedOf, paymentMethodsBeforeRefunds } from '../../../../lib/cashRefund';
 import { warmUpMobilePrint } from '../../../../lib/print/pdfPreviewPrint';
 import type { PrinterRoute } from '../../../../lib/print/bluetoothPrinter';
 import { useBluetoothPrint } from '../../../../lib/print/useBluetoothPrint';
@@ -175,6 +176,11 @@ export const useSalesCommunication = ({
             };
         }));
 
+        // Cash a return refunded is taken off `cash` by the save (below zero when the customer
+        // paid by UPI/card): add it back to show what was paid, and print the refund on its own row
+        const cashRefunded = cashRefundedOf(invoice as { returnHistory?: unknown });
+        const paidMethods = paymentMethodsBeforeRefunds(invoice.paymentMethods, cashRefunded);
+
         return {
             printFormat: billSettings.posPrintFormat || 'A4',
             enableTriplicate: billSettings.enableTriplicate || false,
@@ -231,8 +237,8 @@ export const useSalesCommunication = ({
             finalAmount: invoice.amount,
             expenses: invoice.expenses || [],
             advance: (() => {
-                const pm = invoice.paymentMethods || {};
-                const total = Object.entries(pm)
+                // Cash refunded by a return is added back; it prints on its own row (cashRefunded)
+                const total = Object.entries(paidMethods)
                     .filter(([k]) => k !== 'due')
                     .reduce((s, [, v]) => s + (Number(v) || 0), 0);
                 return total > 0 ? total : 0;
@@ -240,8 +246,10 @@ export const useSalesCommunication = ({
             due: invoice.dueAmount || 0,
             creditNoteUsed: creditNoteUsedOf(invoice.paymentMethods),
             creditNoteIssued: creditNoteIssuedOf(invoice),
+            cashRefunded,
+            returned: ((invoice as { returnHistory?: unknown[] }).returnHistory || []).length > 0,
             // Credit note ki apni row hai, isliye yahan sirf baaki methods
-            paymentBreakdown: Object.entries(invoice.paymentMethods || {})
+            paymentBreakdown: Object.entries(paidMethods)
                 .filter(([key, val]) => key !== 'due' && !/credit/i.test(key) && Number(val) > 0)
                 .map(([key, val]) => ({
                     label: key.toLowerCase() === 'upi' ? 'UPI' : key.charAt(0).toUpperCase() + key.slice(1),

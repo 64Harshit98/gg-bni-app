@@ -353,6 +353,7 @@ export const generateThermalReceipt = async (
         savedTotal: Number(data.finalAmount || (data as any).grandTotal || 0),
         recompute: isEstimate,
         discountInLinesByDefault: allRowsSaved,
+        roundSaved: !!data.returned,
     });
 
     const lineFactor = discountInLines && billDiscount > 0 && grossTotal > 0
@@ -363,6 +364,8 @@ export const generateThermalReceipt = async (
     const advance = Number(data.advance) || 0;
     const prevBal = Number(data.previousBalance) || 0;
     let currentDue = data.due !== undefined ? Number(data.due) : Math.max(0, finalRoundTotal - advance);
+    // Old returned bills: their due can carry the same paise as their total
+    if (data.returned) currentDue = Math.max(0, Math.round(currentDue));
     if (isEstimate) {
         // An estimate re-prices without GST, so derive the due from what was actually paid
         let paid = advance;
@@ -401,7 +404,7 @@ export const generateThermalReceipt = async (
     const billQr = isEstimate ? null : await makeBillUpiQr({
         upiId: data.upiId,
         payeeName: data.companyName,
-        amount: qrPayAmount(data.due, finalRoundTotal, data.advance),
+        amount: qrPayAmount(data.returned ? currentDue : data.due, finalRoundTotal, data.advance),
         billNumber: data.invoice?.number,
     });
     const qrSize = paperWidth >= 80 ? 32 : 28;

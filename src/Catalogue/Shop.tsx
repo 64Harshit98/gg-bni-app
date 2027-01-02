@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useAuth, useDatabase } from '../context/auth-context';
 import { useCatalogueData } from '../context/CatalogueDataContext';
+import type { WriteProgress } from '../lib/itemWriteQueue';
 import type { Item, ItemGroup } from '../constants/models';
 import { Modal } from '../constants/Modal';
 import { State } from '../enums';
@@ -252,7 +253,10 @@ const OrderingPage: React.FC = () => {
     // --- GLOBAL "LIVE ENTIRE CATALOGUE" STATES ---
     const [showCatalogueConfirmPopup, setShowCatalogueConfirmPopup] = useState(false);
     const [pendingCatalogueLiveState, setPendingCatalogueLiveState] = useState<boolean | null>(null);
-    const [isTogglingCatalogue, setIsTogglingCatalogue] = useState(false);
+    // Bulk toggle still being written. The switch and counts already show the
+    // result: the shared item list lays queued writes over what the server sent.
+    const [catalogueProgress, setCatalogueProgress] = useState<WriteProgress | null>(null);
+    const isTogglingCatalogue = catalogueProgress !== null;
 
     // State nahi, derived value: items se hi nikalta hai, isliye alag se flip nahi hoga
     const isAllCatalogueLive = useMemo(
@@ -260,11 +264,11 @@ const OrderingPage: React.FC = () => {
         [items],
     );
 
-    // Context se sync: bulk toggle ke dauran partial snapshots ignore
+    // Context se sync. Bulk toggle ke partial snapshots ab ignore karne ki zarurat nahi:
+    // queued writes context ki list mein pehle se hi lage hote hain
     useEffect(() => {
-        if (isTogglingCatalogue) return;
         setItems(catalogueItems);
-    }, [catalogueItems, isTogglingCatalogue]);
+    }, [catalogueItems]);
 
     useEffect(() => {
         if (!companyId) return;
@@ -415,31 +419,33 @@ const OrderingPage: React.FC = () => {
         if (!dbOperations || pendingCatalogueLiveState === null) return;
         const newState = pendingCatalogueLiveState;
         setShowCatalogueConfirmPopup(false);
-        setIsTogglingCatalogue(true);
 
         try {
-            // Free plan: only as many as the live limit has room for.
-            let toUpdate = realItems;
+            // Only the ones not already that way need a write
+            let toUpdate = realItems.filter(item => (item.isListed === true) !== newState);
             let capped = false;
+            // Free plan: only as many as the live limit has room for.
             if (newState) {
-                const toList = realItems.filter(item => item.isListed !== true);
                 const slots = freeLiveSlotsLeft(currentUser?.plan, realItems);
-                if (toList.length > slots) { toUpdate = toList.slice(0, slots); capped = true; }
+                if (toUpdate.length > slots) { toUpdate = toUpdate.slice(0, slots); capped = true; }
             }
-            const updateIds = new Set(toUpdate.map(item => item.id));
-            const updates = toUpdate.map(item =>
-                dbOperations.updateItem(item.id!, { isListed: newState })
-            );
-            await Promise.all(updates);
 
-            setItems(prev => prev.map(item => updateIds.has(item.id) ? { ...item, isListed: newState } : item));
-            if (capped) setLiveLimitNote(LIVE_LIMIT_MESSAGE);
+            // Queued and sent in batches; shows at once, failed ones go back
+            setCatalogueProgress({ done: 0, total: toUpdate.length, failed: 0 });
+            const { failed } = await dbOperations.bulkUpdateItems(
+                toUpdate.map(item => ({ id: item.id!, patch: { isListed: newState } })),
+                setCatalogueProgress,
+            );
+
+            if (failed.length) {
+                setModal({ message: `${failed.length} product${failed.length === 1 ? '' : 's'} couldn't be updated. Check your internet and try again.`, type: State.ERROR });
+            } else if (capped) setLiveLimitNote(LIVE_LIMIT_MESSAGE);
             else setModal({ message: `Entire catalogue is now ${newState ? 'LIVE' : 'UNLIVE'}`, type: State.SUCCESS });
         } catch (err) {
             console.error("Bulk catalogue toggle failed:", err);
             setModal({ message: 'Failed to update catalogue status', type: State.ERROR });
         } finally {
-            setIsTogglingCatalogue(false);
+            setCatalogueProgress(null);
             setPendingCatalogueLiveState(null);
         }
     };
@@ -499,7 +505,9 @@ const OrderingPage: React.FC = () => {
         if (!dbOperations) return;
         try {
             const itemsToUpdate = realItems.filter(item => item.itemGroupId === groupId);
-            await Promise.all(itemsToUpdate.map(item => dbOperations.updateItem(item.id!, { itemGroupId: "" })));
+            const { failed } = await dbOperations.bulkUpdateItems(itemsToUpdate.map(item => ({ id: item.id!, patch: { itemGroupId: "" } })));
+            // Products still pointing at it would be left with a category that no longer exists
+            if (failed.length) throw new Error(`${failed.length} product(s) couldn't be moved out of this category`);
             await dbOperations.deleteItemGroup(groupId);
             setItemGroups(prev => prev.filter(p => p.id !== groupId));
             setEditingId(null);
@@ -1024,18 +1032,25 @@ const OrderingPage: React.FC = () => {
                                 <div className="min-w-0 flex-1">
                                     <b className="block text-[15px] font-semibold">{isAllCatalogueLive ? 'Catalogue is live' : liveTotal > 0 ? 'Part of the catalogue is live' : 'Catalogue is hidden'}</b>
                                     <p className="text-xs leading-[18px] text-slate-500">
-                                        {isAllCatalogueLive
+                                        {catalogueProgress
+                                            ? `Saving ${catalogueProgress.done.toLocaleString('en-IN')} of ${catalogueProgress.total.toLocaleString('en-IN')} products… you can keep working.`
+                                            : isAllCatalogueLive
                                             ? 'Customers can browse and order everything from your store link. Turn off to hide all products.'
                                             : `${liveTotal} of ${items.length} products are live. Turn on to show every product.`}
                                     </p>
+                                    {catalogueProgress && catalogueProgress.total > 0 && (
+                                        <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label="Saving products"
+                                            aria-valuemin={0} aria-valuemax={catalogueProgress.total} aria-valuenow={catalogueProgress.done}>
+                                            <div className="h-full bg-sf-primary transition-[width]" style={{ width: `${(catalogueProgress.done / catalogueProgress.total) * 100}%` }} />
+                                        </div>
+                                    )}
                                 </div>
                                 <span className="hidden text-xs text-slate-600 sm:inline">{realCategoryCount} categor{realCategoryCount === 1 ? 'y' : 'ies'}</span>
                                 <button type="button" role="switch" aria-checked={isAllCatalogueLive} aria-label="Live entire catalogue"
                                     onClick={handleToggleAllCatalogueLive} disabled={isTogglingCatalogue || items.length === 0}
                                     className={cx('relative h-6 w-11 shrink-0 rounded-sm transition-colors disabled:opacity-45', isAllCatalogueLive ? 'bg-sf-primary' : 'bg-sf-control')}>
-                                    {isTogglingCatalogue
-                                        ? <Loader2 className="absolute inset-0 m-auto size-4 animate-spin text-white" />
-                                        : <span className={cx('absolute top-[3px] size-[18px] rounded-[2px] bg-white shadow-sm transition-transform', isAllCatalogueLive ? 'left-[23px]' : 'left-[3px]')} />}
+                                    {/* Knob shows the new state at once, even while the writes are still going out */}
+                                    <span className={cx('absolute top-[3px] size-[18px] rounded-[2px] bg-white shadow-sm transition-transform', isAllCatalogueLive ? 'left-[23px]' : 'left-[3px]')} />
                                 </button>
                             </div>
                         </TutorialStep>

@@ -27,6 +27,7 @@ import { clearOpeningBalanceCache } from '../../Pages/Reports/CustomerReportComp
 import { loyaltyAccountRef, loyaltyLedgerCol } from '../../lib/loyalty';
 import { CUSTOMER_REMARKS_COLLECTION, CUSTOMER_PRICING_COLLECTION } from '../../constants/customerSource';
 import { PARTY_ADDED_EVENT } from '../../Components/AddPartyModal';
+import { buildBillPaymentHistory, reconcileBillDue } from '../../lib/billPayments';
 
 export const normalizePartyNumber = (num?: string): string => {
   if (!num) return '';
@@ -142,20 +143,14 @@ const mapOrder = (snap: QueryDocumentSnapshot): LedgerTransaction | null => {
   const name = data.userName || data.billingDetails?.name || data.shippingDetails?.name || 'Unknown';
   const rawNumber = data.userLoginPhone || data.billingDetails?.phone || data.shippingDetails?.phone || '';
 
-  let history: PaymentRecord[] = data.paymentHistory || [];
-  // Orders paid up-front have no history; rebuild it so the statement balances.
-  if (history.length === 0 && paid > 0) {
-    const methods = Object.entries(data.paymentMethods || {}).filter(
-      ([k, v]) => k !== 'due' && k !== 'balance' && Number(v) > 0,
-    );
-    history = methods.length
-      ? methods.map(([method, amount]) => ({
-        amount: Number(amount),
-        method,
-        date: new Date(createdAt).toISOString(),
-        timestamp: createdAt,
-      }))
-      : [{ amount: paid, method: '', date: new Date(createdAt).toISOString(), timestamp: createdAt }];
+  // Settlements + up-front payments in paymentMethods that the history doesn't have yet
+  // (pehle sirf khali history par hi rebuild hota tha, to settle hue order ka up-front payment chhoot jata tha).
+  const history = buildBillPaymentHistory(data.paymentHistory, data.paymentMethods, createdAt) as PaymentRecord[];
+  // paidAmount is the order's own running total; whatever of it is still not in the history
+  // (old orders with no paymentMethods) goes in as one up-front payment, so the statement balances.
+  const inHistory = history.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  if (paid - inHistory > 0.01) {
+    history.unshift({ amount: Math.round((paid - inHistory) * 100) / 100, method: '', date: new Date(createdAt).toISOString(), timestamp: createdAt });
   }
 
   return {
@@ -164,7 +159,8 @@ const mapOrder = (snap: QueryDocumentSnapshot): LedgerTransaction | null => {
     partyName: name,
     partyNumber: normalizePartyNumber(rawNumber),
     totalAmount: total,
-    dueAmount: Math.max(0, total - paid),
+    // Capped at what the history leaves unpaid, so Settle matches the statement's balance
+    dueAmount: reconcileBillDue(total - paid, total, history),
     paymentHistory: history,
     createdAt,
     type: 'sale',

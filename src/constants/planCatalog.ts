@@ -25,6 +25,32 @@ export const PAID_PLANS: PlanInfo[] = (catalog.order as PaidPack[]).map(pack => 
 export const getPlanInfo = (pack: string): PlanInfo | undefined =>
     PAID_PLANS.find(p => p.pack === pack);
 
+// --- Limited-time offer (plans.json "offer"); the server charges the same ---
+
+type OfferPrices = Partial<Record<PaidPack, Partial<Record<PlanTerm, { was: number; now: number }>>>>;
+const OFFER = catalog.offer as { endsAt: string; prices: OfferPrices } | undefined;
+
+/** When the offer ends, or null if there is none. */
+export const OFFER_ENDS_AT: Date | null = OFFER ? new Date(OFFER.endsAt) : null;
+
+export interface PlanOffer {
+    was: number;
+    now: number;
+    percentOff: number;
+}
+
+/** The offer on this plan and term, if one is running at `at`. */
+export const offerFor = (plan: PlanInfo, term: PlanTerm, at: Date = new Date()): PlanOffer | null => {
+    if (!OFFER_ENDS_AT || !(at.getTime() < OFFER_ENDS_AT.getTime())) return null;
+    const deal = OFFER?.prices[plan.pack]?.[term];
+    if (!deal) return null;
+    return { ...deal, percentOff: Math.round((1 - deal.now / deal.was) * 100) };
+};
+
+/** What this plan and term costs now (pre-GST): the offer price while it runs. */
+export const priceFor = (plan: PlanInfo, term: PlanTerm, at: Date = new Date()): number =>
+    offerFor(plan, term, at)?.now ?? plan.prices[term];
+
 /** The id createIciciOrder takes: "pos_pro:3y". */
 export const planOrderId = (pack: PaidPack, term: PlanTerm): string => `${pack}:${term}`;
 

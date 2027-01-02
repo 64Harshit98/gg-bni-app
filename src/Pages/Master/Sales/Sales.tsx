@@ -58,6 +58,7 @@ import { TutorialStep } from '../../../Components/TutorialStep';
 import { ScrollChipRow } from '../../../Components/ScrollChipRow';
 import { FreeBillsLeft } from '../../../Components/plan/UsageMeter';
 import { useReloadGuard } from '../../../lib/appUpdate';
+import { keptPaymentMethods } from '../../../lib/changeReturned';
 export type { SalesItem };
 import { MoveStockModal } from '../../../Components/MoveStockModal'; // path apne hisaab se
 
@@ -2758,7 +2759,7 @@ const Sales: React.FC = () => {
                     onPartyChange={isEditMode ? undefined : handleDrawerPartyChange}
                     onPartyInput={isEditMode ? undefined : handleDrawerPartyInput}
                     partyOffer={billOffer}
-                    initialPaymentMethods={isEditMode ? invoiceToEdit?.paymentMethods : undefined}
+                    initialPaymentMethods={isEditMode && invoiceToEdit ? keptPaymentMethods(invoiceToEdit) : undefined}
                     totalItemDiscount={totalDiscount} totalQuantity={totalQuantity}
                     totalMrp={totalMrp}
                     taxMode={activeTaxMode}
@@ -3178,7 +3179,7 @@ ${colClass || ''}`}
                 onPartyChange={isEditMode ? undefined : handleDrawerPartyChange}
                 onPartyInput={isEditMode ? undefined : handleDrawerPartyInput}
                 partyOffer={billOffer}
-                initialPaymentMethods={isEditMode ? invoiceToEdit?.paymentMethods : undefined}
+                initialPaymentMethods={isEditMode && invoiceToEdit ? keptPaymentMethods(invoiceToEdit) : undefined}
                 totalItemDiscount={totalDiscount} totalQuantity={totalQuantity}
                 requireCustomerName={salesSettings?.requireCustomerName}
                 requireCustomerMobile={salesSettings?.requireCustomerMobile}

@@ -22,6 +22,7 @@ import { useAuth } from '../context/auth-context';
 import { CUSTOMER_REMARKS_COLLECTION, getPartyDocId } from '../constants/customerSource';
 import { useOptionalLoyaltySettings } from '../context/SettingsContext';
 import { todayDateInputValue } from '../lib/format';
+import { takeChangeOut } from '../lib/changeReturned';
 import { loadAliases, groupPhones, loadGroupCredit, deductGroupCredit } from '../Pages/Reports/CustomerReportComponents/customerAliases';
 import { saleDue } from '../Pages/Reports/CustomerReportComponents/customerReport.utils';
 import {
@@ -1196,9 +1197,13 @@ enableLoyalty = false,
         let revDiscount = 0;
         if (changeToReturn > 0.01) revDiscount = changeToReturn;
 
-        const payloadToSave: PaymentDetails = {};
+        let payloadToSave: PaymentDetails = {};
         transactiontypes.forEach((t) => { payloadToSave[t.id] = 0; });
         Object.entries(selectedPayments).forEach(([key, value]) => { payloadToSave[key] = value; });
+        // Save the money KEPT, not the money handed over: change given back comes off
+        // cash first (e.g. 7,700 handed over on a 6,000 bill → cash 6,000). The change
+        // itself still goes out as revDiscount.
+        if (revDiscount > 0) payloadToSave = takeChangeOut(payloadToSave, revDiscount).methods as PaymentDetails;
 
         if (appliedPointsValue > 0) payloadToSave[LOYALTY_PAYMENT_KEY] = appliedPointsValue;
         if (appliedCreditAmount > 0) payloadToSave['Credit Note'] = appliedCreditAmount;

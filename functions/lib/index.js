@@ -2773,10 +2773,19 @@ exports.getPublicStorefront = functions
 // src/constants/plans.json, which the upgrade screen shows).
 // A plan id is "{pack}:{term}", e.g. "pos_pro:3y". A bare pack ("pos_pro")
 // from an older app version is the 1-year plan.
+// Until offer.endsAt, a term listed in offer.prices is charged at its offer
+// price (the upgrade screen shows the same, see src/constants/planCatalog.ts).
+function offerPrice(pack, term, now = new Date()) {
+    const offer = PLAN_CATALOG.offer;
+    if (!offer || !(now.getTime() < Date.parse(offer.endsAt))) return null;
+    const deal = offer.prices[pack] && offer.prices[pack][term];
+    return deal ? deal.now : null;
+}
+
 function resolvePlanId(planId) {
     const [pack, term = "1y"] = String(planId || "").split(":");
     const plan = PLAN_CATALOG.plans[pack];
-    const price = plan && plan.prices[term];
+    const price = plan && (offerPrice(pack, term) || plan.prices[term]);
     const days = PLAN_CATALOG.termDays[term];
     if (!price || !days) return null;
     return { pack, term, days, price, name: plan.name };

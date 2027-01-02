@@ -1009,8 +1009,10 @@ const CataloguePartyLedger: React.FC = () => {
         /** Return / exchange / credit note against an order. Info only: effect is 0. */
         isReturn?: boolean;
         amount?: number;
-        /** Exchange only: the new items the customer took, e.g. "Rice × 2". */
+        /** Exchange only: the new items the customer took, e.g. "Rice × 2 (₹120)". */
         exchangedText?: string;
+        /** Exchange only: value of the new items the customer took. */
+        exchangedAmount?: number;
         txn: LedgerTransaction;
     }
 
@@ -1032,8 +1034,11 @@ const CataloguePartyLedger: React.FC = () => {
             if (!t.isOpeningBalance) {
                 (t.returnHistory || []).forEach((r, i) => {
                     const isExchange = r.modeOfReturn.trim().toLowerCase().startsWith('exchange');
-                    const itemsText = r.items.map((it) => `${it.name} × ${it.quantity}`).join(', ');
-                    const exchangedText = (r.exchangedItems || []).map((it) => `${it.name} × ${it.quantity}`).join(', ');
+                    const withPrice = (it: { name: string; quantity: number; amount: number }) =>
+                        `${it.name} × ${it.quantity}${it.amount > 0 ? ` (${inr(it.amount)})` : ''}`;
+                    const itemsText = r.items.map(withPrice).join(', ');
+                    const exchangedText = (r.exchangedItems || []).map(withPrice).join(', ');
+                    const exchangedAmount = (r.exchangedItems || []).reduce((s, it) => s + (Number(it.amount) || 0), 0);
                     entries.push({
                         key: `r-${t.id}-${i}`,
                         date: r.returnedAt || t.createdAt,
@@ -1045,6 +1050,7 @@ const CataloguePartyLedger: React.FC = () => {
                         isReturn: true,
                         amount: r.amount,
                         exchangedText: exchangedText || undefined,
+                        exchangedAmount: exchangedAmount > 0 ? exchangedAmount : undefined,
                         txn: t,
                     });
                 });
@@ -1125,6 +1131,21 @@ const CataloguePartyLedger: React.FC = () => {
             });
     }, [statement]);
 
+    const timeOf = (ms: number) => new Date(ms).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+
+    // Exchange: "Returned ₹1,584 · Took ₹2,100 · Customer paid ₹516 more"
+    const exchangeSummary = (l: StatementEntry) => {
+        if (!l.isReturn || !l.exchangedAmount) return null;
+        const returned = l.amount || 0;
+        const diff = l.exchangedAmount - returned;
+        const diffText = Math.abs(diff) < 0.5
+            ? 'even exchange'
+            : diff > 0
+                ? `customer paid ${inr(diff)} more`
+                : `${inr(diff)} back to customer`;
+        return `Returned ${inr(returned)} · Took ${inr(l.exchangedAmount)} · ${diffText}`;
+    };
+
     // Small lines under an order: "PAID ₹650 CASH 04 Dec" / "RETURN ₹250 CREDIT NOTE 04 Dec"
     const groupLines = (g: (typeof billGroups)[number]) =>
         g.lines.length > 0 && (
@@ -1136,11 +1157,12 @@ const CataloguePartyLedger: React.FC = () => {
                         </span>
                         <span className="font-medium text-slate-800">{inr(l.isReturn ? l.amount || 0 : l.effect)}</span>
                         {l.mode && <span className="rounded-sm bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">{l.mode}</span>}
-                        <span className="text-slate-400">{formatDayMonth(l.date)}</span>
+                        <span className="text-slate-400">{formatDayMonth(l.date)}{l.isReturn && `, ${timeOf(l.date)}`}</span>
                         {l.isReturn && (
                             <span className="basis-full text-slate-500">
                                 Returned: {l.sub.replace(/^against [^·]*·?\s*/, '')}
                                 {l.exchangedText && <span className="block">Exchanged for: {l.exchangedText}</span>}
+                                {exchangeSummary(l) && <span className="block font-medium text-slate-700">{exchangeSummary(l)}</span>}
                             </span>
                         )}
                     </li>
@@ -2087,14 +2109,16 @@ const CataloguePartyLedger: React.FC = () => {
                                                 {l.mode && <span className="rounded-sm bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">{l.mode}</span>}
                                             </div>
                                             <p className="mt-1 text-xs text-slate-500">
-                                                {formatFullDate(l.date)}
-                                                {!l.isReturn && `, ${new Date(l.date).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}`}
+                                                {formatFullDate(l.date)}, {timeOf(l.date)}
                                             </p>
                                             {l.isReturn && l.sub.replace(/^against [^·]*·?\s*/, '') && (
                                                 <p className="text-xs text-slate-500">Returned: {l.sub.replace(/^against [^·]*·?\s*/, '')}</p>
                                             )}
                                             {l.exchangedText && (
                                                 <p className="text-xs text-slate-500">Exchanged for: {l.exchangedText}</p>
+                                            )}
+                                            {exchangeSummary(l) && (
+                                                <p className="text-xs font-medium text-slate-700">{exchangeSummary(l)}</p>
                                             )}
                                         </div>
                                         <span className={`shrink-0 font-semibold ${l.isReturn ? 'text-yellow-700' : 'text-green-700'}`}>

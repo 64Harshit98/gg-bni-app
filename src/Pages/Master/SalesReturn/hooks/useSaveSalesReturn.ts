@@ -293,7 +293,11 @@ const { lineBase, lineTax } = calculateExchangeLineTax(lineTotal, itemTaxRate, l
             const newDrawerDiscount = Number(completionData?.discount) || 0;
             const newManualDiscount = Math.max(0, originalManualDiscount - discountDeductionAmount + newDrawerDiscount);
 
-            const updatedFinalAmount = updatedTotals.finalTotal - newManualDiscount;
+            // Rounded to the rupee like a new bill (sales.calculations: Math.round). The returned
+            // share of the bill discount is a fraction, so without this the bill prints e.g. ₹3,698.58.
+            const rawFinalAmount = updatedTotals.finalTotal - newManualDiscount;
+            const updatedFinalAmount = Math.round(rawFinalAmount);
+            const updatedRoundOff = Math.round((updatedFinalAmount - rawFinalAmount) * 100) / 100;
             const totalItemDiscount = updatedTotals.subtotal - updatedTotals.finalTotal;
 
             // 5. MERGE PAYMENTS & Deduct Cash Refund
@@ -355,6 +359,7 @@ const { lineBase, lineTax } = calculateExchangeLineTax(lineTotal, itemTaxRate, l
                 discount: totalItemDiscount + newManualDiscount,
                 manualDiscount: newManualDiscount,
                 totalAmount: updatedFinalAmount,
+                roundOff: updatedRoundOff,
                 returnHistory: arrayUnion(returnHistoryRecord),
                 paymentMethods: updatedPaymentMethods,
                 isReturned: true,

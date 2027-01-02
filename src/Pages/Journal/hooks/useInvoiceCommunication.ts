@@ -20,6 +20,18 @@ import type { PrinterRoute } from '../../../lib/print/bluetoothPrinter';
 import { useBluetoothPrint } from '../../../lib/print/useBluetoothPrint';
 import { isLitePlan } from '../../../constants/freePlan';
 import { watermarkSetting } from '../../../Components/pdfWatermark';
+import { keptPaymentMethods } from '../../../lib/changeReturned';
+import { cashRefundedOf, paymentMethodsBeforeRefunds } from '../../../lib/cashRefund';
+import { splitItemDiscount } from '../../../lib/itemDiscountSplit';
+
+// A bill's createdAt as a Date. The Journal passes a Date; a raw Firestore doc (e.g. opened
+// from the Party Ledger) holds a Timestamp, and `new Date(timestamp)` is "Invalid Date".
+const billDateOf = (value: unknown): Date => {
+  const v = value as { toDate?: () => Date; seconds?: number } | null | undefined;
+  if (v && typeof v.toDate === 'function') return v.toDate();
+  if (v && typeof v.seconds === 'number') return new Date(v.seconds * 1000); // Timestamp after a JSON round-trip
+  return new Date(value as string | number | Date);
+};
 
 interface UseInvoiceCommunicationParams {
   currentUser: any;
@@ -157,18 +169,8 @@ export const useInvoiceCommunication = ({
       const d1Pct = Number(item.discount || item.discountPercentage) || 0;
       const d2Pct = Number(item.discount2) || 0;
 
-      const priceAfterD1 = basePrice * (1 - d1Pct / 100);
-      const priceAfterD2 = priceAfterD1 * (1 - d2Pct / 100);
-
-      const discount1Amount = (basePrice - priceAfterD1) * qty;
-
-      // Back-calculate discount2Amount from actual taxableAmount if discount2 pct is missing
-      let discount2Amount = (priceAfterD1 - priceAfterD2) * qty;
-      if (d2Pct === 0 && itemAmount > 0) {
-        // totalDiscount = basePrice*qty - itemAmount
-        const totalDiscountAmt = (basePrice * qty) - itemAmount;
-        discount2Amount = Math.max(0, totalDiscountAmt - discount1Amount);
-      }
+      // Exact ₹ split: the saved % is rounded, so MRP × % alone can be paise off (700.02)
+      const { discount1Amount, discount2Amount } = splitItemDiscount(basePrice, qty, d1Pct, d2Pct, itemAmount);
 
       return {
         sno: index + 1,
@@ -218,6 +220,12 @@ export const useInvoiceCommunication = ({
         }
       }));
     }
+
+    // What the customer actually paid per method: change handed back is off, and cash a
+    // return refunded is added back (the save takes it off `cash`, below zero when they
+    // paid by UPI/card). The refund then prints on its own row. Sales bills only.
+    const cashRefunded = isPurchase ? 0 : cashRefundedOf(invoice);
+    const paidMethods = paymentMethodsBeforeRefunds(keptPaymentMethods(invoice), cashRefunded);
 
     return {
       printFormat: resolvedPrintFormat,
@@ -269,7 +277,7 @@ export const useInvoiceCommunication = ({
       transportDetails: invoice.transportDetails || undefined,
       invoice: {
         number: invoice.invoiceNumber,
-        date: new Date(invoice.createdAt).toLocaleString('en-IN', {
+        date: billDateOf(invoice.createdAt).toLocaleString('en-IN', {
           day: 'numeric', month: 'short', year: 'numeric',
           hour: 'numeric', minute: 'numeric', hour12: true
         }),
@@ -277,8 +285,9 @@ export const useInvoiceCommunication = ({
         roNumber: '',
       },
       advance: (() => {
-        const pm = invoice.paymentMethods || {};
-        const total = Object.entries(pm)
+        // Money kept: change handed back is not part of what was paid.
+        // Cash refunded by a return is added back; it prints on its own row (cashRefunded).
+        const total = Object.entries(paidMethods)
           .filter(([k]) => k !== 'due')
           .reduce((s, [, v]) => s + (Number(v) || 0), 0);
         return total > 0 ? total : 0;
@@ -288,13 +297,15 @@ export const useInvoiceCommunication = ({
       creditNoteBalance,
       creditNoteUsed: isPurchase ? 0 : creditNoteUsedOf(invoice.paymentMethods),
       // Credit note ki apni row hai, isliye yahan sirf baaki methods
-      paymentBreakdown: Object.entries(invoice.paymentMethods || {})
+      paymentBreakdown: Object.entries(paidMethods)
         .filter(([key, val]) => key !== 'due' && !/credit/i.test(key) && Number(val) > 0)
         .map(([key, val]) => ({
           label: key.toLowerCase() === 'upi' ? 'UPI' : key.charAt(0).toUpperCase() + key.slice(1),
           amount: Number(val),
         })),
       creditNoteIssued: isPurchase ? 0 : creditNoteIssuedOf(invoice),
+      cashRefunded,
+      returned: !isPurchase && (invoice.returnHistory || []).length > 0,
       // Sales only; purchases never carry loyalty
       loyalty: invoice.type === 'Credit'
         ? await loyaltyForPrint(db, currentUser.companyId, invoice, loyaltySettings)

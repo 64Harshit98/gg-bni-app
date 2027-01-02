@@ -1,7 +1,13 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useNavigate } from 'react-router-dom';
+import { FiSend, FiTrendingUp, FiAward, FiArrowRight, FiCheck } from 'react-icons/fi';
+import type { IconType } from 'react-icons';
 import { Stepper } from '../../../Components/Stepper';
 import { ROUTES } from '../../../constants/routes.constants';
+import BackButton from '../../../Components/BackButton';
+import { useAuth } from '../../../context/auth-context';
+import { ROLES } from '../../../enums';
+import Unauthorized from '../../../Pages/Unauthorized'; // path/naam grep se confirm karo
 // --- DATA: WhatsApp Plans ---
 const WHATSAPP_PLANS = [
     {
@@ -10,7 +16,8 @@ const WHATSAPP_PLANS = [
         subtitle: 'Starter Pack',
         duration: 'Year',
         price: 2100,
-        tags: ['STARTER'], // Single tag
+        perMsg: '≈ ₹0.18 per message',
+        tags: ['STARTER'],
         features: [
             '12,000 Messages / Year',
             'Text & Image Support',
@@ -25,7 +32,8 @@ const WHATSAPP_PLANS = [
         subtitle: 'Growth Pack',
         duration: 'Year',
         price: 3500,
-        tags: ['MOST POPULAR'], // Changed text slightly for better badge look
+        perMsg: '≈ ₹0.07 per message',
+        tags: ['MOST POPULAR'],
         features: [
             '50,000 Messages / Year',
             'Priority Delivery',
@@ -41,6 +49,7 @@ const WHATSAPP_PLANS = [
         subtitle: 'Enterprise Pack',
         duration: 'Year',
         price: 4200,
+        perMsg: 'No limit on messages',
         tags: ['VIP ACCESS'],
         features: [
             'Unlimited Messaging',
@@ -53,17 +62,26 @@ const WHATSAPP_PLANS = [
     }
 ];
 
+const PLAN_STYLE: Record<string, { icon: IconType; iconCls: string }> = {
+    wa_12k: { icon: FiSend, iconCls: 'bg-sky-50 text-sky-600' },
+    wa_50k: { icon: FiTrendingUp, iconCls: 'bg-white/20 text-white' },
+    wa_unlimited: { icon: FiAward, iconCls: 'bg-purple-50 text-purple-600' },
+};
+
 const WhatsAppSubscriptionPage: React.FC = () => {
     const navigate = useNavigate();
-    const [expandedPlanId, setExpandedPlanId] = useState<string | null>(null);
+    const { currentUser, loading: authLoading } = useAuth();
+    const isOwner = currentUser?.role === ROLES.OWNER;
+    //const [expandedPlanId, setExpandedPlanId] = useState<string | null>(null);
 
     const handleSelectPlan = (plan: typeof WHATSAPP_PLANS[0]) => {
+        if (!isOwner) return;
         navigate('/whatsapp-details', { state: { selectedPlan: plan } });
     };
 
-    const toggleExpand = (id: string) => {
-        setExpandedPlanId(prev => (prev === id ? null : id));
-    };
+    // const toggleExpand = (id: string) => {
+    //     setExpandedPlanId(prev => (prev === id ? null : id));
+    // };
     const handleGlobalStepClick = (stepNumber: number) => {
         if (stepNumber === 1) {
             // Navigate back to Plan Selection
@@ -71,18 +89,29 @@ const WhatsAppSubscriptionPage: React.FC = () => {
         }
         // Step 3 is current page, do nothing
     };
+    if (authLoading) return null;
+
+    if (!isOwner) return <Unauthorized />;
+
     return (
-        <div className="min-h-screen bg-gray-100 font-sans">
+        <div className="min-h-screen bg-gradient-to-b from-emerald-50/70 via-gray-100 to-gray-100 font-sans">
 
             {/* --- SECTION 1: HEADER (Scrolls Away) --- */}
-            <div className="pt-4 pb-6 px-4 text-center max-w-2xl mx-auto">
-                <h2 className="text-base font-semibold text-emerald-600 tracking-wide uppercase">WhatsApp Marketing</h2>
-                <p className="mt-2 text-3xl leading-8 font-extrabold tracking-tight text-gray-900 sm:text-4xl">
-                    Choose Your Message Plan
-                </p>
+            <div className="pt-3 pb-2 px-4 text-center max-w-6xl mx-auto relative">
+                <div className="absolute left-4 top-3">
+                    <BackButton />
+                </div>
+
+                <span className="inline-block text-[11px] font-bold uppercase tracking-widest text-emerald-700 bg-emerald-100 rounded-full px-3 py-1">
+                    WhatsApp Marketing
+                </span>
+
+                <h1 className="mt-2 text-2xl sm:text-3xl font-black tracking-tight text-gray-900">
+                    Choose Your <span className="text-emerald-600">Message Plan</span>
+                </h1>
             </div>
-            <div className="sticky top-0 z-50 backdrop-blur-sm transition-all duration-300">
-                <div className="max-w-md mx-auto px-6 py-4">
+            <div className="sticky top-0 z-50 backdrop-blur-md bg-gray-100/80 border-b border-gray-200/60 transition-all duration-300">
+                <div className="max-w-md mx-auto px-6 py-2">
                     <Stepper
                         totalSteps={3}
                         currentStep={1}
@@ -91,120 +120,106 @@ const WhatsAppSubscriptionPage: React.FC = () => {
                         completedClassName="bg-emerald-100 text-emerald-600"
                         connectorClassName="bg-emerald-600"
                     />
-                    <div className="flex justify-between text-[10px] font-bold text-gray-400 uppercase tracking-wider mt-2 px-1">
+                    <div className="flex justify-between text-[10px] font-bold text-gray-400 uppercase tracking-wider mt-1 px-1">
                         <span className="text-emerald-600">Select Plan</span>
-                        <span className="cursor-pointer hover:text-emerald-600 text-center">Details</span>
-                        <span className="cursor-pointer hover:text-emerald-600 text-center">Verification</span>
+                        <span className="text-center">Details</span>
+                        <span className="text-center">Verification</span>
                     </div>
                 </div>
             </div>
 
             {/* --- SECTION 3: SCROLLABLE CONTENT (Cards) --- */}
-            <div className="max-w-2xl mx-auto px-4 pb-12 pt-8 space-y-8">
+            <div className="max-w-6xl mx-auto px-4 pb-8 pt-4 space-y-4">
 
                 {/* Description Text */}
-                <p className="text-center text-xl text-gray-500">
-                    Connect with your customers directly on WhatsApp. Select a package that suits your volume.
+                <p className="text-center text-sm text-gray-600 max-w-xl mx-auto">
+                    Pick how many WhatsApp messages you need for the year. All plans are billed once a year.
                 </p>
 
-                {/* Cards Loop */}
-                {WHATSAPP_PLANS.map((plan) => {
-                    const isExpanded = expandedPlanId === plan.id;
-                    const isPopular = plan.tags.includes('MOST POPULAR');
+                {/* Cards Grid */}
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 lg:gap-6 items-stretch max-w-md mx-auto lg:max-w-none lg:py-2">
+                    {WHATSAPP_PLANS.map((plan) => {
+                        const isPopular = plan.recommended;
+                        const style = PLAN_STYLE[plan.id];
+                        const Icon = style.icon;
 
-                    return (
-                        <div
-                            key={plan.id}
-                            className={`relative bg-white rounded-xs border transition-all duration-300 ${isExpanded
-                                ? 'border-emerald-500 ring-1 ring-emerald-500 shadow-lg'
-                                : 'border-gray-200 hover:border-gray-300 shadow-sm'
-                                }`}
-                        >
-                            {/* Floating Badge */}
-                            <div className="absolute -top-3 left-1/2 transform -translate-x-1/2 z-10">
-                                {plan.tags.map(tag => (
-                                    <span
-                                        key={tag}
-                                        className={`px-4 py-1 rounded-xs text-[10px] font-bold uppercase tracking-wider shadow-sm border transition-colors duration-300 ${
-                                            // LOGIC CHANGE HERE:
-                                            // Highlight if it's the "Popular" tag OR if the card is currently expanded
-                                            (isPopular || isExpanded)
-                                                ? 'bg-emerald-500 text-white border-emerald-600'
-                                                : 'bg-white text-gray-500 border-gray-200'
-                                            }`}
-                                    >
-                                        {tag}
-                                    </span>
-                                ))}
-                            </div>
-
-                            {/* Card Header */}
+                        return (
                             <div
-                                onClick={() => toggleExpand(plan.id)}
-                                className="p-6 cursor-pointer flex justify-between items-start pt-8"
+                                key={plan.id}
+                                className={`relative flex flex-col bg-white rounded-md overflow-hidden transition-all duration-200 hover:-translate-y-1 hover:shadow-xl ${isPopular
+                                    ? 'shadow-xl ring-2 ring-emerald-500 lg:-my-2'
+                                    : 'border border-gray-200 shadow-sm'
+                                    }`}
                             >
-                                {/* Left Side: Titles */}
-                                <div>
-                                    <h3 className="text-lg font-bold text-gray-900">{plan.subtitle}</h3>
-                                    <p className="text-emerald-600 text-sm font-medium mt-1">{plan.name}</p>
-                                </div>
+                                {/* Top: icon, pack, messages, price */}
+                                <div
+                                    className={`relative p-5 ${isPopular
+                                        ? 'bg-gradient-to-br from-emerald-600 to-emerald-700 text-white'
+                                        : 'bg-gradient-to-br from-gray-50 to-white'
+                                        }`}
+                                >
+                                    {isPopular && (
+                                        <span className="absolute top-4 right-4 px-2.5 py-1 rounded-sm text-[10px] font-bold uppercase tracking-wider bg-white text-emerald-700 shadow-sm">
+                                            Most popular
+                                        </span>
+                                    )}
 
-                                {/* Right Side: Price Group & Chevron */}
-                                <div className="flex items-center gap-4">
-                                    {/* Price & Duration Column */}
-                                    <div className="text-right">
-                                        <div className="text-2xl font-bold text-gray-900 leading-none">
-                                            ₹{plan.price.toLocaleString()}
+                                    <div className="flex items-center gap-3">
+                                        <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${style.iconCls}`}>
+                                            <Icon size={18} />
                                         </div>
-                                        <div className="text-gray-400 text-xs mt-1 font-medium">
+                                        <p className={`text-xs font-bold uppercase tracking-wider ${isPopular ? 'text-emerald-100' : 'text-gray-400'}`}>
+                                            {plan.subtitle}
+                                        </p>
+                                    </div>
+
+                                    <h3 className={`mt-3 text-xl font-extrabold ${isPopular ? 'text-white' : 'text-gray-900'}`}>
+                                        {plan.name}
+                                    </h3>
+                                    <p className={`text-sm font-medium ${isPopular ? 'text-emerald-100' : 'text-emerald-600'}`}>
+                                        {plan.perMsg}
+                                    </p>
+
+                                    <div className="mt-3 flex items-baseline gap-1.5">
+                                        <span className={`text-3xl font-black leading-none ${isPopular ? 'text-white' : 'text-gray-900'}`}>
+                                            ₹{plan.price.toLocaleString('en-IN')}
+                                        </span>
+                                        <span className={`text-sm font-medium ${isPopular ? 'text-emerald-100' : 'text-gray-400'}`}>
                                             per {plan.duration.toLowerCase()}
-                                        </div>
-                                    </div>
-
-                                    {/* Chevron Icon */}
-                                    <div className={`transition-transform duration-300 text-gray-400 ${isExpanded ? 'rotate-180' : ''}`}>
-                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                            <path d="M6 9l6 6 6-6" />
-                                        </svg>
+                                        </span>
                                     </div>
                                 </div>
-                            </div>
 
-                            {/* Dropdown Details */}
-                            <div className={`transition-all duration-300 ease-in-out bg-gray-50/50 overflow-hidden ${isExpanded ? 'max-h-[500px] opacity-100 border-t border-gray-100' : 'max-h-0 opacity-0'}`}>
-                                <div className="p-6">
-                                    <div className="mb-6">
-                                        <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-4">What's included</h4>
-                                        <ul className="grid grid-cols-1 gap-y-3">
-                                            {plan.features.map((feature, idx) => (
-                                                <li key={idx} className="flex items-center text-sm text-gray-600">
-                                                    <div className="w-5 h-5 rounded-full bg-emerald-100 flex items-center justify-center mr-3 flex-shrink-0">
-                                                        <svg className="w-3 h-3 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
-                                                        </svg>
-                                                    </div>
-                                                    {feature}
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    </div>
+                                {/* Bottom: features + CTA */}
+                                <div className="flex flex-col flex-1 p-5">
+                                    <p className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3">What's included</p>
+
+                                    {/* slice(1): first feature repeats the message count shown above */}
+                                    <ul className="space-y-2.5 flex-1">
+                                        {plan.features.slice(1).map((feature) => (
+                                            <li key={feature} className="flex items-center gap-3 text-sm text-gray-700">
+                                                <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+                                                    <FiCheck size={12} strokeWidth={3} />
+                                                </span>
+                                                {feature}
+                                            </li>
+                                        ))}
+                                    </ul>
+
                                     <button
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleSelectPlan(plan);
-                                        }}
-                                        className={`w-full py-3.5 rounded-xs font-bold text-white shadow-sm transition-all transform active:scale-[0.98] ${plan.recommended
-                                            ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-200'
-                                            : 'bg-gray-900 hover:bg-gray-800'
+                                        onClick={() => handleSelectPlan(plan)}
+                                        className={`mt-5 w-full flex items-center justify-center gap-2 py-2.5 rounded-sm font-bold shadow-sm transition-all active:scale-[0.98] ${isPopular
+                                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                            : 'bg-gray-900 text-white hover:bg-gray-800'
                                             }`}
                                     >
-                                        Select {plan.subtitle}
+                                        Choose {plan.subtitle} <FiArrowRight />
                                     </button>
                                 </div>
                             </div>
-                        </div>
-                    );
-                })}
+                        );
+                    })}
+                </div>
             </div>
         </div>
     );

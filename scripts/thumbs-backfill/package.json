@@ -1,0 +1,14 @@
+{
+  "name": "thumbs-backfill",
+  "private": true,
+  "description": "One-off: make storefront thumbnails for item photos uploaded before thumbnails existed, and set long cache headers on them. See README.md.",
+  "type": "module",
+  "main": "index.mjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.7.0",
+    "sharp": "^0.33.5"
+  }
+}

@@ -8,7 +8,8 @@ import {
   LEAD_SALES_META, LEAD_STAGE_META, ageText, buildLeads, daysUntil, downloadCsv, fmtDate,
   inRange, loadCompanies, previousRange, rangeFor, waLink,
 } from './superAdmin/data';
-import { Btn, Card, CardTitle, Chip, EmptyRow, LinkBtn, Pager, PageHeader, PageShell, RangeTabs, SearchBox, SelectBox, StatCard } from './superAdmin/ui';
+import { Btn, Card, CardTitle, Chip, EmptyRow, LinkBtn, Pager, PageHeader, PageShell, RangeTabs, SearchBox, SelectBox } from './superAdmin/ui';
+import { StatusTabs } from './StatusTabs';
 
 type CardFilter = 'all' | 'new' | 'follow_today' | 'converted' | 'not_interested';
 type SortKey = 'followup' | 'newest' | 'oldest' | 'stuck';
@@ -54,7 +55,8 @@ const LeadsPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [nudgeOpen, setNudgeOpen] = useState(false);
+    const [nudgeOpen, setNudgeOpen] = useState(false);
+  const [showMore, setShowMore] = useState(false);
 
   useEffect(() => {
     Promise.all([getDocs(collection(db, 'leads')), loadCompanies()])
@@ -259,22 +261,33 @@ const LeadsPage: React.FC = () => {
         </div>
       )}
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 my-4">
-        <StatCard dot="bg-gray-500" label="All leads" value={stats.all} sub="in selected range" active={cardFilter === 'all'} onClick={() => setCardFilter('all')} />
-        <StatCard dot="bg-blue-600" label="New" value={stats.new} sub="not contacted yet" active={cardFilter === 'new'} onClick={() => setCardFilter(c => c === 'new' ? 'all' : 'new')} />
-        <StatCard dot="bg-amber-500" label="Follow-up due" value={stats.followToday} sub="today or overdue" active={cardFilter === 'follow_today'} onClick={() => setCardFilter(c => c === 'follow_today' ? 'all' : 'follow_today')} />
-        <StatCard dot="bg-green-600" label="Converted" value={stats.converted} sub="became paid" active={cardFilter === 'converted'} onClick={() => setCardFilter(c => c === 'converted' ? 'all' : 'converted')} />
-        <StatCard dot="bg-gray-400" label="Not interested" value={stats.notInterested} sub="closed" active={cardFilter === 'not_interested'} onClick={() => setCardFilter(c => c === 'not_interested' ? 'all' : 'not_interested')} />
+            <div className="my-4">
+        <StatusTabs
+          value={cardFilter}
+          onChange={k => setCardFilter(c => (c === k ? 'all' : k))}
+          items={[
+            { key: 'all', label: 'All leads', count: stats.all },
+            { key: 'new', label: 'New', count: stats.new },
+            { key: 'follow_today', label: 'Follow-up due', count: stats.followToday, alert: stats.followToday > 0 },
+            { key: 'converted', label: 'Converted', count: stats.converted },
+            { key: 'not_interested', label: 'Not interested', count: stats.notInterested },
+          ]}
+        />
       </div>
 
       <Card>
         <div className="p-4 flex flex-col lg:flex-row gap-3 lg:items-center border-b border-gray-200">
           <SearchBox className="flex-1" value={search} onChange={setSearch} placeholder="Search by name, email or phone…" />
-          <div className="grid grid-cols-2 sm:flex gap-2 items-center">
+                    <div className="grid grid-cols-2 sm:flex gap-2 items-center">
             <SelectBox label="Step" value={stepFilter} onChange={v => setStepFilter(v as any)}>
               <option value="all">All steps</option>
               {(Object.keys(LEAD_STAGE_META) as LeadStage[]).map(s => <option key={s} value={s}>{LEAD_STAGE_META[s].label}</option>)}
             </SelectBox>
+            <Btn onClick={() => setShowMore(v => !v)}>More filters {showMore ? '▲' : '▼'}</Btn>
+          </div>
+        </div>
+        {showMore && (
+          <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex flex-wrap gap-2">
             <SelectBox label="Assigned" value={assignedFilter} onChange={setAssignedFilter}>
               <option value="all">Anyone</option>
               <option value="none">Unassigned</option>
@@ -287,7 +300,7 @@ const LeadsPage: React.FC = () => {
               <option value="stuck">Stuck longest</option>
             </SelectBox>
           </div>
-        </div>
+        )}
         {selected.size > 0 && (
           <div className="px-4 py-2.5 border-b border-gray-200 flex items-center gap-3 bg-green-50/50">
             <Btn size="sm" variant="green" onClick={() => setNudgeOpen(true)}>Nudge selected on WhatsApp ({selected.size})</Btn>

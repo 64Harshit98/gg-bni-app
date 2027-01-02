@@ -39,7 +39,8 @@ const SuperAdminHub: React.FC = () => {
   const [custom, setCustom] = useState({ from: '', to: '' });
   const [hideTest, setHideTest] = useState(true);
   const [search, setSearch] = useState('');
-  const [sendingId, setSendingId] = useState<string | null>(null);
+    const [sendingId, setSendingId] = useState<string | null>(null);
+  const [showInsights, setShowInsights] = useState(false);
 
   useEffect(() => {
     const since = new Date(Date.now() - 400 * DAY_MS);
@@ -222,8 +223,10 @@ const SuperAdminHub: React.FC = () => {
             <AlertTriangle className="w-4 h-4" /> Needs attention
           </p>
           <div className="flex flex-wrap gap-2">
-            {attention.map(a => a.to.startsWith('#') ? (
-              <a key={a.text} href={a.to} className="px-3 py-1.5 text-sm font-semibold bg-white border border-amber-300 rounded-full text-gray-900 hover:bg-amber-100">{a.text} →</a>
+                        {attention.map(a => a.to.startsWith('#') ? (
+              <button key={a.text}
+                onClick={() => { setShowInsights(true); setTimeout(() => document.getElementById('data-checks')?.scrollIntoView({ behavior: 'smooth' }), 0); }}
+                className="px-3 py-1.5 text-sm font-semibold bg-white border border-amber-300 rounded-full text-gray-900 hover:bg-amber-100">{a.text} →</button>
             ) : (
               <Link key={a.text} to={a.to} className="px-3 py-1.5 text-sm font-semibold bg-white border border-amber-300 rounded-full text-gray-900 hover:bg-amber-100">{a.text} →</Link>
             ))}
@@ -310,7 +313,9 @@ const SuperAdminHub: React.FC = () => {
         </Card>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            <Btn onClick={() => setShowInsights(v => !v)}>More insights: growth, partners, data checks {showInsights ? '▲' : '▼'}</Btn>
+      {showInsights && (
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 mt-4">
         {/* ── Growth ── */}
         <Card className="p-5">
           <CardTitle title="Growth · this period" right={<Link2 to={ROUTES.APP_LEADS}>Leads</Link2>} />
@@ -366,9 +371,10 @@ const SuperAdminHub: React.FC = () => {
               ))}
             </ul>
           )}
-          {checks.length > 5 && <p className="text-xs text-gray-500 mt-2">+{checks.length - 5} more</p>}
+                  {checks.length > 5 && <p className="text-xs text-gray-500 mt-2">+{checks.length - 5} more</p>}
         </Card>
       </div>
+      )}
     </PageShell>
   );
 };
